@@ -46,7 +46,7 @@ run_test() {
 
 case "${1:-all}" in
     clean) clean ;;
-    test)  run_test ;;
+    test)  compile_main; compile_test; run_test ;;
     run)   compile_main; java -Dfile.encoding=UTF-8 -cp "$OUT" lll.agent.wfadnf.Main "${2:-all}" ;;
     all|"")
         compile_main

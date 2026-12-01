@@ -36,7 +36,7 @@ function Build-Test {
 switch ($Task) {
     "clean" { Clean-Out }
     # PowerShell 会把 -Dfile.encoding=UTF-8 拆成两个参数，必须加引号
-    "test"  { java "-Dfile.encoding=UTF-8" -cp "out;out-test" lll.agent.wfadnf.SelfTest }
+    "test"  { Build-Main; Build-Test; java "-Dfile.encoding=UTF-8" -cp "out;out-test" lll.agent.wfadnf.SelfTest }
     "run"   { Build-Main; java "-Dfile.encoding=UTF-8" -cp out lll.agent.wfadnf.Main $Scenario }
     default {
         Build-Main

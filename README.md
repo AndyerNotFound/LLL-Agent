@@ -98,10 +98,13 @@ RunResult r = loop.run("帮我把这件事做完");
 
 ## 自测覆盖
 
-`SelfTest` 有 40+ 条断言，覆盖：JSON 往返与转义、消息 wire 格式、坏参数识别、
+`SelfTest` 有 69 条断言，覆盖：JSON 往返与转义、消息 wire 格式、坏参数识别、
 并行度 4 vs 1 的实际耗时、工具不存在、审批拒绝、重试到成功、提供商锁定、
 最大步数、中止、上下文压缩、重试判定矩阵、前台子代理、嵌套上限、
 后台任务派发与查询、跨会话查询、回传重试。
+
+CI 在 Ubuntu / Windows / macOS × JDK 8 / 11 / 17 / 21 上跑同一套断言
+（macOS 无 Temurin 8、Windows 用 11 顶替 8），三个平台结果一致。
 
 ```bash
 ./build.sh test
