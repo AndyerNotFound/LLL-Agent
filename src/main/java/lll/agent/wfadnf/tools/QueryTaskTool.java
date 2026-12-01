@@ -46,6 +46,13 @@ public final class QueryTaskTool implements Tool {
             sb.append("任务 ").append(rec.uid).append('\n');
             sb.append("类型: ").append(rec.kind).append(" / ").append(rec.mode).append('\n');
             sb.append("状态: ").append(rec.state()).append('\n');
+            if (rec.kind == TaskRecord.Kind.BACKGROUND && rec.mode == TaskRecord.Mode.LINEAR) {
+                sb.append("执行结束: ").append(rec.isDone()).append('\n');
+                sb.append("回传状态: ").append(rec.deliveryState()).append('\n');
+                if (rec.deliveryError() != null) {
+                    sb.append("回传错误: ").append(rec.deliveryError()).append('\n');
+                }
+            }
             sb.append("标签: ").append(rec.label).append('\n');
             if (rec.error() != null) {
                 sb.append("错误: ").append(rec.error()).append('\n');

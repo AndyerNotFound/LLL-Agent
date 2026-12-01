@@ -24,9 +24,19 @@ public final class TaskRecord {
     public enum State {
         QUEUED,
         RUNNING,
+        /** 已完成执行；是否回传成功另看 DeliveryState。 */
+        COMPLETED,
+        /** 旧任务路径沿用的状态；线性后台任务使用独立的 DeliveryState。 */
         DELIVERED,
         FAILED,
         CANCELLED
+    }
+
+    public enum DeliveryState {
+        NOT_REQUESTED,
+        PENDING,
+        QUEUED,
+        DELIVERED
     }
 
     public final String uid;
@@ -41,6 +51,8 @@ public final class TaskRecord {
     private volatile String result = "";
     private volatile String error;
     private volatile boolean done;
+    private volatile DeliveryState deliveryState = DeliveryState.NOT_REQUESTED;
+    private volatile String deliveryError;
     private final List<String> events = Collections.synchronizedList(new ArrayList<String>());
 
     public TaskRecord(String uid, Kind kind, Mode mode, String sessionId,
@@ -76,8 +88,45 @@ public final class TaskRecord {
 
     public void fail(String e) {
         this.error = e;
-        this.done = true;
         this.state = State.FAILED;
+        this.done = true;
+    }
+
+    public void complete(String value) {
+        result(value);
+        this.error = null;
+        this.state = State.COMPLETED;
+        this.done = true;
+    }
+
+    public void cancel(String reason) {
+        this.error = reason;
+        this.state = State.CANCELLED;
+        this.done = true;
+    }
+
+    public DeliveryState deliveryState() {
+        return deliveryState;
+    }
+
+    public String deliveryError() {
+        return deliveryError;
+    }
+
+    public void deliveryPending(String reason) {
+        this.deliveryError = reason;
+        this.deliveryState = DeliveryState.PENDING;
+    }
+
+    public void deliveryQueued() {
+        this.deliveryError = null;
+        this.deliveryState = DeliveryState.QUEUED;
+    }
+
+    /** 回传成功不修改执行终态，失败或取消的任务也可以成功回传。 */
+    public void markDelivered() {
+        this.deliveryError = null;
+        this.deliveryState = DeliveryState.DELIVERED;
     }
 
     public boolean isDone() {
@@ -103,6 +152,7 @@ public final class TaskRecord {
 
     public String summary() {
         return kind + "/" + mode + " " + uid + " [" + state + "] " + label
+                + (deliveryState == DeliveryState.NOT_REQUESTED ? "" : " delivery=" + deliveryState)
                 + (error == null ? "" : " err=" + error);
     }
 

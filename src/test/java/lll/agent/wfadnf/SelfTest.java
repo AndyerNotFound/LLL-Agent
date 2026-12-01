@@ -3,7 +3,11 @@ package lll.agent.wfadnf;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import lll.agent.wfadnf.tools.BackgroundTaskTool;
 import lll.agent.wfadnf.tools.CalculatorTool;
@@ -45,6 +49,18 @@ public final class SelfTest {
         testSubAgentForeground();
         testSubAgentDepthLimit();
         testBackgroundTask();
+        testLinearBackgroundSuccess();
+        testLinearBackgroundRetry();
+        testLinearBackgroundExhausted();
+        testLinearBackgroundNoDelivery();
+        testLinearBackgroundCancelled();
+        testLinearBackgroundFailed();
+        testLinearBackgroundInterruptedDelivery();
+        testLinearBackgroundDeliveryObserverFailure();
+        testBackgroundPollCompatibility();
+        testBackgroundInvalidMode();
+        testBackgroundDispatchRejected();
+        testLinearInboxLifecycle();
         testQueryOtherSessions();
         testDeliveryRetry();
         testApprovalInbox();
@@ -447,6 +463,279 @@ public final class SelfTest {
         bg.shutdown();
     }
 
+    private static void testLinearBackgroundSuccess() throws Exception {
+        final AtomicBoolean savedBeforeDelivery = new AtomicBoolean(false);
+        final AtomicReference<TaskRecord> received = new AtomicReference<TaskRecord>();
+        try (BackgroundCase test = new BackgroundCase(1, task -> {
+            savedBeforeDelivery.set(task.isDone() && task.state() == TaskRecord.State.COMPLETED
+                    && !task.result().isEmpty() && task.deliveryState() == TaskRecord.DeliveryState.PENDING);
+            received.set(task);
+            return true;
+        })) {
+            TaskRecord rec = test.run("linear");
+            check("linear saved before delivery", savedBeforeDelivery.get());
+            check("linear delivers the stored record", received.get() == rec);
+            checkEq("linear mode", TaskRecord.Mode.LINEAR, rec.mode);
+            checkEq("linear execution complete", TaskRecord.State.COMPLETED, rec.state());
+            checkEq("linear delivery acknowledged", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+            checkEq("linear executes once", 1, test.starts.get());
+        }
+    }
+
+    private static void testLinearBackgroundRetry() throws Exception {
+        final AtomicInteger attempts = new AtomicInteger();
+        final AtomicReference<TaskRecord> first = new AtomicReference<TaskRecord>();
+        final AtomicBoolean sameFinalResult = new AtomicBoolean(true);
+        try (BackgroundCase test = new BackgroundCase(3, task -> {
+            first.compareAndSet(null, task);
+            if (first.get() != task || !task.isDone() || task.state() != TaskRecord.State.COMPLETED
+                    || task.result().isEmpty()) {
+                sameFinalResult.set(false);
+            }
+            int attempt = attempts.incrementAndGet();
+            if (attempt == 1) {
+                return false;
+            }
+            if (attempt == 2) {
+                throw new IllegalStateException("temporary delivery failure");
+            }
+            return true;
+        })) {
+            TaskRecord rec = test.run("linear");
+            checkEq("linear retries false and exception", 3, attempts.get());
+            check("linear retries same saved final result", sameFinalResult.get());
+            checkEq("linear retry never reexecutes", 1, test.starts.get());
+            checkEq("linear retry preserves execution state", TaskRecord.State.COMPLETED, rec.state());
+            checkEq("linear retry eventually delivered", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+            checkEq("linear successful retry clears delivery error", null, rec.deliveryError());
+        }
+    }
+
+    private static void testLinearBackgroundExhausted() throws Exception {
+        final AtomicInteger attempts = new AtomicInteger();
+        try (BackgroundCase test = new BackgroundCase(2, task -> {
+            attempts.incrementAndGet();
+            return false;
+        })) {
+            TaskRecord rec = test.run("linear");
+            checkEq("linear delivery retries bounded", 2, attempts.get());
+            checkEq("linear failed delivery keeps completed state", TaskRecord.State.COMPLETED, rec.state());
+            check("linear failed delivery keeps final result", rec.isDone() && !rec.result().isEmpty());
+            checkEq("linear failed delivery remains pending", TaskRecord.DeliveryState.PENDING, rec.deliveryState());
+            check("linear delivery error separate from execution error",
+                    rec.error() == null && rec.deliveryError() != null);
+            checkEq("linear completed task not unfinished", 0, test.store.unfinished("background-test").size());
+            for (int i = 0; i < 2; i++) {
+                ToolResult query = new QueryTaskTool().execute(test.context,
+                        ToolCall.of("query" + i, "query_task", Json.obj("task_uid", rec.uid)));
+                check("linear pending result queryable " + i, !query.error
+                        && query.content.contains(rec.result()) && query.content.contains("PENDING"));
+            }
+            checkEq("linear queries never reexecute", 1, test.starts.get());
+            checkEq("linear queries never redeliver", 2, attempts.get());
+        }
+    }
+
+    private static void testLinearBackgroundNoDelivery() throws Exception {
+        try (BackgroundCase test = new BackgroundCase(1, null)) {
+            TaskRecord rec = test.run("linear");
+            check("linear without channel still finishes", rec.isDone() && !rec.result().isEmpty());
+            checkEq("linear without channel remains pending", TaskRecord.DeliveryState.PENDING, rec.deliveryState());
+            check("linear missing channel reported", rec.deliveryError() != null);
+        }
+    }
+
+    private static void testLinearBackgroundCancelled() throws Exception {
+        final AtomicBoolean terminalAtDelivery = new AtomicBoolean(false);
+        try (BackgroundCase test = new BackgroundCase(1, task -> {
+            terminalAtDelivery.set(task.isDone() && task.state() == TaskRecord.State.CANCELLED);
+            return true;
+        })) {
+            test.aborted.set(true);
+            TaskRecord rec = test.run("linear");
+            check("linear cancellation saved before delivery", terminalAtDelivery.get());
+            checkEq("linear cancellation remains cancelled", TaskRecord.State.CANCELLED, rec.state());
+            checkEq("linear cancellation can be delivered", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+            checkEq("linear cancellation not executed again", 1, test.starts.get());
+        }
+    }
+
+    private static void testLinearBackgroundFailed() throws Exception {
+        final AtomicBoolean terminalAtDelivery = new AtomicBoolean(false);
+        try (BackgroundCase test = new BackgroundCase(1, task -> {
+            terminalAtDelivery.set(task.isDone() && task.state() == TaskRecord.State.FAILED
+                    && task.error() != null);
+            return true;
+        }, (type, detail) -> {
+            if ("bg.started".equals(type)) {
+                throw new IllegalStateException("scripted execution failure");
+            }
+        })) {
+            TaskRecord rec = test.run("linear");
+            check("linear execution failure saved before delivery", terminalAtDelivery.get());
+            checkEq("linear delivered failure remains failed", TaskRecord.State.FAILED, rec.state());
+            checkEq("linear execution failure delivered", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+        }
+    }
+
+    private static void testLinearBackgroundInterruptedDelivery() throws Exception {
+        final AtomicInteger attempts = new AtomicInteger();
+        try (BackgroundCase test = new BackgroundCase(3, task -> {
+            attempts.incrementAndGet();
+            throw new InterruptedException("delivery interrupted");
+        })) {
+            TaskRecord rec = test.run("linear");
+            checkEq("linear delivery interruption stops retry", 1, attempts.get());
+            checkEq("linear interrupted delivery keeps completed state", TaskRecord.State.COMPLETED, rec.state());
+            checkEq("linear interrupted delivery remains pending", TaskRecord.DeliveryState.PENDING, rec.deliveryState());
+            check("linear interrupted delivery keeps final result", !rec.result().isEmpty());
+        }
+    }
+
+    private static void testLinearBackgroundDeliveryObserverFailure() throws Exception {
+        final AtomicInteger attempts = new AtomicInteger();
+        try (BackgroundCase test = new BackgroundCase(3, task -> {
+            attempts.incrementAndGet();
+            return true;
+        }, (type, detail) -> {
+            if ("bg.deliveryOk".equals(type)) {
+                throw new IllegalStateException("delivery observer failed after acceptance");
+            }
+        })) {
+            TaskRecord rec = test.run("linear");
+            checkEq("linear observer failure never redelivers", 1, attempts.get());
+            checkEq("linear observer failure keeps delivered state", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+            checkEq("linear observer failure never reexecutes", 1, test.starts.get());
+        }
+    }
+
+    private static void testBackgroundPollCompatibility() throws Exception {
+        for (String mode : new String[]{null, "poll"}) {
+            final AtomicInteger attempts = new AtomicInteger();
+            try (BackgroundCase test = new BackgroundCase(1, task -> {
+                attempts.incrementAndGet();
+                return true;
+            })) {
+                TaskRecord rec = test.run(mode);
+                checkEq("poll mode preserved " + mode, TaskRecord.Mode.POLL, rec.mode);
+                checkEq("poll legacy state preserved " + mode, TaskRecord.State.DELIVERED, rec.state());
+                checkEq("poll does not push " + mode, 0, attempts.get());
+                checkEq("poll delivery not requested " + mode,
+                        TaskRecord.DeliveryState.NOT_REQUESTED, rec.deliveryState());
+            }
+        }
+    }
+
+    private static void testBackgroundInvalidMode() {
+        try (BackgroundCase test = new BackgroundCase(1, null)) {
+            ToolResult invalid = test.tool.execute(test.context, ToolCall.of("invalid", "run_in_background",
+                    Json.obj("label", "invalid", "mode", "unknown", "millis", 0)));
+            check("background rejects invalid mode", invalid.error);
+            checkEq("background invalid mode creates no task", 0, test.store.size());
+            checkEq("background invalid mode never executes", 0, test.starts.get());
+        }
+    }
+
+    private static void testBackgroundDispatchRejected() {
+        try (BackgroundCase test = new BackgroundCase(1, null)) {
+            test.tool.shutdown();
+            ToolResult rejected = test.tool.execute(test.context, ToolCall.of("rejected", "run_in_background",
+                    Json.obj("label", "rejected", "mode", "linear", "millis", 0)));
+            check("background rejected dispatch returns error", rejected.error);
+            TaskRecord rec = test.store.ofSession("background-test").get(0);
+            check("background rejected dispatch terminal", rec.isDone());
+            checkEq("background rejected dispatch failed", TaskRecord.State.FAILED, rec.state());
+            checkEq("background rejected dispatch never executes", 0, test.starts.get());
+        }
+    }
+
+    private static void testLinearInboxLifecycle() throws Exception {
+        // 0: 下一轮消费；1: 完成前关闭；2: 入队后、消费前关闭。
+        for (int scenario = 0; scenario < 3; scenario++) {
+            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch finished = new CountDownLatch(1);
+            final AtomicInteger starts = new AtomicInteger();
+            EventListener events = (type, detail) -> {
+                if ("bg.started".equals(type)) {
+                    starts.incrementAndGet();
+                    try {
+                        awaitBackground(release, "release background execution");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(e);
+                    }
+                } else if ("bg.done".equals(type)) {
+                    finished.countDown();
+                }
+            };
+            BackgroundTaskTool background = new BackgroundTaskTool();
+            ToolRegistry registry = new ToolRegistry().register(background).register(new QueryTaskTool());
+            TaskStore store = new TaskStore();
+            AgentConfig config = AgentConfig.builder().deliveryMaxAttempts(1).build();
+            ScriptedLlmClient llm = new ScriptedLlmClient()
+                    .thenCall("dispatch", ToolCall.of("linear", "run_in_background",
+                            Json.obj("label", "inbox", "mode", "linear", "millis", 0)))
+                    .thenSay("submitted");
+            AgentLoop loop = new AgentLoop(config, llm, registry, ApprovalGateway.builder().build(),
+                    events, store, okDelivery(), "linear-inbox");
+            try {
+                checkEq("linear parent finishes without waiting " + scenario,
+                        RunResult.Status.COMPLETED, loop.run("start").status);
+                if (scenario == 1) {
+                    loop.shutdown();
+                }
+                release.countDown();
+                awaitBackground(finished, "linear inbox completion " + scenario);
+                TaskRecord rec = store.ofSession("linear-inbox").get(0);
+                checkEq("linear inbox task completes " + scenario, TaskRecord.State.COMPLETED, rec.state());
+                if (scenario == 0) {
+                    checkEq("linear inbox queued is not delivered", TaskRecord.DeliveryState.QUEUED, rec.deliveryState());
+                    llm.thenSay("received");
+                    RunResult next = loop.run("continue");
+                    checkEq("linear inbox consumed then delivered", TaskRecord.DeliveryState.DELIVERED, rec.deliveryState());
+                    checkEq("linear inbox injected once", 1, countTaskMessages(next.messages, rec.uid));
+                    llm.thenSay("again");
+                    checkEq("linear inbox not injected again", 1, countTaskMessages(loop.run("continue").messages, rec.uid));
+                } else {
+                    if (scenario == 2) {
+                        checkEq("linear inbox queued before shutdown", TaskRecord.DeliveryState.QUEUED, rec.deliveryState());
+                        loop.shutdown();
+                    }
+                    checkEq("linear shutdown preserves pending result " + scenario,
+                            TaskRecord.DeliveryState.PENDING, rec.deliveryState());
+                    ToolContext queryContext = new ToolContext("linear-inbox", "main", 0, true, config,
+                            EventListener.NOOP, store, registry, new AtomicBoolean(false), null);
+                    ToolResult query = new QueryTaskTool().execute(queryContext,
+                            ToolCall.of("query", "query_task", Json.obj("task_uid", rec.uid)));
+                    check("linear shutdown result queryable " + scenario,
+                            !query.error && query.content.contains(rec.result()) && query.content.contains("PENDING"));
+                }
+                checkEq("linear inbox execution once " + scenario, 1, starts.get());
+            } finally {
+                release.countDown();
+                loop.shutdown();
+                background.shutdown();
+            }
+        }
+    }
+
+    private static int countTaskMessages(List<Message> messages, String uid) {
+        int count = 0;
+        for (Message message : messages) {
+            if (message.role == Message.Role.SYSTEM && message.content != null
+                    && message.content.contains("[后台任务完成] uid=" + uid + " ")) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static void awaitBackground(CountDownLatch latch, String name) throws InterruptedException {
+        if (!latch.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Timed out: " + name);
+        }
+    }
+
     private static void testQueryOtherSessions() {
         TaskStore store = new TaskStore();
         store.create("u1", TaskRecord.Kind.BACKGROUND, TaskRecord.Mode.POLL, "sessA", "main", "a");
@@ -507,6 +796,53 @@ public final class SelfTest {
             sb.append('x');
         }
         return sb.toString();
+    }
+
+    /** 用有界等待同步后台线程，断言始终只在主测试线程执行。 */
+    private static final class BackgroundCase implements AutoCloseable {
+        final BackgroundTaskTool tool = new BackgroundTaskTool();
+        final TaskStore store = new TaskStore();
+        final AtomicInteger starts = new AtomicInteger();
+        final AtomicBoolean aborted = new AtomicBoolean();
+        final CountDownLatch finished = new CountDownLatch(1);
+        final ToolContext context;
+
+        BackgroundCase(int attempts, TaskDelivery delivery) {
+            this(attempts, delivery, EventListener.NOOP);
+        }
+
+        BackgroundCase(int attempts, TaskDelivery delivery, EventListener observer) {
+            EventListener events = (type, detail) -> {
+                if ("bg.started".equals(type)) {
+                    starts.incrementAndGet();
+                }
+                observer.onEvent(type, detail);
+                if ("bg.done".equals(type)) {
+                    finished.countDown();
+                }
+            };
+            context = new ToolContext("background-test", "main", 0, true,
+                    AgentConfig.builder().deliveryMaxAttempts(attempts).build(), events,
+                    store, new ToolRegistry().register(tool), aborted, null, delivery);
+        }
+
+        TaskRecord run(String mode) throws Exception {
+            Map<String, Object> args = Json.obj("label", "linear-test", "millis", 0);
+            if (mode != null) {
+                args.put("mode", mode);
+            }
+            ToolResult dispatch = tool.execute(context, ToolCall.of("background", "run_in_background", args));
+            if (dispatch.error) {
+                throw new IllegalStateException(dispatch.content);
+            }
+            awaitBackground(finished, "background completion");
+            return store.get(dispatch.taskUid);
+        }
+
+        @Override
+        public void close() {
+            tool.shutdown();
+        }
     }
 
     /** 需要审批的工具。 */

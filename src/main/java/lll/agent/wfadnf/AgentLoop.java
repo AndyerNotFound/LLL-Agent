@@ -27,6 +27,7 @@ public final class AgentLoop {
     private final EventListener events;
     private final TaskStore tasks;
     private final ResultDelivery delivery;
+    private final TaskDelivery taskDelivery;
     private final ContextCompactor compactor;
     private final ToolDispatcher dispatcher;
     private final SubAgentRunner subAgents;
@@ -39,8 +40,10 @@ public final class AgentLoop {
 
     private final List<Message> messages = new ArrayList<Message>();
     private final AtomicBoolean aborted = new AtomicBoolean(false);
+    private volatile boolean closed;
     /** 后台任务跑完的结果先落这儿，下一轮开头注入对话。 */
     private final ConcurrentLinkedQueue<String> inbox = new ConcurrentLinkedQueue<String>();
+    private final ConcurrentLinkedQueue<TaskRecord> taskInbox = new ConcurrentLinkedQueue<TaskRecord>();
 
     private volatile Usage lastUsage = Usage.EMPTY;
     /** 累计被批准的重试次数，RunResult 里对外报告用。 */
@@ -84,6 +87,25 @@ public final class AgentLoop {
                 return true;
             }
         });
+        this.taskDelivery = new TaskDelivery() {
+            @Override
+            public boolean deliver(TaskRecord task) {
+                synchronized (taskInbox) {
+                    if (aborted.get() || closed) {
+                        return false;
+                    }
+                    // 由执行终态直接触发；入队不等于主代理已经消费。
+                    task.deliveryQueued();
+                    taskInbox.add(task);
+                    return true;
+                }
+            }
+
+            @Override
+            public boolean awaitsConsumption() {
+                return true;
+            }
+        };
     }
 
     public AgentLoop systemPrompt(String text) {
@@ -197,7 +219,7 @@ public final class AgentLoop {
             events.onEvent("loop.toolCalls", calls.size() + " 个工具请求，并行上限 " + config.maxToolParallelism);
 
             ToolContext ctx = new ToolContext(sessionId, agentId, depth, foreground, config,
-                    events, tasks, registry, aborted, subAgents);
+                    events, tasks, registry, aborted, subAgents, taskDelivery);
             List<ToolResult> results = dispatcher.executeBatch(ctx, calls);
 
             for (ToolResult r : results) {
@@ -293,6 +315,17 @@ public final class AgentLoop {
             messages.add(Message.system(item));
             events.onEvent("loop.inbox", "注入后台结果");
         }
+        TaskRecord task;
+        while ((task = taskInbox.poll()) != null) {
+            String text = "[后台任务完成] uid=" + task.uid + " agent=" + task.parentAgentId
+                    + " status=" + task.state() + "\n" + task.result();
+            if (task.error() != null) {
+                text += "\n错误: " + task.error();
+            }
+            messages.add(Message.system(text));
+            task.markDelivered();
+            events.onEvent("loop.inbox", "注入后台线性任务结果 " + task.uid);
+        }
         // 主代理顺手收一下积压的后台子代理审批
         List<Approval.Request> pending = approvals.drainInbox();
         for (Approval.Request req : pending) {
@@ -321,6 +354,13 @@ public final class AgentLoop {
     }
 
     public void shutdown() {
+        synchronized (taskInbox) {
+            closed = true;
+            TaskRecord task;
+            while ((task = taskInbox.poll()) != null) {
+                task.deliveryPending("主代理已关闭，未接收的最终结果保留供 query_task 查询");
+            }
+        }
         dispatcher.shutdown();
         subAgents.shutdown();
     }
