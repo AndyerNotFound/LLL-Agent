@@ -68,7 +68,8 @@ jobs:
           $files = Get-ChildItem -Path src/test/java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
           $files | Set-Content -Encoding UTF8 test-sources.txt
           javac -encoding UTF-8 -cp out -d out-test "@test-sources.txt"
-          java -Dfile.encoding=UTF-8 -cp "out;out-test" lll.agent.wfadnf.SelfTest
+          # PowerShell 会把 -Dfile.encoding=UTF-8 拆成两个参数，必须加引号
+          java "-Dfile.encoding=UTF-8" -cp "out;out-test" lll.agent.wfadnf.SelfTest
 
       - name: Run demo (bash)
         if: runner.os != 'Windows'
