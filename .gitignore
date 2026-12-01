@@ -1,8 +1,22 @@
+# 纯 Java 构建产物（build.sh）
 out/
 out-test/
 sources.txt
 test-sources.txt
 *.class
+
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+
+# 签名材料：绝不入库
+app/app.key
+*.key
+*.jks
+*.keystore
+
 .idea/
 *.iml
 .DS_Store

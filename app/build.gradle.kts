@@ -1,0 +1,97 @@
+import java.io.FileInputStream
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+}
+
+// ---------------------------------------------------------------------------
+// 签名信息从 local.properties 读（CI 里由 SIGNING_CONFIG secret 写入，
+// 本地开发时手动建一份，两个文件都不要提交）。
+//   storeFile=app.key
+//   storePassword=***
+//   keyAlias=***
+//   keyPassword=***
+// ---------------------------------------------------------------------------
+val signingProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) FileInputStream(file).use { load(it) }
+}
+
+/** storeFile 既可能是 app.key 这种相对 app 模块的路径，也可能是仓库根目录的相对路径 */
+fun resolveStoreFile(value: String): File =
+    file(value).takeIf { it.exists() } ?: rootProject.file(value)
+
+val releaseStoreFile: File? = signingProps.getProperty("storeFile")
+    ?.let { resolveStoreFile(it) }
+    ?.takeIf { it.exists() }
+val releaseStorePassword: String? = signingProps.getProperty("storePassword")
+val releaseKeyAlias: String? = signingProps.getProperty("keyAlias")
+val releaseKeyPassword: String? = signingProps.getProperty("keyPassword")
+val hasReleaseSigning = releaseStoreFile != null &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+// canary 构建用 CI 的 run number 递进版本号，本地构建保持干净版本
+val canaryRun: Int? = providers.gradleProperty("canaryRun").orNull?.toIntOrNull()
+
+android {
+    namespace = "lll.agent.wfadnf"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "lll.agent.wfadnf"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = canaryRun?.let { 1000 + it } ?: 1
+        versionName = canaryRun?.let { "0.1.0-canary.$it" } ?: "0.1.0"
+        resourceConfigurations += listOf("zh", "en")
+    }
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        viewBinding = true
+    }
+}
+
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.core:core:1.13.1")
+    implementation("com.google.android.material:material:1.12.0")
+}
+
+// 没有签名密钥时（本地 clone 直接跑），release 会产出装不上的未签名包，
+// 这里把该情况显式说出来，而不是等到 install 时才莫名其妙失败。
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.name == "assembleRelease" || it.name == "bundleRelease" } && !hasReleaseSigning) {
+        logger.warn("[LLL-Agent] local.properties 里没有完整的签名配置，release 包将是未签名的。")
+    }
+}

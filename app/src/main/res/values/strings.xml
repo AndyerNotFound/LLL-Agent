@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">LLL Agent</string>
+    <string name="input_hint">输入消息</string>
+    <string name="input_helper">多行输入，回车换行</string>
+</resources>

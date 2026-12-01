@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="input_hint">Message</string>
+    <string name="input_helper">Multiline input, Enter inserts a new line</string>
+</resources>
