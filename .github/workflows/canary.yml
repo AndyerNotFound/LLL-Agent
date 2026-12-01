@@ -49,15 +49,19 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${KEYSTORE_BASE_64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] \
-             || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::warning::签名 secret 不全，退回 debug 构建（用 runner 临时签名，接口一致可安装）"
+             || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::warning::签名 secret 不全，退回 debug 构建（runner 临时签名，接口一致可安装）"
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # base64 可能带换行，先全部去掉再解码
           echo "::add-mask::$KEYSTORE_PASSWORD"
           echo "::add-mask::$KEY_PASSWORD"
+
+          # secret 里偶尔被手贴进尾部换行/空格，先统一清掉再比对
+          STORE_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+          KEY_PASS=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')
+          ALIAS_WANTED=$(printf '%s' "${KEY_ALIAS:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 
           printf '%s' "$KEYSTORE_BASE_64" | tr -d '\r\n ' | base64 -d > app/app.jks
           if [ ! -s app/app.jks ]; then
@@ -65,27 +69,55 @@ jobs:
             exit 1
           fi
 
-          # 先确认这个 keystore 打得开、别名对得上，免得打包到一半才报错
-          ALIASES=$(keytool -list -keystore app/app.jks -storepass "$KEYSTORE_PASSWORD" 2>&1) || {
-            echo "::error::keystore 打不开（口令不对或文件损坏）"
-            echo "$ALIASES" | tail -5
+          # 别让别名拼写问题卡住打包：直接从 keystore 里读私有密钥条目的别名
+          # keytool 对 JKS 打的是表格（别名, 日期, PrivateKeyEntry），对 PKCS12 打的是
+          # 「Alias name: / Entry type:」分块，两种格式都认
+          PRIVATE_ALIASES=$(keytool -list -keystore app/app.jks -storepass "$STORE_PASS" 2>/dev/null \
+            | awk '
+                /^[[:space:]]*Alias name:/ {
+                  a = $0
+                  sub(/^[[:space:]]*Alias name:[[:space:]]*/, "", a)
+                  next
+                }
+                /PrivateKeyEntry/ {
+                  if (index($0, "Entry type:") > 0) {
+                    if (a != "") print a
+                  } else {
+                    split($0, parts, ",")
+                    print parts[1]
+                  }
+                  a = ""
+                }' \
+            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true)
+          if [ -z "$PRIVATE_ALIASES" ]; then
+            echo "::error::keystore 里没有 PrivateKeyEntry（口令不对或文件损坏）"
+            keytool -list -keystore app/app.jks -storepass "$STORE_PASS" 2>&1 | tail -3 || true
             exit 1
-          }
-          if ! printf '%s\n' "$ALIASES" | grep -qF "$KEY_ALIAS"; then
-            echo "::error::keystore 里没有别名 $KEY_ALIAS"
-            printf '%s\n' "$ALIASES" | tail -5
-            exit 1
+          fi
+
+          ALIAS=""
+          if [ -n "$ALIAS_WANTED" ] && printf '%s\n' "$PRIVATE_ALIASES" | grep -qxF "$ALIAS_WANTED"; then
+            ALIAS="$ALIAS_WANTED"
+          else
+            ALIAS_COUNT=$(printf '%s\n' "$PRIVATE_ALIASES" | wc -l | tr -d ' ')
+            if [ "$ALIAS_COUNT" = "1" ]; then
+              ALIAS=$(printf '%s\n' "$PRIVATE_ALIASES" | head -n 1)
+              echo "::warning::KEY_ALIAS 与 keystore 里的别名对不上，已自动改用唯一私钥条目「$ALIAS」"
+            else
+              echo "::error::KEY_ALIAS 对不上，且 keystore 里有多个私钥条目：$(printf '%s' "$PRIVATE_ALIASES" | tr '\n' ' ')"
+              exit 1
+            fi
           fi
 
           {
             echo "storeFile=app.jks"
-            echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
+            echo "storePassword=$STORE_PASS"
+            echo "keyAlias=$ALIAS"
+            echo "keyPassword=$KEY_PASS"
           } > local.properties
 
           echo "signed=true" >> "$GITHUB_OUTPUT"
-          echo "已注入签名配置，构建 signed release"
+          echo "已注入签名配置（alias=$ALIAS），构建 signed release"
 
       - name: Build release APK
         if: steps.signing.outputs.signed == 'true'
