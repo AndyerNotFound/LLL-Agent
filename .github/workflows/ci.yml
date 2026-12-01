@@ -19,6 +19,9 @@ jobs:
           # windows 上 JDK 8 的 javac 编码坑太多，单独用 11 覆盖
           - os: windows-latest
             java: '8'
+          # macOS runner 上没有 Temurin 8 的包（Available versions 里没有 8.x）
+          - os: macos-latest
+            java: '8'
     steps:
       - uses: actions/checkout@v4
 
