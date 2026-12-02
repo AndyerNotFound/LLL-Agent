@@ -479,7 +479,7 @@ fun ChatInputBar(
         ),
         label = "animatedCardHeight",
         // 缩回自然高度的那段跑完才放开约束；放开那一帧两者相等，不会回弹
-        finishedListener = { _, _ -> cardHeightPinned = false },
+        finishedListener = { cardHeightPinned = false },
     )
     // 全屏态与「正在缩回去」的这一段才由动画值说了算。
     // 注意别用「动画值 != 目标值」来判断：平时打字也会让目标值变化，
