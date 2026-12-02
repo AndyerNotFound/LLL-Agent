@@ -84,6 +84,34 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `bottom inset follows the keyboard`() {
+        // 键盘收起时离屏幕底 24dp；键盘弹起后 imePadding 接管，只剩 8dp 贴边
+        assertEquals(24.dp, ChatInputMetrics.RestingBottomInset)
+        assertEquals(8.dp, ChatInputMetrics.FocusedBottomInset)
+        assertTrue(ChatInputMetrics.FocusedBottomInset < ChatInputMetrics.RestingBottomInset)
+    }
+
+    @Test
+    fun `field height is capped at 128dp`() {
+        assertEquals(128.dp, ChatInputMetrics.FieldMaxHeight)
+        // 上限要明显高于单行，否则还没折行就开始滚动
+        assertTrue(ChatInputMetrics.FieldMaxHeight > ChatInputMetrics.ButtonSize)
+    }
+
+    @Test
+    fun `field and actions are separated by 8dp`() {
+        // 输入框下边距距按钮行顶部 8dp
+        assertEquals(8.dp, ChatInputMetrics.FieldToActionsGap)
+    }
+
+    @Test
+    fun `height changes are throttled`() {
+        // 128ms 的短动画吸收打字时的行数抖动
+        assertEquals(128, ChatInputMetrics.HeightThrottleMillis)
+        assertTrue(ChatInputMetrics.HeightThrottleMillis > 0)
+    }
+
+    @Test
     fun `focus transition is animated rather than instant`() {
         assertTrue(ChatInputMetrics.FocusTransitionMillis > 0)
     }

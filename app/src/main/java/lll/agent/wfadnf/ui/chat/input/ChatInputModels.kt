@@ -12,14 +12,6 @@ data class QuickMessage(
     val content: String,
 )
 
-enum class ChatInputLayout {
-    /** 单行胶囊：文字夹在左右两组按钮之间，随内容折行长高。 */
-    SINGLE,
-
-    /** 文字行在上，动作行在下；比胶囊高一档，按需显式选择。 */
-    DOUBLE,
-}
-
 /**
  * 输入栏的几何尺寸，按同心圆推导。
  *
@@ -61,8 +53,28 @@ internal object ChatInputMetrics {
     /** 聚焦时收拢到屏幕边缘的距离；比 [RestingScreenInset] 小，形成容器变换。 */
     val FocusedScreenInset = 8.dp
 
+    /** 键盘收起时，卡片底部距屏幕边缘的距离。 */
+    val RestingBottomInset = 24.dp
+
+    /** 键盘弹起时，卡片底部距键盘顶部的距离。 */
+    val FocusedBottomInset = 8.dp
+
+    /** 输入框文字区域的最高高度；超出后内部滚动。 */
+    val FieldMaxHeight = 128.dp
+
+    /** 输入框与下方按钮行之间的垂直间距。 */
+    val FieldToActionsGap = 8.dp
+
     /** 焦点切换时外边距过渡的时长。 */
     const val FocusTransitionMillis = 260
+
+    /**
+     * 容器高度跟随输入内容变化的节流时长。
+     *
+     * 打字时行数会频繁变化，直接跟随会让整条输入栏每帧抖动；
+     * 用一段短动画吸收这些变化，观感上是连续长高而不是跳变。
+     */
+    const val HeightThrottleMillis = 128
 
     /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */
     val GroupGapThreshold = 2.dp
@@ -73,10 +85,6 @@ internal object ChatInputMetrics {
 
 @Immutable
 data class ChatInputStyle(
-    /**
-     * 默认单行：卡片 8 + 32 + 8 = 48dp，与 24dp 圆角半径构成胶囊。
-     */
-    val layout: ChatInputLayout = ChatInputLayout.SINGLE,
     /** 卡片圆角；默认 24dp，即 48dp 直径。 */
     val cornerRadius: Dp = ChatInputMetrics.CardRadius,
     /** 卡片内边距；默认 8dp，与按钮半径一起决定内圆角。 */

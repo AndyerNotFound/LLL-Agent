@@ -90,7 +90,6 @@ class ChatInputBarUiTest {
                 value = text,
                 onValueChange = { text = it },
                 onSend = {},
-                layout = ChatInputLayout.SINGLE,
                 onModelClick = { modelClicked = true },
             )
         }
@@ -108,7 +107,6 @@ class ChatInputBarUiTest {
                 value = text,
                 onValueChange = { text = it },
                 onSend = {},
-                layout = ChatInputLayout.SINGLE,
                 quickMessages = listOf(QuickMessage("Quick", "quick")),
             )
         }
@@ -165,7 +163,6 @@ private fun TestInput(
     onValueChange: (String) -> Unit,
     onSend: (String) -> Unit,
     running: Boolean = false,
-    layout: ChatInputLayout = ChatInputLayout.DOUBLE,
     quickMessages: List<QuickMessage> = emptyList(),
     sendOnEnter: Boolean = false,
     onModelClick: () -> Unit = {},
@@ -179,7 +176,7 @@ private fun TestInput(
             running = running,
             modelName = "Test model",
             quickMessages = quickMessages,
-            style = ChatInputStyle(layout = layout, sendOnEnter = sendOnEnter),
+            style = ChatInputStyle(sendOnEnter = sendOnEnter),
             applyWindowInsets = false,
             onModelClick = onModelClick,
             onStop = onStop,

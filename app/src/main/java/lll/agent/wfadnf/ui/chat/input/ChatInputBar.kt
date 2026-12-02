@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,8 +66,6 @@ fun ChatInputBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val action = primaryActionFor(running, value)
     var fieldFocused by remember { mutableStateOf(false) }
-    val expanded = style.layout == ChatInputLayout.SINGLE &&
-        shouldExpandSingleLine(fieldFocused, value)
 
     fun hideKeyboard() {
         // 与 L3Hub 一致：先交还焦点再收键盘，避免部分输入法吞掉这次点击。
@@ -99,7 +96,7 @@ fun ChatInputBar(
     } ?: collapsedPlaceholder
 
     // 容器变换的判据是输入法是否唤起，而不是焦点本身：
-    // 键盘弹起就展开到 8dp，键盘收起就退回 24dp。
+    // 键盘弹起就展开成双行、贴到 8dp；键盘收起就退回单行胶囊、离底 24dp。
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     var keyboardVisible by remember { mutableStateOf(false) }
@@ -114,15 +111,29 @@ fun ChatInputBar(
             }
     }
 
-    // 只动外边距：卡片内部的 8dp 内边距、圆角和同心圆几何都不参与。
+    // 有内容时不收起：即使键盘临时收起，也保持双行展开，否则文字会被挤回单行胶囊
+    val hasContent = value.isNotEmpty()
+    val expandedLayout = keyboardVisible || hasContent
+
     val horizontalInset by animateDpAsState(
-        targetValue = if (keyboardVisible) {
+        targetValue = if (expandedLayout) {
             ChatInputMetrics.FocusedScreenInset
         } else {
             ChatInputMetrics.RestingScreenInset
         },
         animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
         label = "chatInputScreenInset",
+    )
+    // 键盘收起时由这里给出 24dp；键盘弹起时 imePadding 已把卡片顶到键盘上方，
+    // 此时只需要 8dp 的贴边间距。
+    val bottomInset by animateDpAsState(
+        targetValue = if (expandedLayout) {
+            ChatInputMetrics.FocusedBottomInset
+        } else {
+            ChatInputMetrics.RestingBottomInset
+        },
+        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
+        label = "chatInputBottomInset",
     )
 
     Surface(
@@ -140,12 +151,19 @@ fun ChatInputBar(
                     },
                 )
                 .padding(horizontal = horizontalInset)
-                .padding(bottom = ChatInputMetrics.EdgePadding),
+                .padding(bottom = bottomInset),
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(tween(220)),
+                    // 高度跟随输入内容，节流 128ms：打字时行数频繁变化，
+                    // 直接跟随会逐帧抖动，用短动画吸收成连续长高。
+                    .animateContentSize(
+                        animationSpec = tween(
+                            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                    ),
                 shape = RoundedCornerShape(style.cornerRadius),
                 tonalElevation = 0.dp,
                 border = BorderStroke(
@@ -156,15 +174,22 @@ fun ChatInputBar(
             ) {
                 Column(
                     modifier = Modifier.padding(style.edgePadding),
-                    verticalArrangement = Arrangement.spacedBy(style.edgePadding),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (expandedLayout) {
+                            ChatInputMetrics.FieldToActionsGap
+                        } else {
+                            style.edgePadding
+                        },
+                    ),
                 ) {
-                    when (style.layout) {
-                        ChatInputLayout.SINGLE -> SingleLineContent(
+                    if (expandedLayout) {
+                        // 聚焦态：输入框移到上行，下方是按钮行
+                        ExpandedContent(
                             value = value,
                             onValueChange = onValueChange,
                             onSubmit = ::submit,
                             onFocusChange = { fieldFocused = it },
-                            placeholder = if (expanded) expandedPlaceholder else collapsedPlaceholder,
+                            placeholder = expandedPlaceholder,
                             modelName = modelName,
                             quickMessages = quickMessages,
                             sendOnEnter = style.sendOnEnter,
@@ -173,12 +198,14 @@ fun ChatInputBar(
                             onModelClick = onModelClick,
                             onLongSend = longSendAction,
                         )
-
-                        ChatInputLayout.DOUBLE -> DoubleLineContent(
+                    } else {
+                        // 收起态：单行胶囊，文字夹在左右两组按钮之间
+                        CollapsedContent(
                             value = value,
                             onValueChange = onValueChange,
                             onSubmit = ::submit,
                             onFocusChange = { fieldFocused = it },
+                            placeholder = collapsedPlaceholder,
                             modelName = modelName,
                             quickMessages = quickMessages,
                             sendOnEnter = style.sendOnEnter,
@@ -194,8 +221,9 @@ fun ChatInputBar(
     }
 }
 
+/** 收起态：单行胶囊，文字夹在左右两组按钮之间。 */
 @Composable
-private fun SingleLineContent(
+private fun CollapsedContent(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
@@ -261,12 +289,19 @@ private fun SingleLineContent(
     }
 }
 
+/**
+ * 展开态：输入框移到上行，按钮行在下。
+ *
+ * 输入框上边距距卡片边缘 8dp（由外层 padding 给出），
+ * 下边距距按钮行顶部 8dp（由外层 spacedBy 给出），高度随内容变化，最高 128dp。
+ */
 @Composable
-private fun DoubleLineContent(
+private fun ExpandedContent(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
+    placeholder: String,
     modelName: String?,
     quickMessages: List<QuickMessage>,
     sendOnEnter: Boolean,
@@ -281,9 +316,7 @@ private fun DoubleLineContent(
         onSubmit = onSubmit,
         sendOnEnter = sendOnEnter,
         onFocusChange = onFocusChange,
-        leadingIcon = {
-            QuickMessageButton(quickMessages, value, onValueChange)
-        },
+        placeholder = { MorphingPlaceholder(target = placeholder) },
         fullscreenWhenFocused = true,
     )
 
@@ -292,10 +325,23 @@ private fun DoubleLineContent(
             .fillMaxWidth()
             .height(CollapsedContentHeight),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ChatInputMetrics.ContentGap),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        ModelButton(modelName, onModelClick)
-        Spacer(Modifier.weight(1f))
+        // 快捷消息 + 模型并成一组
+        ButtonGroup {
+            QuickMessageButton(
+                quickMessages = quickMessages,
+                value = value,
+                onValueChange = onValueChange,
+                grouped = true,
+            )
+            ModelButton(
+                modelName = modelName,
+                onClick = onModelClick,
+                grouped = true,
+            )
+        }
+        // 更多 + 发送并成第二组
         ButtonGroup {
             MoreButton(onClick = onMoreClick, grouped = true)
             SendButton(
