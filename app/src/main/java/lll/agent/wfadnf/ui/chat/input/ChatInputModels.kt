@@ -47,6 +47,12 @@ internal object ChatInputMetrics {
     /** 文字与按钮之间的横向间隔。 */
     val ContentGap = 8.dp
 
+    /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */
+    val GroupGapThreshold = 2.dp
+
+    /** 收起态卡片高度：上下边距加内容带。 */
+    val CardHeight: Dp = EdgePadding * 2 + ButtonSize
+
     /** 未聚焦时，卡片距离屏幕左右边缘的距离。 */
     val RestingScreenInset = 24.dp
 
