@@ -370,21 +370,21 @@ fun ChatInputBar(
                             quickMessages = quickMessages,
                             value = value,
                             onValueChange = onValueChange,
-                            grouped = true,
+                            slot = ButtonSlot.START,
                         )
                         ModelButton(
                             modelName = modelName,
                             onClick = onModelClick,
-                            grouped = true,
+                            slot = ButtonSlot.END,
                         )
                     }
                     ButtonGroup {
-                        MoreButton(onClick = onMoreClick, grouped = true)
+                        MoreButton(onClick = onMoreClick, slot = ButtonSlot.START)
                         SendButton(
                             action = action,
                             onClick = ::submit,
                             onLongClick = longSendAction,
-                            grouped = true,
+                            slot = ButtonSlot.END,
                         )
                     }
                 }

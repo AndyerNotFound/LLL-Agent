@@ -1,5 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +73,39 @@ class ChatInputGeometryTest {
         assertTrue(0.dp < ChatInputMetrics.GroupGapThreshold)
         // 组内两个 32dp 按钮拼成一颗 64dp 长的胶囊，两端圆角仍是同心圆半径 16dp
         assertEquals(64.dp, ChatInputMetrics.ButtonSize * 2)
+    }
+
+    @Test
+    fun `segments keep 8dp gap and 2dp inner corners`() {
+        // 拼接样式：每个按钮独立铺底，之间留 8dp；朝内的角收窄到 2dp
+        assertEquals(8.dp, ChatInputMetrics.SegmentGap)
+        assertEquals(2.dp, ChatInputMetrics.SegmentInnerRadius)
+        assertTrue(ChatInputMetrics.SegmentInnerRadius < ChatInputMetrics.ButtonRadius)
+    }
+
+    @Test
+    fun `segment shape rounds only the outer corners`() {
+        // 组首只圆左侧，组尾只圆右侧，中间四角都收窄
+        assertEquals(
+            RoundedCornerShape(
+                topStart = ChatInputMetrics.ButtonRadius,
+                bottomStart = ChatInputMetrics.ButtonRadius,
+                topEnd = ChatInputMetrics.SegmentInnerRadius,
+                bottomEnd = ChatInputMetrics.SegmentInnerRadius,
+            ),
+            segmentShape(ButtonSlot.START),
+        )
+        assertEquals(
+            RoundedCornerShape(
+                topStart = ChatInputMetrics.SegmentInnerRadius,
+                bottomStart = ChatInputMetrics.SegmentInnerRadius,
+                topEnd = ChatInputMetrics.ButtonRadius,
+                bottomEnd = ChatInputMetrics.ButtonRadius,
+            ),
+            segmentShape(ButtonSlot.END),
+        )
+        assertEquals(RoundedCornerShape(ChatInputMetrics.SegmentInnerRadius), segmentShape(ButtonSlot.MIDDLE))
+        assertEquals(RoundedCornerShape(ChatInputMetrics.ButtonRadius), segmentShape(ButtonSlot.SINGLE))
     }
 
     @Test

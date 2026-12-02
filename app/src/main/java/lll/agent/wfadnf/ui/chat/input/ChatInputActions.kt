@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -23,9 +22,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -46,16 +48,58 @@ import lll.agent.wfadnf.R
 @Composable
 internal fun standardButtonColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
 
+/** 按钮在拼接组里的位置，决定四个角各自用外缘半径还是内缘半径。 */
+internal enum class ButtonSlot {
+    /** 独占：四角都用外缘半径，也就是一颗完整的圆。 */
+    SINGLE,
+
+    /** 组内第一个：左侧圆，右侧收窄。 */
+    START,
+
+    /** 组内中间：四角都收窄。 */
+    MIDDLE,
+
+    /** 组内最后一个：右侧圆，左侧收窄。 */
+    END,
+}
+
 /**
- * 直径 32dp 的图标按钮（半径由同心圆得出：24 − 8 = 16dp）。
+ * 拼接样式：外缘用 [ChatInputMetrics.ButtonRadius]，
+ * 朝向相邻按钮的角收窄到 [ChatInputMetrics.SegmentInnerRadius]。
+ */
+internal fun segmentShape(slot: ButtonSlot): Shape {
+    val outer = ChatInputMetrics.ButtonRadius
+    val inner = ChatInputMetrics.SegmentInnerRadius
+    return when (slot) {
+        ButtonSlot.SINGLE -> RoundedCornerShape(outer)
+        ButtonSlot.START -> RoundedCornerShape(
+            topStart = outer,
+            bottomStart = outer,
+            topEnd = inner,
+            bottomEnd = inner,
+        )
+
+        ButtonSlot.MIDDLE -> RoundedCornerShape(inner)
+        ButtonSlot.END -> RoundedCornerShape(
+            topStart = inner,
+            bottomStart = inner,
+            topEnd = outer,
+            bottomEnd = outer,
+        )
+    }
+}
+
+/**
+ * 直径 32dp 的图标按钮，各自铺底，不共享背景。
  *
- * 视觉尺寸就是 [ChatInputMetrics.ButtonSize]，它决定了按钮中心到卡片边缘为 16dp。
+ * 形状由 [slot] 决定：独立按钮是正圆，拼接组的两端只圆外侧。
  */
 @Composable
 internal fun ActionIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
     containerColor: Color = standardButtonColor(),
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     content: @Composable () -> Unit,
@@ -63,7 +107,7 @@ internal fun ActionIconButton(
     Box(
         modifier = modifier
             .size(ChatInputMetrics.ButtonSize)
-            .clip(CircleShape)
+            .clip(segmentShape(slot))
             .background(containerColor)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -72,8 +116,8 @@ internal fun ActionIconButton(
             modifier = Modifier.size(ChatInputMetrics.IconSize),
             contentAlignment = Alignment.Center,
         ) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.material3.LocalContentColor provides contentColor,
+            CompositionLocalProvider(
+                LocalContentColor provides contentColor,
             ) {
                 content()
             }
@@ -82,8 +126,10 @@ internal fun ActionIconButton(
 }
 
 /**
- * 相邻间距小于 [ChatInputMetrics.GroupGapThreshold] 的按钮并成一组：
- * 共用一块 Standard 背景，拼成一颗胶囊，而不是两个各自独立的圆。
+ * 拼接样式的按钮组。
+ *
+ * 没有一体化背景：每个按钮各自铺底，之间留 [ChatInputMetrics.SegmentGap]。
+ * 组内首尾按钮只圆外侧，朝内的角收窄成 2dp，视觉上仍然连成一段。
  */
 @Composable
 internal fun ButtonGroup(
@@ -91,73 +137,41 @@ internal fun ButtonGroup(
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = modifier
-            // 组的外圆角也用同心圆半径，而不是直径的一半
-            .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
-            .background(standardButtonColor()),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        horizontalArrangement = Arrangement.spacedBy(ChatInputMetrics.SegmentGap),
         content = content,
     )
 }
 
-/** 组内按钮不再自己铺底，否则会在组背景上叠出两块更亮的圆。 */
 @Composable
-internal fun GroupedActionIconButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
+internal fun MoreButton(onClick: () -> Unit, slot: ButtonSlot = ButtonSlot.SINGLE) {
     ActionIconButton(
         onClick = onClick,
-        modifier = modifier,
-        containerColor = Color.Transparent,
-        content = content,
-    )
-}
-
-@Composable
-internal fun MoreButton(onClick: () -> Unit, grouped: Boolean = false) {
-    val icon: @Composable () -> Unit = {
+        modifier = Modifier.testTag(ChatInputTags.MORE),
+        slot = slot,
+    ) {
         Icon(
             imageVector = Icons.Rounded.Add,
             contentDescription = stringResource(R.string.more_options),
         )
     }
-    if (grouped) {
-        GroupedActionIconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(ChatInputTags.MORE),
-            content = icon,
-        )
-    } else {
-        ActionIconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(ChatInputTags.MORE),
-            content = icon,
-        )
-    }
 }
 
 @Composable
-internal fun ModelButton(modelName: String?, onClick: () -> Unit, grouped: Boolean = false) {
-    val icon: @Composable () -> Unit = {
+internal fun ModelButton(
+    modelName: String?,
+    onClick: () -> Unit,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
+) {
+    ActionIconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(ChatInputTags.MODEL_BUTTON),
+        slot = slot,
+    ) {
         Icon(
             imageVector = Icons.Rounded.Tune,
             contentDescription = modelName ?: stringResource(R.string.model_list_select_model),
-        )
-    }
-    if (grouped) {
-        GroupedActionIconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(ChatInputTags.MODEL_BUTTON),
-            content = icon,
-        )
-    } else {
-        ActionIconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(ChatInputTags.MODEL_BUTTON),
-            content = icon,
         )
     }
 }
@@ -168,7 +182,7 @@ internal fun SendButton(
     action: PrimaryAction,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
-    grouped: Boolean = false,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
 ) {
     val showStop = action == PrimaryAction.STOP
     val contentColor = when (action) {
@@ -176,45 +190,35 @@ internal fun SendButton(
         PrimaryAction.DISABLED -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         PrimaryAction.SEND -> MaterialTheme.colorScheme.primary
     }
-    val icon: @Composable () -> Unit = {
-        Icon(
-            imageVector = if (showStop) Icons.Rounded.Close else Icons.Rounded.ArrowUpward,
-            contentDescription = stringResource(if (showStop) R.string.stop else R.string.send),
-        )
-    }
 
-    if (grouped) {
+    Box(
+        modifier = Modifier
+            .size(ChatInputMetrics.ButtonSize)
+            .testTag(ChatInputTags.SEND)
+            .clip(segmentShape(slot))
+            .background(standardButtonColor())
+            .combinedClickable(
+                enabled = action != PrimaryAction.DISABLED,
+                onClick = onClick,
+                onLongClick = onLongClick.takeIf { action == PrimaryAction.SEND },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
-            modifier = Modifier
-                .size(ChatInputMetrics.ButtonSize)
-                .testTag(ChatInputTags.SEND)
-                .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
-                .combinedClickable(
-                    enabled = action != PrimaryAction.DISABLED,
-                    onClick = onClick,
-                    onLongClick = onLongClick.takeIf { action == PrimaryAction.SEND },
-                ),
+            modifier = Modifier.size(ChatInputMetrics.IconSize),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier.size(ChatInputMetrics.IconSize),
-                contentAlignment = Alignment.Center,
+            CompositionLocalProvider(
+                LocalContentColor provides contentColor,
             ) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.material3.LocalContentColor provides contentColor,
-                ) {
-                    icon()
-                }
+                Icon(
+                    imageVector = if (showStop) Icons.Rounded.Close else Icons.Rounded.ArrowUpward,
+                    contentDescription = stringResource(
+                        if (showStop) R.string.stop else R.string.send,
+                    ),
+                )
             }
         }
-    } else {
-        ActionIconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(ChatInputTags.SEND),
-            enabled = action != PrimaryAction.DISABLED,
-            contentColor = contentColor,
-            content = icon,
-        )
     }
 }
 
@@ -224,41 +228,30 @@ internal fun QuickMessageButton(
     quickMessages: List<QuickMessage>,
     value: String,
     onValueChange: (String) -> Unit,
-    grouped: Boolean = false,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
 
-    val trigger: @Composable () -> Unit = {
-        Icon(
-            imageVector = Icons.Rounded.Bolt,
-            contentDescription = stringResource(R.string.quick_messages),
-        )
-    }
-
     Box {
-        if (grouped) {
+        Box(
+            modifier = Modifier
+                .size(ChatInputMetrics.ButtonSize)
+                .clip(segmentShape(slot))
+                .background(standardButtonColor())
+                .testTag(ChatInputTags.QUICK)
+                .combinedClickable(onClick = { expanded = !expanded }),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
-                modifier = Modifier
-                    .size(ChatInputMetrics.ButtonSize)
-                    .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
-                    .testTag(ChatInputTags.QUICK)
-                    .combinedClickable(onClick = { expanded = !expanded }),
+                modifier = Modifier.size(ChatInputMetrics.IconSize),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.size(ChatInputMetrics.IconSize),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    trigger()
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = stringResource(R.string.quick_messages),
+                )
             }
-        } else {
-            ActionIconButton(
-                onClick = { expanded = !expanded },
-                modifier = Modifier.testTag(ChatInputTags.QUICK),
-                content = trigger,
-            )
         }
 
         DropdownMenu(

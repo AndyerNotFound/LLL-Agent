@@ -47,6 +47,12 @@ internal object ChatInputMetrics {
     /** 文字与按钮之间的横向间隔。 */
     val ContentGap = 8.dp
 
+    /** 按钮之间的最小边距。 */
+    val SegmentGap = 8.dp
+
+    /** 拼接组内朝向相邻按钮的圆角；外缘仍用 [ButtonRadius]。 */
+    val SegmentInnerRadius = 2.dp
+
     /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */
     val GroupGapThreshold = 2.dp
 
