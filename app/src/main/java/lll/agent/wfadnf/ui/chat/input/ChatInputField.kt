@@ -82,7 +82,8 @@ internal fun ChatInputTextField(
     var focused by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     val showFullscreen = showFullscreenAction &&
-        (value.isNotEmpty() || (fullscreenWhenFocused && focused))    val fieldContentPadding = expansion?.let {
+        (value.isNotEmpty() || (fullscreenWhenFocused && focused))
+    val fieldContentPadding = expansion?.let {
         val progress = it.progress.value
         PaddingValues(
             start = lerp(it.collapsedStart, 0.dp, progress),
