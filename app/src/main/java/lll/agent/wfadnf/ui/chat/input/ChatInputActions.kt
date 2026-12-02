@@ -8,6 +8,14 @@ import androidx.compose.material3.ripple
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -239,7 +247,7 @@ internal fun ModelButton(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
 @Composable
 internal fun SendButton(
     action: PrimaryAction,
@@ -248,11 +256,43 @@ internal fun SendButton(
     slot: ButtonSlot = ButtonSlot.SINGLE,
 ) {
     val showStop = action == PrimaryAction.STOP
-    val contentColor = when (action) {
-        PrimaryAction.STOP -> MaterialTheme.colorScheme.error
-        PrimaryAction.DISABLED -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        PrimaryAction.SEND -> MaterialTheme.colorScheme.primary
+    val visual = sendVisualFor(action)
+
+    // 三态：Toggled 混主色、Error 混错误色、Disabled 不混
+    val accent = when (visual) {
+        SendVisual.Toggled -> MaterialTheme.colorScheme.primary
+        SendVisual.Error -> MaterialTheme.colorScheme.error
+        SendVisual.Disabled -> MaterialTheme.colorScheme.onSurface
     }
+    val targetTint = when (visual) {
+        SendVisual.Toggled, SendVisual.Error -> ChatInputMetrics.ToggleTintAlpha
+        SendVisual.Disabled -> 0f
+    }
+    val targetContent = when (visual) {
+        SendVisual.Toggled -> MaterialTheme.colorScheme.primary
+        SendVisual.Error -> MaterialTheme.colorScheme.error
+        SendVisual.Disabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    }
+
+    // 颜色渐变：容器与图标共用同一段时长
+    val tint by animateFloatAsState(
+        targetValue = targetTint,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.SendMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sendTint",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetContent,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.SendMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sendContentColor",
+    )
+    val container = androidx.compose.ui.graphics.lerp(standardButtonColor(), accent, tint)
+
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val cornerProgress by animateFloatAsState(
@@ -277,7 +317,7 @@ internal fun SendButton(
             .size(ChatInputMetrics.ButtonSize)
             .testTag(ChatInputTags.SEND)
             .clip(segmentShape(slot, cornerProgress))
-            .background(standardButtonColor())
+            .background(container)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = contentColor),
@@ -296,15 +336,36 @@ internal fun SendButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            CompositionLocalProvider(
-                LocalContentColor provides contentColor,
-            ) {
-                Icon(
-                    imageVector = if (showStop) Icons.Rounded.Close else Icons.Rounded.ArrowUpward,
-                    contentDescription = stringResource(
-                        if (showStop) R.string.stop else R.string.send,
-                    ),
-                )
+            // 内容滚动过渡：旧图标向上退出，新图标从下方进入
+            AnimatedContent(
+                targetState = showStop,
+                transitionSpec = {
+                    (slideInVertically(
+                        animationSpec = tween(
+                            ChatInputMetrics.SendMorphMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                        initialOffsetY = { it },
+                    ) + fadeIn()) togetherWith (slideOutVertically(
+                        animationSpec = tween(
+                            ChatInputMetrics.SendMorphMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                        targetOffsetY = { -it },
+                    ) + fadeOut())
+                },
+                label = "sendIcon",
+            ) { stop ->
+                CompositionLocalProvider(
+                    LocalContentColor provides contentColor,
+                ) {
+                    Icon(
+                        imageVector = if (stop) Icons.Rounded.Close else Icons.Rounded.ArrowUpward,
+                        contentDescription = stringResource(
+                            if (stop) R.string.stop else R.string.send,
+                        ),
+                    )
+                }
             }
         }
     }

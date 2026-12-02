@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -53,9 +52,10 @@ internal fun EditModePanel(
 
     if (progress <= 0f) return
 
-    // 露在卡片上方的高度 + 被卡片盖住的那一段
+    // 露在卡片上方的高度 + 被卡片盖住的那一段。
+    // 收起时不短于卡片高度，圆角保持完整半径，轮廓与卡片重合，不会露出边角。
     val fullHeight = ChatInputMetrics.EditPanelVisibleHeight + cardHeight
-    val panelHeight = fullHeight * progress
+    val panelHeight = (fullHeight * progress).coerceAtLeast(cardHeight)
 
     // 标题只有 16dp 高，按钮 32dp，两者垂直居中后需要向上探出 8dp
     val closeTopInset = ChatInputMetrics.QuickPanelTitleInset -
@@ -65,7 +65,8 @@ internal fun EditModePanel(
         modifier = modifier
             .fillMaxWidth()
             .height(panelHeight)
-            .clipToBounds()
+            // 圆角裁剪而不是矩形硬裁：收起时轮廓始终与卡片一致，不会露出直角边
+            .clip(RoundedCornerShape(ChatInputMetrics.CardRadius))
             .testTag(ChatInputTags.EDIT_PANEL),
         shape = RoundedCornerShape(ChatInputMetrics.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainer,

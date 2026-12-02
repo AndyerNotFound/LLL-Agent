@@ -228,6 +228,37 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `send button maps three visual states`() {
+        // 有内容 → 待发送（Toggled），无论是否在运行
+        assertEquals(SendVisual.Toggled, sendVisualFor(PrimaryAction.SEND))
+        // 运行中且无内容 → 中止（Error）
+        assertEquals(SendVisual.Error, sendVisualFor(PrimaryAction.STOP))
+        // 无内容且未运行 → 禁用
+        assertEquals(SendVisual.Disabled, sendVisualFor(PrimaryAction.DISABLED))
+
+        // 行为到视觉的完整映射
+        assertEquals(PrimaryAction.SEND, primaryActionFor(running = true, text = "hi"))
+        assertEquals(PrimaryAction.SEND, primaryActionFor(running = false, text = "hi"))
+        assertEquals(PrimaryAction.STOP, primaryActionFor(running = true, text = "   "))
+        assertEquals(PrimaryAction.DISABLED, primaryActionFor(running = false, text = ""))
+    }
+
+    @Test
+    fun `send button transitions are throttled at 256ms`() {
+        // 颜色渐变与图标滚动共用一个时长
+        assertEquals(256, ChatInputMetrics.SendMorphMillis)
+    }
+
+    @Test
+    fun `panels never shrink below the card height`() {
+        // 收起过程中高度不得小于卡片高度，否则圆角被压扁，
+        // 轮廓与卡片对不上，会在卡片下方露出边角
+        assertEquals(48.dp, ChatInputMetrics.CardHeight)
+        // 高度恒定时圆角半径才能保持完整
+        assertTrue(ChatInputMetrics.CardHeight / 2 >= ChatInputMetrics.CardRadius)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

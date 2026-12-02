@@ -87,6 +87,9 @@ internal object ChatInputMetrics {
     /** Toggle 态颜色渐变的时长，与 Material Catalog 的过渡节奏一致。 */
     const val ToggleMorphMillis = 200
 
+    /** 发送按钮三态切换的时长：颜色与图标滚动都走这一段。 */
+    const val SendMorphMillis = 256
+
     /** 按下时圆角向外圆角插值的时长；与容器变换同频，形变才看得出来。 */
     const val PressMorphMillis = 256
 
@@ -258,6 +261,24 @@ internal fun quickItemTextMaxWidth(): Dp = ChatInputMetrics.QuickPanelMinWidth -
 /** 副标题再让出相对主标题的缩进。 */
 internal fun quickItemSubtitleMaxWidth(): Dp =
     quickItemTextMaxWidth() - ChatInputMetrics.QuickItemSubtitleIndent
+
+/**
+ * 发送按钮的三种视觉状态。
+ *
+ * - [Toggled]：输入框有内容，等待发送；容器混入主色，图标转主色。
+ * - [Disabled]：无内容且未运行，图标压暗。
+ * - [Error]：运行中且无内容，此时点击是中止；容器混入错误色。
+ *
+ * 状态切换时容器色与图标色都做渐变，图标本身纵向滚动替换。
+ */
+internal enum class SendVisual { Toggled, Disabled, Error }
+
+/** 视觉状态由行为状态派生。 */
+internal fun sendVisualFor(action: PrimaryAction): SendVisual = when (action) {
+    PrimaryAction.SEND -> SendVisual.Toggled
+    PrimaryAction.STOP -> SendVisual.Error
+    PrimaryAction.DISABLED -> SendVisual.Disabled
+}
 
 /**
  * 快捷选项按钮的圆角：与面板同心圆，再按按钮高度收敛。
