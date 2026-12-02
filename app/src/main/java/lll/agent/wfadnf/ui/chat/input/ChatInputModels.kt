@@ -86,8 +86,11 @@ internal object ChatInputMetrics {
     /** Toggle 态颜色渐变的时长，与 Material Catalog 的过渡节奏一致。 */
     const val ToggleMorphMillis = 200
 
-    /** 按下时圆角向外圆角插值的时长。 */
-    const val PressMorphMillis = 120
+    /** 按下时圆角向外圆角插值的时长；与容器变换同频，形变才看得出来。 */
+    const val PressMorphMillis = 256
+
+    /** 按下时图标的缩放比例；只改圆角太不明显，配一点缩小。 */
+    const val PressIconScale = 0.88f
 
     /**
      * 展开态输入框距卡片边缘的距离。

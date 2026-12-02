@@ -15,8 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -50,7 +49,6 @@ import lll.agent.wfadnf.R
 
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
-
 /**
  * 全屏按钮的独立占位。
  *
@@ -78,7 +76,6 @@ private fun FullscreenSlot(
         ),
         label = "fullscreenSlotAlpha",
     )
-
     if (width > 0.dp) {
         // 占位负责宽度动画，按钮自身尺寸固定，圆形不会被压扁
         Box(
@@ -101,7 +98,6 @@ private fun FullscreenSlot(
         }
     }
 }
-
 /**
  * 从 L3Hub ChatInput 抽出的自包含输入栏。
  *
@@ -149,13 +145,11 @@ fun ChatInputBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val action = primaryActionFor(running, value)
     var fieldFocused by remember { mutableStateOf(false) }
-
     fun hideKeyboard() {
         // 与 L3Hub 一致：先交还焦点再收键盘，避免部分输入法吞掉这次点击。
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
     }
-
     fun submit() {
         hideKeyboard()
         when (action) {
@@ -164,7 +158,6 @@ fun ChatInputBar(
             PrimaryAction.DISABLED -> Unit
         }
     }
-
     val longSendAction: (() -> Unit)? = onLongSend?.let { callback ->
         {
             hideKeyboard()
@@ -177,10 +170,24 @@ fun ChatInputBar(
     val expandedPlaceholder = modelName?.let {
         stringResource(R.string.chat_input_placeholder_expanded, it)
     } ?: collapsedPlaceholder
-
     // 判据是输入法是否唤起，而不是焦点本身
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
+    // imePadding() 是瞬间归零的修饰符：键盘一收，输入栏会硬切下移，
+    // 与卡片形态过渡对不上。这里自己把 IME 高度做成动画，
+    // 时长与缓动沿用容器变换那一套，收起键盘也走同一段过渡。
+    val imeBottomPx = imeInsets.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    // 键盘弹起时 IME 已包含导航栏高度，取较大值避免叠加
+    val targetWindowBottom = with(density) { maxOf(imeBottomPx, navBottomPx).toDp() }
+    val windowBottomInset by animateDpAsState(
+        targetValue = targetWindowBottom,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "chatInputWindowBottom",
+    )
     var keyboardVisible by remember { mutableStateOf(false) }
     // 键盘收起后先保持展开，等节流时间过去再真正收回。
     // 这样点快捷消息等「收键盘但不结束编辑」的操作也能看到完整的容器变换，
@@ -203,19 +210,15 @@ fun ChatInputBar(
                 }
             }
     }
-
     // 有内容时不收起，否则文字会被挤回单行胶囊
     val hasContent = value.isNotEmpty()
     val expandedLayout = keyboardVisible || hasContent || keyboardHoldExpanded
-
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenEditing by remember { mutableStateOf(false) }
-
     // 快捷消息菜单的展开状态提到这里：
     // 一是按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
     // 否则菜单一开、键盘一收，卡片会立刻切回收起形态。
     var quickMenuExpanded by remember { mutableStateOf(false) }
-
     // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
@@ -225,7 +228,6 @@ fun ChatInputBar(
         ),
         label = "chatInputMorph",
     )
-
     val horizontalInset by animateDpAsState(
         targetValue = if (expandedLayout) {
             ChatInputMetrics.FocusedScreenInset
@@ -244,7 +246,6 @@ fun ChatInputBar(
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputBottomInset",
     )
-
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
@@ -264,7 +265,6 @@ fun ChatInputBar(
     // 输入框下边缘以按钮行为基准，再抬高 4dp
     val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph +
         ChatInputMetrics.ExpandedFieldLift * morph
-
     // 卡片高度不再写死：由内容撑开，再用贴底对齐让「长高」发生在顶边。
     // 写死高度会让折行的输入框从底部溢出并被裁切，看起来是向下长高。
     //
@@ -273,7 +273,6 @@ fun ChatInputBar(
         durationMillis = ChatInputMetrics.HeightThrottleMillis,
         easing = ChatInputExpandEasing,
     )
-
     // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
     // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
     var fullscreenVisible by remember { mutableStateOf(false) }
@@ -287,7 +286,6 @@ fun ChatInputBar(
             fullscreenVisible = false
         }
     }
-
     Surface(
         color = Color.Transparent,
         modifier = modifier.fillMaxWidth(),
@@ -297,7 +295,8 @@ fun ChatInputBar(
                 .fillMaxWidth()
                 .then(
                     if (applyWindowInsets) {
-                        Modifier.imePadding().navigationBarsPadding()
+                        // 用动画后的高度代替 imePadding()，键盘收起也走同一段过渡
+                        Modifier.padding(bottom = windowBottomInset)
                     } else {
                         Modifier
                     },
@@ -371,7 +370,6 @@ fun ChatInputBar(
                         Spacer(Modifier.height(reservedButtonBand))
                     }
                 }
-
                 // ── 图层二：按钮 ──────────────────────────────────────────
                 // 常驻图层，只跟随卡片下行。卡片展开/收起不会重建这些按钮，
                 // 因此它们在屏幕上的位置始终不变。
@@ -414,7 +412,6 @@ fun ChatInputBar(
             }
         }
     }
-
     if (fullScreenEditing) {
         FullScreenEditor(
             value = value,

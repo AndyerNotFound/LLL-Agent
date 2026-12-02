@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -149,6 +150,15 @@ internal fun ActionIconButton(
         ),
         label = "buttonPressCorners",
     )
+    // 图标同步轻微缩小，形变才看得出来；只用圆角变化太不明显
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed) ChatInputMetrics.PressIconScale else 1f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "buttonPressIconScale",
+    )
 
     Box(
         modifier = modifier
@@ -164,7 +174,12 @@ internal fun ActionIconButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.size(ChatInputMetrics.IconSize),
+            modifier = Modifier
+                .size(ChatInputMetrics.IconSize)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(
@@ -258,6 +273,14 @@ internal fun SendButton(
         ),
         label = "sendPressCorners",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed) ChatInputMetrics.PressIconScale else 1f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sendPressIconScale",
+    )
 
     Box(
         modifier = Modifier
@@ -275,7 +298,12 @@ internal fun SendButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.size(ChatInputMetrics.IconSize),
+            modifier = Modifier
+                .size(ChatInputMetrics.IconSize)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(
@@ -324,6 +352,14 @@ internal fun QuickMessageButton(
         ),
         label = "quickPressCorners",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed) ChatInputMetrics.PressIconScale else 1f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "quickPressIconScale",
+    )
     val progress = (tint / ChatInputMetrics.ToggleTintAlpha).coerceIn(0f, 1f)
     val container = androidx.compose.ui.graphics.lerp(
         standardButtonColor(),
@@ -351,7 +387,12 @@ internal fun QuickMessageButton(
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                modifier = Modifier.size(ChatInputMetrics.IconSize),
+                modifier = Modifier
+                    .size(ChatInputMetrics.IconSize)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 CompositionLocalProvider(

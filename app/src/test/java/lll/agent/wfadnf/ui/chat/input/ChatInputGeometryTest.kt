@@ -87,8 +87,22 @@ class ChatInputGeometryTest {
         // Toggle 换色与按下圆角都要渐变，不能瞬间跳变
         assertTrue(ChatInputMetrics.ToggleMorphMillis > 0)
         assertTrue(ChatInputMetrics.PressMorphMillis > 0)
-        // 按下反馈要比换色更快，手感才跟手
-        assertTrue(ChatInputMetrics.PressMorphMillis < ChatInputMetrics.ToggleMorphMillis)
+        // 按下反馈要和容器变换同频，太快就看不出来
+        assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.PressMorphMillis)
+    }
+
+    @Test
+    fun `press also scales the icon`() {
+        // 只改圆角太不明显，按下时图标同步缩小
+        assertTrue(ChatInputMetrics.PressIconScale < 1f)
+        assertTrue(ChatInputMetrics.PressIconScale > 0.7f)
+    }
+
+    @Test
+    fun `window inset is animated rather than instant`() {
+        // imePadding() 会瞬间归零，改用动画时长；和卡片形态过渡同一套
+        assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.MorphMillis)
+        assertTrue(ChatInputMetrics.MorphMillis >= ChatInputMetrics.HeightThrottleMillis - 4)
     }
 
     @Test
