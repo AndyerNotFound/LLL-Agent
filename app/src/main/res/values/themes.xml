@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Material 3 (Material You) 基线主题，跟随系统深色模式；Android 12+ 在 LllApp 里套上动态取色 -->
-    <style name="Theme.LLLAgent" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- Material 3 (Material You) 基线主题，跟随系统深色模式 -->
+    <style name="Theme.LWAInputDemo" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">?attr/colorSurface</item>
     </style>
 

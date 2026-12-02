@@ -1,6 +1,14 @@
 package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.unit.lerp
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.ripple
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -62,10 +70,13 @@ internal enum class ButtonSlot {
 /**
  * 拼接样式：外缘用 [ChatInputMetrics.ButtonRadius]，
  * 朝向相邻按钮的角收窄到 [ChatInputMetrics.SegmentInnerRadius]。
+ *
+ * [pressProgress] 从 0 到 1 时，所有角一起插值到外圆角，
+ * 按下时按钮会“弹圆”一点。
  */
-internal fun segmentShape(slot: ButtonSlot): Shape {
+internal fun segmentShape(slot: ButtonSlot, pressProgress: Float = 0f): Shape {
     val outer = ChatInputMetrics.ButtonRadius
-    val inner = ChatInputMetrics.SegmentInnerRadius
+    val inner = lerp(ChatInputMetrics.SegmentInnerRadius, outer, pressProgress)
     return when (slot) {
         ButtonSlot.SINGLE -> RoundedCornerShape(outer)
         ButtonSlot.START -> RoundedCornerShape(
@@ -89,8 +100,10 @@ internal fun segmentShape(slot: ButtonSlot): Shape {
  * 直径 32dp 的图标按钮，各自铺底，不共享背景。
  *
  * 形状由 [slot] 决定：独立按钮是正圆，拼接组的两端只圆外侧。
- * [toggled] 表示按钮产生的影响仍在持续（如菜单打开、模型面板展开），
- * 此时容器色混入主色，形成 Toggle 态。
+ *
+ * 交互态：
+ * - [toggled]：影响未消失（菜单展开、面板打开），容器色渐入主色。
+ * - 按下：四个圆角向外圆角插值，视觉上像被按圆了一点。
  */
 @Composable
 internal fun ActionIconButton(
@@ -103,24 +116,51 @@ internal fun ActionIconButton(
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     content: @Composable () -> Unit,
 ) {
-    // Toggle 态：容器色混入主色，图标换成主色，和普通态区分开
-    val resolvedContainer = if (toggled) {
-        androidx.compose.ui.graphics.lerp(
-            containerColor,
-            MaterialTheme.colorScheme.primary,
-            ChatInputMetrics.ToggleTintAlpha,
-        )
-    } else {
-        containerColor
-    }
-    val resolvedContent = if (toggled) MaterialTheme.colorScheme.primary else contentColor
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    // Toggle 颜色走渐变，而不是瞬间换色
+    val tint by animateFloatAsState(
+        targetValue = if (toggled) ChatInputMetrics.ToggleTintAlpha else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.ToggleMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "buttonToggleTint",
+    )
+    val resolvedContainer = androidx.compose.ui.graphics.lerp(
+        containerColor,
+        MaterialTheme.colorScheme.primary,
+        tint,
+    )
+    // 图标色按同一进度从常规色过渡到主色
+    val resolvedContent = androidx.compose.ui.graphics.lerp(
+        contentColor,
+        MaterialTheme.colorScheme.primary,
+        (tint / ChatInputMetrics.ToggleTintAlpha).coerceIn(0f, 1f),
+    )
+
+    // 按下时圆角向外圆角插值
+    val cornerProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "buttonPressCorners",
+    )
 
     Box(
         modifier = modifier
             .size(ChatInputMetrics.ButtonSize)
-            .clip(segmentShape(slot))
+            .clip(segmentShape(slot, cornerProgress))
             .background(resolvedContainer)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = resolvedContent),
+                enabled = enabled,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -208,14 +248,26 @@ internal fun SendButton(
         PrimaryAction.DISABLED -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         PrimaryAction.SEND -> MaterialTheme.colorScheme.primary
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sendPressCorners",
+    )
 
     Box(
         modifier = Modifier
             .size(ChatInputMetrics.ButtonSize)
             .testTag(ChatInputTags.SEND)
-            .clip(segmentShape(slot))
+            .clip(segmentShape(slot, cornerProgress))
             .background(standardButtonColor())
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = contentColor),
                 enabled = action != PrimaryAction.DISABLED,
                 onClick = onClick,
                 onLongClick = onLongClick.takeIf { action == PrimaryAction.SEND },
@@ -252,25 +304,50 @@ internal fun QuickMessageButton(
     onExpandedChange: (Boolean) -> Unit,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    // Toggle 颜色与按下圆角都走动画，避免瞬间跳变
+    val tint by animateFloatAsState(
+        targetValue = if (expanded) ChatInputMetrics.ToggleTintAlpha else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.ToggleMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "quickToggleTint",
+    )
+    val cornerProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "quickPressCorners",
+    )
+    val progress = (tint / ChatInputMetrics.ToggleTintAlpha).coerceIn(0f, 1f)
+    val container = androidx.compose.ui.graphics.lerp(
+        standardButtonColor(),
+        MaterialTheme.colorScheme.primary,
+        tint,
+    )
+    val content = androidx.compose.ui.graphics.lerp(
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        MaterialTheme.colorScheme.primary,
+        progress,
+    )
 
     Box {
         Box(
             modifier = Modifier
                 .size(ChatInputMetrics.ButtonSize)
-                .clip(segmentShape(slot))
-                .background(
-                    if (expanded) {
-                        androidx.compose.ui.graphics.lerp(
-                            standardButtonColor(),
-                            MaterialTheme.colorScheme.primary,
-                            ChatInputMetrics.ToggleTintAlpha,
-                        )
-                    } else {
-                        standardButtonColor()
-                    },
-                )
+                .clip(segmentShape(slot, cornerProgress))
+                .background(container)
                 .testTag(ChatInputTags.QUICK)
-                .combinedClickable(onClick = { onExpandedChange(!expanded) }),
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(color = content),
+                    onClick = { onExpandedChange(!expanded) },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -278,11 +355,7 @@ internal fun QuickMessageButton(
                 contentAlignment = Alignment.Center,
             ) {
                 CompositionLocalProvider(
-                    LocalContentColor provides if (expanded) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    LocalContentColor provides content,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Bolt,

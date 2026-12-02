@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">LLL Agent</string>
+    <string name="app_name" translatable="false">LWA Input Demo</string>
     <string name="input_hint">输入消息</string>
     <string name="input_helper">多行输入，回车换行</string>
     <string name="chat_input_placeholder">输入消息与 AI 聊天</string>

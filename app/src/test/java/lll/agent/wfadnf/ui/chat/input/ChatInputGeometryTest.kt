@@ -76,10 +76,36 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `collapsed field keeps 4dp from the card top`() {
-        // 收起态文字原本贴着按钮顶边，补 4dp
-        assertEquals(4.dp, ChatInputMetrics.CollapsedFieldTopInset)
-        assertTrue(ChatInputMetrics.CollapsedFieldTopInset < ChatInputMetrics.ExpandedFieldInset)
+    fun `field keeps 4dp on both sides`() {
+        // 左右各留 4dp，避免文字贴着两侧按钮
+        assertEquals(4.dp, ChatInputMetrics.FieldSideInset)
+        assertTrue(ChatInputMetrics.FieldSideInset > 0.dp)
+    }
+
+    @Test
+    fun `toggle and press transitions are animated`() {
+        // Toggle 换色与按下圆角都要渐变，不能瞬间跳变
+        assertTrue(ChatInputMetrics.ToggleMorphMillis > 0)
+        assertTrue(ChatInputMetrics.PressMorphMillis > 0)
+        // 按下反馈要比换色更快，手感才跟手
+        assertTrue(ChatInputMetrics.PressMorphMillis < ChatInputMetrics.ToggleMorphMillis)
+    }
+
+    @Test
+    fun `pressed segment corners interpolate to the outer radius`() {
+        // 按下时内角向外圆角插值：progress=1 时四角都等于外半径
+        val pressed = segmentShape(ButtonSlot.START, pressProgress = 1f)
+        assertEquals(RoundedCornerShape(ChatInputMetrics.ButtonRadius), pressed)
+        // progress=0 时保持拼接形态
+        assertEquals(
+            RoundedCornerShape(
+                topStart = ChatInputMetrics.ButtonRadius,
+                bottomStart = ChatInputMetrics.ButtonRadius,
+                topEnd = ChatInputMetrics.SegmentInnerRadius,
+                bottomEnd = ChatInputMetrics.SegmentInnerRadius,
+            ),
+            segmentShape(ButtonSlot.START, pressProgress = 0f),
+        )
     }
 
     @Test

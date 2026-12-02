@@ -250,10 +250,10 @@ fun ChatInputBar(
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
     // 否则按 8dp 算会多留 6dp 空白）
     val buttonBandWidth = ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.SegmentGap
-    val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph)
-    // 收起时文字离卡片顶边太近，补 4dp；展开时再叠上 8dp 的内边距
-    val fieldTopPadding = ChatInputMetrics.CollapsedFieldTopInset +
-        (ChatInputMetrics.ExpandedFieldInset - ChatInputMetrics.CollapsedFieldTopInset) * morph
+    // 左右各留 4dp，避免文字贴着两侧按钮
+    val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph) +
+        ChatInputMetrics.FieldSideInset
+    val fieldTopPadding = ChatInputMetrics.ExpandedFieldInset * morph
     val fieldContentPadding = PaddingValues(
         start = fieldHorizontalPadding,
         end = fieldHorizontalPadding,

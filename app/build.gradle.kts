@@ -45,7 +45,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "lll.agent.wfadnf"
+        applicationId = "lll.agent.wfadnf.inputbardemo"
         minSdk = 26
         targetSdk = 35
         versionCode = canaryRun?.let { 1000 + it } ?: 1

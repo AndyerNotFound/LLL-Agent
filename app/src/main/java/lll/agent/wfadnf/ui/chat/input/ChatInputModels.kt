@@ -74,14 +74,20 @@ internal object ChatInputMetrics {
     /** 输入框文字区域的最高高度；超出后内部滚动。 */
     val FieldMaxHeight = 128.dp
 
-    /** 输入框与下方按钮行之间的垂直间距。 */
+    // 输入框与下方按钮行之间的垂直间距。
     val FieldToActionsGap = 8.dp
 
-    /** 收起态输入框距卡片顶边的距离；文字原本贴着按钮顶边，补 4dp。 */
-    val CollapsedFieldTopInset = 4.dp
+    /** 输入框左右两侧额外留出的边距，避免文字贴着两侧按钮。 */
+    val FieldSideInset = 4.dp
 
     /** Toggle 状态下按钮的容器色混合比例。 */
     const val ToggleTintAlpha = 0.16f
+
+    /** Toggle 态颜色渐变的时长，与 Material Catalog 的过渡节奏一致。 */
+    const val ToggleMorphMillis = 200
+
+    /** 按下时圆角向外圆角插值的时长。 */
+    const val PressMorphMillis = 120
 
     /**
      * 展开态输入框距卡片边缘的距离。
