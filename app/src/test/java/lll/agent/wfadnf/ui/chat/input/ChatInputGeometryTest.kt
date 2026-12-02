@@ -302,7 +302,7 @@ class ChatInputGeometryTest {
     fun `selecting a trigger item keeps the symbol`() {
         // 回填时保留触发符号，只替换符号后面那段临时词
         assertEquals("看看 @src/Main.kt", insertTriggerSelection("看看 @src", "src/Main.kt"))
-        assertEquals("/help", insertTriggerSelection("/su", "/help"))
+        assertEquals("/help", insertTriggerSelection("/su", "help"))
         assertEquals("@src/Main.kt", insertTriggerSelection("@", "src/Main.kt"))
     }
 

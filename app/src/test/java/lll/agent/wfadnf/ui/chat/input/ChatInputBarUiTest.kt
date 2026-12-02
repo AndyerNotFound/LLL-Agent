@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,13 +35,14 @@ class ChatInputBarUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun emptyInputDisablesSend() {
+    fun emptyInputHidesSend() {
+        // 禁用态不再把自己压暗，而是从布局里收掉，因此节点不应存在
         var text by mutableStateOf("")
         composeRule.setContent {
             TestInput(text, { text = it }, {})
         }
 
-        composeRule.onNodeWithTag(ChatInputTags.SEND).assertIsNotEnabled()
+        composeRule.onNodeWithTag(ChatInputTags.SEND).assertDoesNotExist()
     }
 
     @Test
