@@ -84,8 +84,15 @@ internal object ChatInputMetrics {
     /** 全屏按钮占位从 0 展开到 [FullscreenSlotWidth] 的时长。 */
     const val FullscreenMorphMillis = 180
 
-    /** 全屏按钮占位的目标宽度。 */
-    val FullscreenSlotWidth = 16.dp
+    /** 全屏按钮占位的目标宽度：与按钮直径一致，保证圆形不被压扁。 */
+    val FullscreenSlotWidth: Dp = ButtonSize
+
+    /**
+     * 输入框在展开态额外抬高的距离。
+     *
+     * 输入框下边缘原本贴着按钮行顶部，视觉上偏挤；抬高 4dp 后呼吸感更好。
+     */
+    val ExpandedFieldLift = 4.dp
 
     /** 焦点切换时外边距过渡的时长。 */
     const val FocusTransitionMillis = MorphMillis
@@ -97,7 +104,7 @@ internal object ChatInputMetrics {
      * 用一段短动画吸收这些变化，观感上是连续长高而不是跳变。
      * 这里既做平滑，也起到节流作用：动画在跑时新目标会被合并。
      */
-    const val HeightThrottleMillis = 128
+    const val HeightThrottleMillis = 256
 }
 
 @Immutable

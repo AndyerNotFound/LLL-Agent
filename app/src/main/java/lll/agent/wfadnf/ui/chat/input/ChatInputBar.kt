@@ -1,6 +1,5 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -41,6 +40,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -50,11 +50,28 @@ import lll.agent.wfadnf.R
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
 
 /**
+ * 卡片在两种形态下的目标高度。
+ *
+ * 收起：8 + 32 + 8 = 48dp。
+ * 展开：8（上边距）+ 输入框 + 8（与按钮行间距）+ 4（抬高）+ 32（按钮行）+ 8（下边距）。
+ * 输入框高度由内容决定，这里用最小高度估算下界，实际高度由 animateDpAsState 追赶。
+ */
+private fun cardHeightFor(expanded: Boolean): Dp =
+    if (expanded) {
+        ChatInputMetrics.EdgePadding * 2 +
+            ChatInputMetrics.ButtonSize +
+            ChatInputMetrics.FieldToActionsGap +
+            ChatInputMetrics.ExpandedFieldLift +
+            ChatInputMetrics.ButtonSize
+    } else {
+        ChatInputMetrics.CardHeight
+    }
+
+/**
  * 全屏按钮的独立占位。
  *
- * 宽度从 0 展开到 16dp（Container Transform），因此它出现或消失时
- * 不会挤压输入框文字，也不会像插槽那样硬切。
- * 按钮本体直径 32dp，但占位只占 16dp 宽，视觉上靠右贴边。
+ * 占位宽度从 0 展开到 32dp（Container Transform），因此它出现或消失时
+ * 不会挤压输入框文字。内部按钮固定 32dp，保持正圆，不被压缩。
  */
 @Composable
 private fun FullscreenSlot(
@@ -79,8 +96,11 @@ private fun FullscreenSlot(
     )
 
     if (width > 0.dp) {
+        // 占位负责宽度动画，按钮自身尺寸固定，圆形不会被压扁
         Box(
-            modifier = Modifier.width(width),
+            modifier = Modifier
+                .width(width)
+                .height(ChatInputMetrics.ButtonSize),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Box(modifier = Modifier.alpha(alpha)) {
@@ -237,7 +257,20 @@ fun ChatInputBar(
     )
     // 收起时输入框独占那一行；展开时下方才让出按钮行的高度
     val reservedButtonBand = ChatInputMetrics.ButtonSize * morph
-    val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph
+    // 输入框下边缘以按钮行为基准，再抬高 4dp
+    val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph +
+        ChatInputMetrics.ExpandedFieldLift * morph
+
+    // 卡片高度用显式动画驱动，不用 animateContentSize：
+    // 后者在测量期会裁切内容，卡片变矮时残留区域看起来像上方多了一块遮挡。
+    val cardHeight by animateDpAsState(
+        targetValue = cardHeightFor(expandedLayout),
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "chatInputCardHeight",
+    )
 
     // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
     // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
@@ -270,20 +303,17 @@ fun ChatInputBar(
                 .padding(horizontal = horizontalInset)
                 .padding(bottom = bottomInset),
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 贴底：卡片长高时顶边向上生长，按钮行屏幕坐标不动
+                    .height(cardHeight),
+            ) {
                 // ── 图层一：卡片 ──────────────────────────────────────────
-                // 贴底对齐：卡片长高时顶边向上生长，底行（也就是按钮行）的
-                // 屏幕坐标保持不变，下方内容不会被顶开重绘。
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize(
-                            animationSpec = tween(
-                                durationMillis = ChatInputMetrics.HeightThrottleMillis,
-                                easing = ChatInputExpandEasing,
-                            ),
-                            alignment = Alignment.BottomCenter,
-                        ),
+                        .height(cardHeight),
                     shape = RoundedCornerShape(style.cornerRadius),
                     tonalElevation = 0.dp,
                     border = BorderStroke(

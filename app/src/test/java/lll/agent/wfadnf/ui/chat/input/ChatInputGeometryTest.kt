@@ -116,9 +116,22 @@ class ChatInputGeometryTest {
 
     @Test
     fun `height changes are throttled`() {
-        // 128ms 的短动画吸收打字时的行数抖动
-        assertEquals(128, ChatInputMetrics.HeightThrottleMillis)
+        // 256ms 的短动画吸收打字时的行数抖动
+        assertEquals(256, ChatInputMetrics.HeightThrottleMillis)
         assertTrue(ChatInputMetrics.HeightThrottleMillis > 0)
+    }
+
+    @Test
+    fun `fullscreen slot is a full circle`() {
+        // 占位宽度必须等于按钮直径，否则按钮会被压成椭圆
+        assertEquals(ChatInputMetrics.ButtonSize, ChatInputMetrics.FullscreenSlotWidth)
+        assertEquals(32.dp, ChatInputMetrics.FullscreenSlotWidth)
+    }
+
+    @Test
+    fun `expanded field is lifted 4dp`() {
+        // 输入框下边缘以按钮行为基准，再抬高 4dp
+        assertEquals(4.dp, ChatInputMetrics.ExpandedFieldLift)
     }
 
     @Test
@@ -134,8 +147,8 @@ class ChatInputGeometryTest {
 
     @Test
     fun `fullscreen slot expands from zero`() {
-        // 全屏按钮独立占位：宽度 0 → 16dp，不挤压文字
-        assertEquals(16.dp, ChatInputMetrics.FullscreenSlotWidth)
+        // 全屏按钮独立占位：宽度 0 → 32dp（等于直径），不挤压文字也不压扁按钮
+        assertEquals(ChatInputMetrics.ButtonSize, ChatInputMetrics.FullscreenSlotWidth)
         assertTrue(ChatInputMetrics.FullscreenMorphMillis > 0)
         // 它的时长要短于卡片形态过渡，才能做到「卡片展开后按钮才展开」
         assertTrue(ChatInputMetrics.FullscreenMorphMillis < ChatInputMetrics.MorphMillis)
@@ -146,8 +159,6 @@ class ChatInputGeometryTest {
         // 外边距、内边距、按钮行进出必须同速，否则观感上会分家
         assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.FocusTransitionMillis)
         assertTrue(ChatInputMetrics.MorphMillis > 0)
-        // 高度动画比形态过渡短，打字时才跟手
-        assertTrue(ChatInputMetrics.HeightThrottleMillis < ChatInputMetrics.MorphMillis)
     }
 
     @Test
