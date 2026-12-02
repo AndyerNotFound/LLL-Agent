@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -155,6 +156,31 @@ class ChatInputBarUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
         assertEquals("draft", text)
+    }
+
+    @Test
+    fun expandedCardGrowsInsteadOfStayingCollapsed() {
+        // 回归：曾经把卡片高度钉在「卡片自己量到的高度」上，形成自反馈，
+        // 量到 48dp 就锁 48dp，卡片永远展不开，文字被裁掉一半。
+        // 这里直接量输入框在屏幕上的位置：展开后卡片长高 44dp，输入框必须整体上移。
+        var text by mutableStateOf("")
+        composeRule.setContent {
+            TestInput(text, { text = it }, {})
+        }
+        val collapsedTop = composeRule.onNodeWithTag(ChatInputTags.FIELD)
+            .getUnclippedBoundsInRoot().top
+
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("hello")
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.waitForIdle()
+
+        val expandedTop = composeRule.onNodeWithTag(ChatInputTags.FIELD)
+            .getUnclippedBoundsInRoot().top
+        assertTrue(
+            "输入框没有上移，卡片没长开：collapsed=${collapsedTop.value}dp, " +
+                "expanded=${expandedTop.value}dp",
+            collapsedTop.value - expandedTop.value >= 24f,
+        )
     }
 
     @Test
