@@ -182,23 +182,39 @@ fun ChatInputBar(
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     var keyboardVisible by remember { mutableStateOf(false) }
+    // 键盘收起后先保持展开，等节流时间过去再真正收回。
+    // 这样点快捷消息等「收键盘但不结束编辑」的操作也能看到完整的容器变换，
+    // 而不是键盘一收、卡片立刻跳回收起形态。
+    var keyboardHoldExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(imeInsets, density) {
         snapshotFlow { imeInsets.getBottom(density) > 0 }
             .collect { visible ->
                 keyboardVisible = visible
-                // 键盘收起时主动退出焦点，避免收起后仍停在展开态
-                if (!visible && fieldFocused) {
-                    focusManager.clearFocus()
+                if (!visible) {
+                    // 先压住展开态，等容器变换的节流时间再放行
+                    keyboardHoldExpanded = true
+                    delay(ChatInputMetrics.HeightThrottleMillis.toLong())
+                    keyboardHoldExpanded = false
+                    if (fieldFocused) {
+                        focusManager.clearFocus()
+                    }
+                } else {
+                    keyboardHoldExpanded = false
                 }
             }
     }
 
     // 有内容时不收起，否则文字会被挤回单行胶囊
     val hasContent = value.isNotEmpty()
-    val expandedLayout = keyboardVisible || hasContent
+    val expandedLayout = keyboardVisible || hasContent || keyboardHoldExpanded
 
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenEditing by remember { mutableStateOf(false) }
+
+    // 快捷消息菜单的展开状态提到这里：
+    // 一是按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
+    // 否则菜单一开、键盘一收，卡片会立刻切回收起形态。
+    var quickMenuExpanded by remember { mutableStateOf(false) }
 
     // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
     val morph by animateFloatAsState(
@@ -235,7 +251,9 @@ fun ChatInputBar(
     // 否则按 8dp 算会多留 6dp 空白）
     val buttonBandWidth = ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.SegmentGap
     val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph)
-    val fieldTopPadding = ChatInputMetrics.ExpandedFieldInset * morph
+    // 收起时文字离卡片顶边太近，补 4dp；展开时再叠上 8dp 的内边距
+    val fieldTopPadding = ChatInputMetrics.CollapsedFieldTopInset +
+        (ChatInputMetrics.ExpandedFieldInset - ChatInputMetrics.CollapsedFieldTopInset) * morph
     val fieldContentPadding = PaddingValues(
         start = fieldHorizontalPadding,
         end = fieldHorizontalPadding,
@@ -373,6 +391,9 @@ fun ChatInputBar(
                             value = value,
                             onValueChange = onValueChange,
                             slot = ButtonSlot.START,
+                            expanded = quickMenuExpanded,
+                            // 点它不主动收键盘：菜单一开、键盘一收会让卡片切回收起形态
+                            onExpandedChange = { quickMenuExpanded = it },
                         )
                         ModelButton(
                             modelName = modelName,

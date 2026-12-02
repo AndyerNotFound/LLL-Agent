@@ -27,10 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +89,8 @@ internal fun segmentShape(slot: ButtonSlot): Shape {
  * 直径 32dp 的图标按钮，各自铺底，不共享背景。
  *
  * 形状由 [slot] 决定：独立按钮是正圆，拼接组的两端只圆外侧。
+ * [toggled] 表示按钮产生的影响仍在持续（如菜单打开、模型面板展开），
+ * 此时容器色混入主色，形成 Toggle 态。
  */
 @Composable
 internal fun ActionIconButton(
@@ -100,15 +98,28 @@ internal fun ActionIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    toggled: Boolean = false,
     containerColor: Color = standardButtonColor(),
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     content: @Composable () -> Unit,
 ) {
+    // Toggle 态：容器色混入主色，图标换成主色，和普通态区分开
+    val resolvedContainer = if (toggled) {
+        androidx.compose.ui.graphics.lerp(
+            containerColor,
+            MaterialTheme.colorScheme.primary,
+            ChatInputMetrics.ToggleTintAlpha,
+        )
+    } else {
+        containerColor
+    }
+    val resolvedContent = if (toggled) MaterialTheme.colorScheme.primary else contentColor
+
     Box(
         modifier = modifier
             .size(ChatInputMetrics.ButtonSize)
             .clip(segmentShape(slot))
-            .background(containerColor)
+            .background(resolvedContainer)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -117,7 +128,7 @@ internal fun ActionIconButton(
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(
-                LocalContentColor provides contentColor,
+                LocalContentColor provides resolvedContent,
             ) {
                 content()
             }
@@ -145,11 +156,16 @@ internal fun ButtonGroup(
 }
 
 @Composable
-internal fun MoreButton(onClick: () -> Unit, slot: ButtonSlot = ButtonSlot.SINGLE) {
+internal fun MoreButton(
+    onClick: () -> Unit,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
+    toggled: Boolean = false,
+) {
     ActionIconButton(
         onClick = onClick,
         modifier = Modifier.testTag(ChatInputTags.MORE),
         slot = slot,
+        toggled = toggled,
     ) {
         Icon(
             imageVector = Icons.Rounded.Add,
@@ -163,11 +179,13 @@ internal fun ModelButton(
     modelName: String?,
     onClick: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    toggled: Boolean = false,
 ) {
     ActionIconButton(
         onClick = onClick,
         modifier = Modifier.testTag(ChatInputTags.MODEL_BUTTON),
         slot = slot,
+        toggled = toggled,
     ) {
         Icon(
             imageVector = Icons.Rounded.Tune,
@@ -229,8 +247,10 @@ internal fun QuickMessageButton(
     value: String,
     onValueChange: (String) -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    /** 菜单是否展开；展开期间按钮保持 Toggle 态。 */
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
 
     Box {
@@ -238,25 +258,43 @@ internal fun QuickMessageButton(
             modifier = Modifier
                 .size(ChatInputMetrics.ButtonSize)
                 .clip(segmentShape(slot))
-                .background(standardButtonColor())
+                .background(
+                    if (expanded) {
+                        androidx.compose.ui.graphics.lerp(
+                            standardButtonColor(),
+                            MaterialTheme.colorScheme.primary,
+                            ChatInputMetrics.ToggleTintAlpha,
+                        )
+                    } else {
+                        standardButtonColor()
+                    },
+                )
                 .testTag(ChatInputTags.QUICK)
-                .combinedClickable(onClick = { expanded = !expanded }),
+                .combinedClickable(onClick = { onExpandedChange(!expanded) }),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier.size(ChatInputMetrics.IconSize),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = stringResource(R.string.quick_messages),
-                )
+                CompositionLocalProvider(
+                    LocalContentColor provides if (expanded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = stringResource(R.string.quick_messages),
+                    )
+                }
             }
         }
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = { onExpandedChange(false) },
             modifier = Modifier.widthIn(min = 200.dp, max = 360.dp),
         ) {
             if (quickMessages.isEmpty()) {
@@ -276,12 +314,12 @@ internal fun QuickMessageButton(
                         .combinedClickable(
                             onClick = {
                                 onValueChange(appendQuickMessage(value, quickMessage.content))
-                                expanded = false
+                                onExpandedChange(false)
                             },
                             onLongClick = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onValueChange(quickMessage.content)
-                                expanded = false
+                                onExpandedChange(false)
                             },
                         ),
                 ) {

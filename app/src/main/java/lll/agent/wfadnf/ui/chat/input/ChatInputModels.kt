@@ -77,6 +77,12 @@ internal object ChatInputMetrics {
     /** 输入框与下方按钮行之间的垂直间距。 */
     val FieldToActionsGap = 8.dp
 
+    /** 收起态输入框距卡片顶边的距离；文字原本贴着按钮顶边，补 4dp。 */
+    val CollapsedFieldTopInset = 4.dp
+
+    /** Toggle 状态下按钮的容器色混合比例。 */
+    const val ToggleTintAlpha = 0.16f
+
     /**
      * 展开态输入框距卡片边缘的距离。
      *

@@ -76,6 +76,20 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `collapsed field keeps 4dp from the card top`() {
+        // 收起态文字原本贴着按钮顶边，补 4dp
+        assertEquals(4.dp, ChatInputMetrics.CollapsedFieldTopInset)
+        assertTrue(ChatInputMetrics.CollapsedFieldTopInset < ChatInputMetrics.ExpandedFieldInset)
+    }
+
+    @Test
+    fun `toggle tint is subtle but visible`() {
+        // Toggle 态：容器色混入主色，比例要小到不刺眼、大到能分辨
+        assertTrue(ChatInputMetrics.ToggleTintAlpha > 0f)
+        assertTrue(ChatInputMetrics.ToggleTintAlpha < 0.5f)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)
