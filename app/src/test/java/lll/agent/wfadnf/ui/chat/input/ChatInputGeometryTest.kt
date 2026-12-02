@@ -84,11 +84,11 @@ class ChatInputGeometryTest {
 
     @Test
     fun `toggle and press transitions are animated`() {
-        // Toggle 换色与按下圆角都要渐变，不能瞬间跳变
+        // Toggle 换色与按下形变都要渐变，不能瞬间跳变
         assertTrue(ChatInputMetrics.ToggleMorphMillis > 0)
-        assertTrue(ChatInputMetrics.PressMorphMillis > 0)
-        // 按下反馈要和容器变换同频，太快就看不出来
-        assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.PressMorphMillis)
+        // 按下形变用 256ms，和容器变换节流同频，太快就看不出来
+        assertEquals(256, ChatInputMetrics.PressMorphMillis)
+        assertEquals(ChatInputMetrics.HeightThrottleMillis, ChatInputMetrics.PressMorphMillis)
     }
 
     @Test
