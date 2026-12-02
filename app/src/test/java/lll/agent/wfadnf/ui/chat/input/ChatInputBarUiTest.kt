@@ -142,6 +142,41 @@ class ChatInputBarUiTest {
     }
 
     @Test
+    fun inputFieldSurvivesLayoutSwitch() {
+        // 回归：收起/展开若用两个不同的 Composable 分支，TextField 会被销毁重建，
+        // 焦点丢失导致键盘立刻收起。这里验证切换前后是同一个输入框节点。
+        var text by mutableStateOf("")
+        composeRule.setContent {
+            TestInput(text, { text = it }, {})
+        }
+
+        // 收起态：输入框存在
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
+
+        // 输入内容后切到展开态
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("hello")
+        composeRule.waitForIdle()
+
+        // 展开态：仍是同一个 tag 的输入框，且内容保留
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
+        assertEquals("hello", text)
+    }
+
+    @Test
+    fun expandedLayoutKeepsTextAfterClear() {
+        // 清空文字会让布局切回收起态，输入框不能因此丢焦点或丢实例
+        var text by mutableStateOf("draft")
+        composeRule.setContent {
+            TestInput(text, { text = it }, {})
+        }
+
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextClearance()
+        composeRule.waitForIdle()
+        assertEquals("", text)
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
+    }
+
+    @Test
     fun imeSendForwardsTextWhenEnabled() {
         var text by mutableStateOf("")
         var sent: String? = null

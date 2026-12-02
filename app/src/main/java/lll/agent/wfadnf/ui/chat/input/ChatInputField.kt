@@ -67,6 +67,9 @@ internal fun inputTextStyle(): TextStyle = LocalTextStyle.current.copy(
  * 全屏编辑器不在这里渲染：清空文字会让输入栏从展开态切回收起态，
  * 输入框实例被销毁，挂在它内部的全屏对话框会跟着消失。
  * 因此这里只负责发出请求，由 [ChatInputBar] 持有并渲染对话框。
+ *
+ * 重要：调用方必须保证这个 Composable 在收起/展开之间是同一个实例。
+ * 一旦换成不同的分支，TextField 会被销毁重建，焦点丢失，键盘立刻收起。
  */
 @Composable
 internal fun ChatInputTextField(
@@ -80,6 +83,11 @@ internal fun ChatInputTextField(
     expansion: SingleLineExpansion? = null,
     placeholder: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    /** 收起态画在输入框左侧的按钮组；与输入框同处一个实例，不会导致焦点丢失。 */
+    leadingContent: (@Composable () -> Unit)? = null,
+    /** 收起态画在输入框右侧的按钮组。 */
+    trailingContent: (@Composable () -> Unit)? = null,
     fullscreenWhenFocused: Boolean = false,
     showFullscreenAction: Boolean = true,
     onRequestFullscreen: () -> Unit = {},
@@ -135,6 +143,10 @@ internal fun ChatInputTextField(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (leadingContent != null) {
+                    leadingContent()
+                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
+                }
                 if (leadingIcon != null) {
                     leadingIcon()
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))
@@ -144,6 +156,14 @@ internal fun ChatInputTextField(
                         placeholderContent()
                     }
                     innerTextField()
+                }
+                if (trailingContent != null) {
+                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
+                    trailingContent()
+                }
+                if (trailingIcon != null) {
+                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
+                    trailingIcon()
                 }
                 if (showFullscreen) {
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))

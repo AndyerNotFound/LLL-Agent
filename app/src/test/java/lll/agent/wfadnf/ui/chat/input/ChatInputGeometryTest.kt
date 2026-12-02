@@ -105,6 +105,16 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `expanded field sits 16dp from the card edge`() {
+        // 卡片自身 8dp 内边距 + 输入框额外 8dp = 16dp
+        assertEquals(8.dp, ChatInputMetrics.ExpandedFieldInset)
+        assertEquals(
+            16.dp,
+            ChatInputMetrics.EdgePadding + ChatInputMetrics.ExpandedFieldInset,
+        )
+    }
+
+    @Test
     fun `height changes are throttled`() {
         // 128ms 的短动画吸收打字时的行数抖动
         assertEquals(128, ChatInputMetrics.HeightThrottleMillis)

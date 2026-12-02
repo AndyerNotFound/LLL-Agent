@@ -65,6 +65,13 @@ internal object ChatInputMetrics {
     /** 输入框与下方按钮行之间的垂直间距。 */
     val FieldToActionsGap = 8.dp
 
+    /**
+     * 展开态输入框距卡片边缘的距离。
+     *
+     * 卡片自身已有 [EdgePadding] 8dp 内边距，这里再给 8dp，合计 16dp。
+     */
+    val ExpandedFieldInset = 8.dp
+
     /** 焦点切换时外边距过渡的时长。 */
     const val FocusTransitionMillis = 260
 
