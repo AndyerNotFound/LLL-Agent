@@ -22,21 +22,54 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Robolectric 的 android-all 是 140MB 级的大包，测试启动时自己下载会撞
-      # Maven Central 的 429 限流，整批 Compose UI 测试就挂在环境初始化上。
-      # 这里先用 Gradle 把它当普通依赖拉下来（失败重试几次），
-      # 之后的 test 任务只读本地目录，不再联网。
-      - name: Prefetch Robolectric android-all jars
+      # Robolectric 在测试启动时才去下载 android-all（每颗 140MB 级），默认源
+      # repo1.maven.org 在 CI 上会回 429，一撞就是整批 Compose UI 测试挂在
+      # 环境初始化阶段，看起来像用例失败。
+      #
+      # 这里把它预热进 Maven 本地仓库（标准 Maven 目录布局）。
+      # Robolectric 的 MavenArtifactFetcher 第一步就是查本地仓库里有没有这个文件，
+      # 命中就不再发请求，所以预热成功之后测试阶段完全不碰网络。
+      #
+      # 版本号对应关系（升级 robolectric 时按 DefaultSdkProvider 同步改）：
+      #   sdk 34 —— 测试里 @Config(sdk = [34]) 的运行时 jar
+      #   sdk 35 —— compileSdk，AndroidTestEnvironment 还要读它做资源校验
+      - name: Warm up Robolectric android-all jars
+        env:
+          MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          SDK_JARS: >-
+            android-all-instrumented-14-robolectric-10818077-i7
+            android-all-instrumented-15-robolectric-12650502-i7
         run: |
-          for attempt in 1 2 3; do
-            if ./gradlew --no-daemon :app:prefetchRobolectricDeps; then
-              exit 0
+          set -uo pipefail
+          for name in $SDK_JARS; do
+            version="${name#android-all-instrumented-}"
+            rel="org/robolectric/android-all-instrumented/$version/$name.jar"
+            dest="$HOME/.m2/repository/$rel"
+            if [ -s "$dest" ]; then
+              echo "已缓存：$name"
+              continue
             fi
-            echo "::warning::Robolectric jar 预取第 $attempt 次失败，退避后重试"
-            sleep $((attempt * 15))
+            mkdir -p "$(dirname "$dest")"
+            ok=0
+            for attempt in 1 2 3 4; do
+              if curl -fsSL --connect-timeout 20 --max-time 900 \
+                   "$MIRROR/$rel" -o "$dest.part"; then
+                mv "$dest.part" "$dest"
+                echo "下载完成：$name ($(du -h "$dest" | cut -f1))"
+                ok=1
+                break
+              fi
+              echo "::warning::$name 第 $attempt 次下载失败，退避重试"
+              sleep $((attempt * 15))
+            done
+            if [ "$ok" = 0 ]; then
+              rm -f "$dest.part"
+              echo "::warning::$name 预热失败，测试阶段会退回自行下载"
+            fi
           done
-          echo "::error::Robolectric android-all jar 预取失败，检查仓库连通性"
-          exit 1
+          # 预热失败不算致命：app/build.gradle.kts 已把 Robolectric 的下载源
+          # 指到同一个镜像，测试阶段还有一次机会。
+          exit 0
 
       - name: Run unit and Compose UI tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
