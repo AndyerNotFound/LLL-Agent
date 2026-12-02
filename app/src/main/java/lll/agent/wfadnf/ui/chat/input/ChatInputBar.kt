@@ -318,12 +318,11 @@ fun ChatInputBar(
             ) {
                 // ── 图层零：快捷消息面板 ──────────────────────────────────
                 // 底边与卡片底边对齐，卡片盖住下面那一段，露出的正好是 256dp。
+                // 面板自己上报 0 高度，不会把输入栏撑高。
                 QuickMessagePanel(
                     expanded = quickMenuExpanded,
                     quickMessages = quickMessages,
                     cardHeight = cardHeightForPanel,
-                    horizontalInset = 0.dp,
-                    bottomInset = 0.dp,
                     onSelect = { quickMessage, replace ->
                         onValueChange(
                             if (replace) {
@@ -334,7 +333,6 @@ fun ChatInputBar(
                         )
                         quickMenuExpanded = false
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
                 // ── 图层一：卡片 ──────────────────────────────────────────

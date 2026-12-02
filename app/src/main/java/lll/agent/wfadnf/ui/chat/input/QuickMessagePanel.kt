@@ -1,6 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,9 +24,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
@@ -36,55 +38,60 @@ import lll.agent.wfadnf.R
  * 快捷消息卡片面板。
  *
  * 它不是浮窗，而是贴在输入栏卡片背后的一个图层：
- * - 底边与输入栏卡片底边对齐，因此卡片会盖住最下面那一段；
+ * - 底边与输入栏卡片底边对齐，卡片盖住最下面那一段，露出高度正好 256dp；
  * - 宽度与输入框一致，圆角跟随输入栏卡片；
- * - 展开/收起用「高度裁剪 + 向上移动」，效果接近 bottom sheet。
+ * - 展开/收起用「高度裁剪 + 位移」，效果接近 bottom sheet。
  *
- * [expanded] 为 false 时高度收敛到 0dp，整块内容被裁掉，也不再接收点击。
+ * 面板向上延伸，但**不参与输入栏的尺寸测量**：它向父级上报 0 高度，
+ * 否则会把输入栏撑高、把卡片挤到屏幕上方。
  */
 @Composable
 internal fun QuickMessagePanel(
     expanded: Boolean,
     quickMessages: List<QuickMessage>,
     cardHeight: Dp,
-    horizontalInset: Dp,
-    bottomInset: Dp,
     onSelect: (QuickMessage, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 面板完整高度 = 卡片上方 256dp + 被卡片盖住的那一段
+    val progress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.QuickPanelMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "quickPanelProgress",
+    )
+
+    if (progress <= 0f) return
+
+    // 完整高度 = 卡片上方 256dp + 被卡片盖住的那一段
     val fullHeight = quickPanelHeight(cardHeight)
-    val panelHeight by animateDpAsState(
-        targetValue = if (expanded) fullHeight else 0.dp,
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.QuickPanelMorphMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "quickPanelHeight",
-    )
+    val panelHeight = fullHeight * progress
+    val cardHeightPx = with(LocalDensity.current) { cardHeight.roundToPx() }
 
-    // 收起时整块下移自身高度，看起来是缩回卡片背后
-    val lift by animateDpAsState(
-        targetValue = if (expanded) 0.dp else fullHeight,
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.QuickPanelMorphMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "quickPanelLift",
-    )
-
-    if (panelHeight <= 0.dp) return
+    // 宽度与输入框对齐：卡片内边距 + 展开态输入框内边距 + 侧边留白
+    val sideInset = ChatInputMetrics.EdgePadding +
+        ChatInputMetrics.ExpandedFieldInset +
+        ChatInputMetrics.FieldSideInset
 
     Surface(
         modifier = modifier
-            .padding(horizontal = horizontalInset)
-            .padding(bottom = bottomInset)
-            .offset(y = lift)
             .fillMaxWidth()
+            // 先让出左右边距，再限制高度，最后裁剪；顺序错了宽度会被吃掉
+            .padding(horizontal = sideInset)
             .height(panelHeight)
-            // 裁剪：高度变化时内容不会溢出到卡片外面
             .clipToBounds()
-            .testTag(ChatInputTags.QUICK_PANEL),
+            .testTag(ChatInputTags.QUICK_PANEL)
+            // 关键：上报 0 高度，让面板浮在卡片上方而不改变输入栏布局；
+            // 底边对齐卡片底边，于是多出来的部分全部长在卡片之上。
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                )
+                layout(placeable.width, 0) {
+                    placeable.place(0, cardHeightPx - placeable.height)
+                }
+            },
         shape = RoundedCornerShape(ChatInputMetrics.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
