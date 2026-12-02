@@ -62,7 +62,11 @@ internal fun inputTextStyle(): TextStyle = LocalTextStyle.current.copy(
  * 输入框本体。
  *
  * 用 [BasicTextField] 而不是 Material 的 TextField：后者自带 56dp 的最小高度和内部
- * 装饰留白，会把这个 32dp 的胶囊顶开。这里所有尺寸都由调用方给定。
+ * 装饰留白，会把这个胶囊顶开。这里所有尺寸都由调用方给定。
+ *
+ * 全屏编辑器不在这里渲染：清空文字会让输入栏从展开态切回收起态，
+ * 输入框实例被销毁，挂在它内部的全屏对话框会跟着消失。
+ * 因此这里只负责发出请求，由 [ChatInputBar] 持有并渲染对话框。
  */
 @Composable
 internal fun ChatInputTextField(
@@ -78,9 +82,9 @@ internal fun ChatInputTextField(
     leadingIcon: (@Composable () -> Unit)? = null,
     fullscreenWhenFocused: Boolean = false,
     showFullscreenAction: Boolean = true,
+    onRequestFullscreen: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
-    var fullScreen by remember { mutableStateOf(false) }
     val showFullscreen = showFullscreenAction &&
         (value.isNotEmpty() || (fullscreenWhenFocused && focused))
     val fieldContentPadding = expansion?.let {
@@ -143,10 +147,10 @@ internal fun ChatInputTextField(
                 }
                 if (showFullscreen) {
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))
-                    // 用 16dp 的图标按钮，而不是 Material 的 IconButton：
-                    // 后者强制 48dp 触控尺寸，会把整行撑到 48dp，胶囊就变不回去了。
+                    // 用 32dp 的图标按钮，而不是 Material 的 IconButton：
+                    // 后者强制 48dp 触控尺寸，会把整行撑高，胶囊就变不回去了。
                     ActionIconButton(
-                        onClick = { fullScreen = true },
+                        onClick = onRequestFullscreen,
                         modifier = Modifier.testTag(ChatInputTags.FULLSCREEN),
                     ) {
                         Icon(
@@ -158,14 +162,6 @@ internal fun ChatInputTextField(
             }
         },
     )
-
-    if (fullScreen) {
-        FullScreenEditor(
-            value = value,
-            onValueChange = onValueChange,
-            onDone = { fullScreen = false },
-        )
-    }
 }
 
 @Composable
@@ -179,7 +175,7 @@ private fun inputFieldColors() = TextFieldDefaults.colors(
 )
 
 @Composable
-private fun FullScreenEditor(
+internal fun FullScreenEditor(
     value: String,
     onValueChange: (String) -> Unit,
     onDone: () -> Unit,

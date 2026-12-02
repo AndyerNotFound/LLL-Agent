@@ -115,6 +115,10 @@ fun ChatInputBar(
     val hasContent = value.isNotEmpty()
     val expandedLayout = keyboardVisible || hasContent
 
+    // 全屏编辑器的开关提到这里：清空文字会让输入栏切回收起态、输入框实例被销毁，
+    // 若对话框挂在输入框内部就会跟着消失。放在输入栏层级，编辑过程才稳定。
+    var fullScreenEditing by remember { mutableStateOf(false) }
+
     val horizontalInset by animateDpAsState(
         targetValue = if (expandedLayout) {
             ChatInputMetrics.FocusedScreenInset
@@ -197,6 +201,7 @@ fun ChatInputBar(
                             onMoreClick = onMoreClick,
                             onModelClick = onModelClick,
                             onLongSend = longSendAction,
+                            onRequestFullscreen = { fullScreenEditing = true },
                         )
                     } else {
                         // 收起态：单行胶囊，文字夹在左右两组按钮之间
@@ -218,6 +223,15 @@ fun ChatInputBar(
                 }
             }
         }
+    }
+
+    // 对话框挂在输入栏层级，不随收起/展开切换而销毁
+    if (fullScreenEditing) {
+        FullScreenEditor(
+            value = value,
+            onValueChange = onValueChange,
+            onDone = { fullScreenEditing = false },
+        )
     }
 }
 
@@ -309,6 +323,7 @@ private fun ExpandedContent(
     onMoreClick: () -> Unit,
     onModelClick: () -> Unit,
     onLongSend: (() -> Unit)?,
+    onRequestFullscreen: () -> Unit,
 ) {
     ChatInputTextField(
         value = value,
@@ -318,6 +333,7 @@ private fun ExpandedContent(
         onFocusChange = onFocusChange,
         placeholder = { MorphingPlaceholder(target = placeholder) },
         fullscreenWhenFocused = true,
+        onRequestFullscreen = onRequestFullscreen,
     )
 
     Row(
