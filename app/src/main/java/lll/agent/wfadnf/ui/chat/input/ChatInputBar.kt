@@ -46,9 +46,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -608,20 +606,6 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 卡片高度容器变换：非全屏时用 graphicsLayer 插值自然高度，
-                        // 节流到 256ms；全屏时只用显式的 height() 动画。
-                        .then(
-                            if (fullScreenMode) {
-                                Modifier.height(fullscreenCardHeight)
-                            } else {
-                                Modifier.graphicsLayer {
-                                    // 用 graphicsLayer 做容器变换：内容自然撑开，
-                                    // 外壳按插值后的高度裁剪，视觉上就是平滑变形。
-                                    clip = true
-                                    // 高度只在内容实际变化后才跟，避免和内部 morph 冲突
-                                }
-                            },
-                        )
                         // 把卡片实际高度回写给面板和容器变换：
                         // 面板底边对齐卡片底边，减去这段高度后露在上方的那截才正好是目标高度；
                         // 容器变换从实测值插值，避免动画中途对不上。
@@ -630,12 +614,13 @@ fun ChatInputBar(
                             cardHeightForPanel = h
                             naturalCardHeight = h
                         }
-                        // 非全屏时用动画后的高度做容器变换
-                        .then(
-                            if (!fullScreenMode) {
-                                Modifier.height(cardHeightForMorph)
+                        // 卡片高度容器变换：非全屏时用 height() 插值自然高度，节流到 256ms；
+                        // 全屏时只用显式的 fullscreenCardHeight 动画。
+                        .height(
+                            if (fullScreenMode) {
+                                fullscreenCardHeight
                             } else {
-                                Modifier
+                                cardHeightForMorph
                             },
                         ),
                     shape = RoundedCornerShape(style.cornerRadius),
