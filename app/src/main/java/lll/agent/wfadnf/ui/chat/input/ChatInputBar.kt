@@ -209,6 +209,12 @@ fun ChatInputBar(
     recording: Boolean = false,
     /** ASR 是否已配置；未配置时录音按钮整块收起。 */
     asrConfigured: Boolean = false,
+    /** 卡片上方附属区（预警进度条 / 队列消息 / 更多工具）的状态。 */
+    auxState: InputAuxState = InputAuxState(),
+    /** 附属区的交互出口。 */
+    onAuxEvent: (InputAuxEvent) -> Unit = {},
+    /** 队列消息回填：把某条队列消息写回输入框继续编辑。 */
+    onRefillQueued: (QueuedMessage) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -517,6 +523,29 @@ fun ChatInputBar(
                     // wrapContentHeight(Bottom) 把内容贴到底边，多出来的高度全部长在顶边。
                     .wrapContentHeight(Alignment.Bottom),
             ) {
+                // ── 图层负一：卡片上方附属区 ──────────────────────────────
+                // 位置在卡片顶边之上 8dp；先画，所以层叠低于卡片与滑出面板。
+                // 全屏输入时整块滑入收起。
+                InputAuxBlock(
+                    state = auxState,
+                    onEvent = { event ->
+                        // 队列消息回填是输入栏自己就能完成的动作：
+                        // 把内容写进输入框并清掉这一条，其余事件交给调用方
+                        if (event is InputAuxEvent.RefillQueued) {
+                            onValueChange(event.message.content)
+                            onRefillQueued(event.message)
+                        } else {
+                            onAuxEvent(event)
+                        }
+                    },
+                    collapsed = fullScreenMode,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = cardHeightForPanel + auxState.warning.gapToCard,
+                        ),
+                )
+
                 // ── 图层零：输入栏菜单 ────────────────────────────────────
                 // 快捷消息与 @ / 触发的菜单共用一套卡片；两者互斥，取当前生效的那个。
                 InputMenuPanel(

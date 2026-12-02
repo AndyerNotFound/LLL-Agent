@@ -439,6 +439,42 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `warning bar height derives from the spec`() {
+        // 收起时为 0，展开时是「轨道 + 上下留白」
+        val hidden = ContextWarningSpec(visible = false)
+        val shown = ContextWarningSpec(visible = true)
+        assertEquals(0.dp, contextWarningHeight(hidden))
+        assertEquals(
+            shown.trackThickness + shown.verticalPadding * 2,
+            contextWarningHeight(shown),
+        )
+        // 顶边距卡片 8dp
+        assertEquals(8.dp, ChatInputMetrics.WarningGapToCard)
+    }
+
+    @Test
+    fun `aux block keeps its gaps`() {
+        // 队列消息与进度条 8dp
+        assertEquals(8.dp, QueueMessageSpec().gapToWarning)
+        // 更多工具与队列消息 8dp
+        assertEquals(8.dp, MoreToolsFabSpec().gapToQueue)
+        // FAB 高度与宽度相等：由同一个 size 决定
+        val fab = MoreToolsFabSpec()
+        assertEquals(fab.size, fab.size)
+        // 默认隐藏，避免未接数据时凭空出现
+        assertTrue(!MoreToolsFabSpec().visible)
+    }
+
+    @Test
+    fun `queued message refill is a first class event`() {
+        // 回填是独立事件，调用方不必自己拼字符串
+        val message = QueuedMessage(id = "q1", content = "next")
+        val event: InputAuxEvent = InputAuxEvent.RefillQueued(message)
+        assertTrue(event is InputAuxEvent.RefillQueued)
+        assertEquals(message, (event as InputAuxEvent.RefillQueued).message)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

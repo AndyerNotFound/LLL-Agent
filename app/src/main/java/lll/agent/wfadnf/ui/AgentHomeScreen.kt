@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +31,11 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.Icons
 import lll.agent.wfadnf.R
+import lll.agent.wfadnf.ui.chat.input.QueuedMessage
+import lll.agent.wfadnf.ui.chat.input.MoreToolsFabSpec
+import lll.agent.wfadnf.ui.chat.input.InputAuxState
+import lll.agent.wfadnf.ui.chat.input.InputAuxEvent
+import lll.agent.wfadnf.ui.chat.input.ContextWarningSpec
 import lll.agent.wfadnf.ui.chat.input.ChatInputBar
 import lll.agent.wfadnf.ui.chat.input.InputMenuItem
 import lll.agent.wfadnf.ui.chat.input.SheetSection
@@ -52,6 +58,10 @@ fun AgentHomeScreen() {
     var asrConfigured by rememberSaveable { mutableStateOf(false) }
     var recording by rememberSaveable { mutableStateOf(false) }
     var thinkingLevel by rememberSaveable { mutableStateOf("深度思考") }
+    // 附属区演示：预警进度、队列消息、更多工具
+    var contextUse by rememberSaveable { mutableStateOf(0.82f) }
+    var queueText by rememberSaveable { mutableStateOf("下一条：把这段改得更短") }
+    var showMoreTools by rememberSaveable { mutableStateOf(true) }
 
     // 演示数据：条数与长文案都要够，才能看到滚动区在标题下方被裁掉的效果
     val quickMessages = listOf(
@@ -209,6 +219,28 @@ fun AgentHomeScreen() {
                     )
                 }
                 Text(
+                    text = "上下文占用：${(contextUse * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Slider(
+                    value = contextUse,
+                    onValueChange = { contextUse = it },
+                    valueRange = 0f..1f,
+                )
+                Text(
+                    text = "队列消息：${if (queueText.isBlank()) "（无）" else queueText}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "显示更多工具 FAB",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = showMoreTools,
+                    onCheckedChange = { showMoreTools = it },
+                )
+                Text(
                     text = "已配置 ASR（录音按钮可见）",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -257,6 +289,28 @@ fun AgentHomeScreen() {
                 onStartRecording = { recording = true },
                 onStopRecording = { recording = false },
                 thinkingLabel = thinkingLevel,
+                auxState = InputAuxState(
+                    warning = ContextWarningSpec(
+                        visible = contextUse > 0f,
+                        progress = contextUse,
+                    ),
+                    queuedMessage = queueText.takeIf { it.isNotBlank() }?.let {
+                        QueuedMessage(id = "queued_1", content = it)
+                    },
+                    moreTools = MoreToolsFabSpec(visible = showMoreTools),
+                ),
+                onAuxEvent = { event ->
+                    when (event) {
+                        is InputAuxEvent.WarningClick -> lastSent = "看上下文占用"
+                        is InputAuxEvent.MoreToolsClick -> lastSent = "打开更多工具"
+                        is InputAuxEvent.QueuedMessageClick -> lastSent = "查看队列消息"
+                        is InputAuxEvent.RefillQueued -> lastSent = "已回填队列消息"
+                    }
+                },
+                onRefillQueued = {
+                    // 回填后清掉这一条，模拟队列出队
+                    queueText = ""
+                },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

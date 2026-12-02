@@ -219,6 +219,39 @@ internal object ChatInputMetrics {
     /** sheet 拉起时，输入栏与 sheet 顶部之间保留的距离。 */
     val SheetLiftGap = 8.dp
 
+    // ── 卡片上方附属区 ─────────────────────────────────────────────
+    /** 预警轨道厚度与上下留白；高度 = 轨道 + 留白 × 2。 */
+    val WarningTrackThickness = 4.dp
+    val WarningVerticalPadding = 2.dp
+
+    /** 预警轨道与卡片顶边之间的距离。 */
+    val WarningGapToCard = 8.dp
+
+    /** 占用比例超过这两个阈值时，轨道换色。 */
+    const val WarningCautionThreshold = 0.7f
+    const val WarningCriticalThreshold = 0.9f
+
+    /** 附属区整体展开/收起的时长。 */
+    const val WarningMorphMillis = 220
+
+    /** 队列消息占位符。 */
+    val QueueChipMaxWidth = 260.dp
+    val QueueChipHorizontalPadding = 8.dp
+    val QueueChipVerticalPadding = 4.dp
+    val QueueChipRadius = 12.dp
+    val QueueChipIconSize = 14.dp
+    val QueueChipIconGap = 6.dp
+    val QueueChipTextSize = 12.sp
+
+    /** 队列消息与下方进度条之间的距离。 */
+    val QueueChipGap = 8.dp
+
+    /** 更多工具 FAB：高度与宽度相等。 */
+    val MoreToolsFabSize = 32.dp
+    val MoreToolsFabRadius = 12.dp
+    val MoreToolsFabIconSize = 18.dp
+    val MoreToolsFabGap = 8.dp
+
     /**
      * 输入框在展开态额外抬高的距离。
      *
@@ -447,6 +480,9 @@ internal object ChatInputTags {
     const val SHEET_CLOSE = "chat_sheet_close"
     const val SHEET_SCRIM = "chat_sheet_scrim"
     const val SHEET = "chat_sheet_a"
+    const val CONTEXT_WARNING = "chat_context_warning"
+    const val QUEUE_MESSAGE = "chat_queue_message"
+    const val MORE_TOOLS_FAB = "chat_more_tools_fab"
 
     fun quickItem(index: Int): String = "chat_quick_message_$index"
 }
