@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -127,10 +128,12 @@ class ChatInputBarUiTest {
             TestInput(text, { text = it }, {})
         }
 
-        // 全屏按钮只在展开态且输入框有焦点时出现；Robolectric 里键盘不会真的弹起，
-        // 所以这里显式请求焦点，而不是等 IME。
-        composeRule.onNodeWithTag(ChatInputTags.FIELD).performClick()
-        composeRule.waitForIdle()
+        // 全屏按钮的时序：卡片展开后延迟 MorphMillis 才出现，
+        // 因此这里要等它真正进入组合，而不是等一次 idle。
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag(ChatInputTags.FULLSCREEN)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN).performClick()
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).assertExists()
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).performTextClearance()
