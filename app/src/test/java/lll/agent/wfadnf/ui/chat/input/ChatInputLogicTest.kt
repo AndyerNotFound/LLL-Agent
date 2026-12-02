@@ -1,0 +1,39 @@
+package lll.agent.wfadnf.ui.chat.input
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatInputLogicTest {
+    @Test
+    fun `quick message follows L3Hub append rules`() {
+        assertEquals("quick", appendQuickMessage("", "quick"))
+        assertEquals("quick", appendQuickMessage("   ", "quick"))
+        assertEquals("draft\nquick", appendQuickMessage("draft", "quick"))
+        assertEquals("draft\nquick", appendQuickMessage("draft\n", "quick"))
+    }
+
+    @Test
+    fun `primary action distinguishes blank from empty`() {
+        assertEquals(PrimaryAction.DISABLED, primaryActionFor(false, ""))
+        assertEquals(PrimaryAction.DISABLED, primaryActionFor(false, "  \n"))
+        assertEquals(PrimaryAction.SEND, primaryActionFor(false, "message"))
+        assertEquals(PrimaryAction.STOP, primaryActionFor(true, ""))
+        assertEquals(PrimaryAction.STOP, primaryActionFor(true, " \n"))
+        assertEquals(PrimaryAction.SEND, primaryActionFor(true, "queued"))
+    }
+
+    @Test
+    fun `single line expansion uses content rather than blankness`() {
+        assertFalse(shouldExpandSingleLine(false, ""))
+        assertTrue(shouldExpandSingleLine(true, ""))
+        assertTrue(shouldExpandSingleLine(false, " "))
+        assertTrue(shouldExpandSingleLine(false, "message"))
+    }
+
+    @Test
+    fun `source default remains double line`() {
+        assertEquals(ChatInputLayout.DOUBLE, ChatInputStyle().layout)
+    }
+}

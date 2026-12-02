@@ -175,7 +175,7 @@ jobs:
           body: |
             LLL-Agent canary 构建，commit `${{ github.sha }}`（run #${{ github.run_number }}）
 
-            - 当前内容：Material 3 Filled 多行输入框（Agent 主循环尚未接入）
+            - 当前内容：L3Hub 风格 Compose 聊天输入栏（Agent 主循环尚未接入）
             - APK：`${{ steps.apk.outputs.name }}`
 
             > ⚠️ 开发版本，可能不稳定，仅供测试。

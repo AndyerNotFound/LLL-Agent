@@ -2,4 +2,14 @@
 <resources>
     <string name="input_hint">Message</string>
     <string name="input_helper">Multiline input, Enter inserts a new line</string>
+    <string name="chat_input_placeholder">Chat with AI</string>
+    <string name="chat_input_placeholder_expanded">Describe your idea to %1$s…</string>
+    <string name="more_options">More options</string>
+    <string name="send">Send</string>
+    <string name="stop">Stop</string>
+    <string name="model_list_select_model">Select model</string>
+    <string name="quick_messages">Quick messages</string>
+    <string name="quick_messages_empty">No quick messages</string>
+    <string name="chat_input_fullscreen">Full-screen editor</string>
+    <string name="chat_page_save">Save</string>
 </resources>
