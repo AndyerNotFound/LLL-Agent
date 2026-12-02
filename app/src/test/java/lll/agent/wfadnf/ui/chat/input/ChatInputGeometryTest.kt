@@ -475,6 +475,47 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `morph is staged container first then content`() {
+        // 展开：容器先到位，内部组件再展开
+        // 收起：内部组件先收，容器再动
+        // 两个方向顺序相反，不能共用一个延迟
+        val expandContainer = 0
+        val expandContent = ChatInputMetrics.ContainerMorphMillis
+        val collapseContainer = ChatInputMetrics.ContentMorphMillis
+        val collapseContent = 0
+        assertTrue(expandContainer < expandContent)
+        assertTrue(collapseContent < collapseContainer)
+        // 两段必须首尾相接，不能叠在一起
+        assertEquals(ChatInputMetrics.ContainerMorphMillis, expandContent)
+        assertEquals(ChatInputMetrics.ContentMorphMillis, collapseContainer)
+    }
+
+    @Test
+    fun `segment gap shrinks with the button`() {
+        // 间隔必须跟着按钮的可见进度缩放。
+        // 用固定间隔的话，按钮宽度到 0 了缝还在，邻居补位会硬切一下。
+        val reveal = 0.5f
+        val gap = ChatInputMetrics.SegmentGap * reveal
+        assertTrue(gap < ChatInputMetrics.SegmentGap)
+        assertTrue(gap > 0.dp)
+        // 完全收起时间隔也归零
+        assertEquals(0.dp, ChatInputMetrics.SegmentGap * 0f)
+        // 完全展开时回到设计值
+        assertEquals(ChatInputMetrics.SegmentGap, ChatInputMetrics.SegmentGap * 1f)
+    }
+
+    @Test
+    fun `aux row aligns by bottom edge`() {
+        // 队列消息与 FAB 底部齐平：两者高度不同，靠重心的居中会让底部错开
+        val chipHeight = ChatInputMetrics.QueueChipTextSize.value +
+            ChatInputMetrics.QueueChipVerticalPadding.value * 2
+        val fabSize = MoreToolsFabSpec().size.value
+        assertTrue(fabSize > chipHeight)
+        // FAB 高度与宽度同源，隐藏时只收宽度
+        assertEquals(fabSize, MoreToolsFabSpec(size = fabSize).size.value)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

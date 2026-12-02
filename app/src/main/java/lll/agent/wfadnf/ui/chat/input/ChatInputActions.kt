@@ -49,7 +49,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -262,14 +264,45 @@ internal fun ActionIconButton(
 @Composable
 internal fun ButtonGroup(
     modifier: Modifier = Modifier,
+    /**
+     * 组内间距。
+     *
+     * 含可收起按钮的组要传 [Dp.Unspecified]，
+     * 改由每个按钮自带「按可见进度缩放的间隔」。
+     * 因为固定间距不会跟着按钮一起消失，补位瞬间会留下一条缝，看起来是硬切。
+     */
+    spacing: Dp = ChatInputMetrics.SegmentGap,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ChatInputMetrics.SegmentGap),
+        horizontalArrangement = if (spacing.isSpecified) {
+            Arrangement.spacedBy(spacing)
+        } else {
+            Arrangement.Start
+        },
         content = content,
     )
+}
+
+/**
+ * 组内间隔：宽度随按钮的可见进度一起收缩。
+ *
+ * 按钮缩到 0 时这条间隔也到 0，邻居才能无缝补位；
+ * 用固定 Spacer 的话，按钮消失了缝还在，会瞬移一下。
+ */
+@Composable
+internal fun SegmentGapSpacer(reveal: Float) {
+    val width by animateDpAsState(
+        targetValue = ChatInputMetrics.SegmentGap * reveal.coerceIn(0f, 1f),
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "segmentGap",
+    )
+    Box(Modifier.width(width))
 }
 
 @Composable
@@ -455,16 +488,12 @@ internal fun RecordButton(
     recording: Boolean = false,
     /** ASR 是否已配置；false 时按钮不出现。 */
     asrConfigured: Boolean = false,
+    /** 可见进度 0..1，与组内间隔同源。 */
+    reveal: Float = if (asrConfigured) 1f else 0f,
     modifier: Modifier = Modifier,
 ) {
-    val width by animateDpAsState(
-        targetValue = if (asrConfigured) ChatInputMetrics.ButtonSize else 0.dp,
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.RecordRevealMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "recordWidth",
-    )
+    val revealFraction = reveal.coerceIn(0f, 1f)
+    val width = ChatInputMetrics.ButtonSize * revealFraction
 
     if (width <= 0.dp) return
 
@@ -481,9 +510,8 @@ internal fun RecordButton(
                 .size(ChatInputMetrics.ButtonSize)
                 .graphicsLayer {
                     // 宽度没长开时等比缩小，保持正圆
-                    val fraction = (width / ChatInputMetrics.ButtonSize).coerceIn(0f, 1f)
-                    scaleX = fraction
-                    scaleY = fraction
+                    scaleX = revealFraction
+                    scaleY = revealFraction
                 },
         ) {
             ActionIconButton(
@@ -521,6 +549,13 @@ internal fun SendButton(
     slot: ButtonSlot = ButtonSlot.SINGLE,
     outerStart: Float = slot.outerStart(),
     outerEnd: Float = slot.outerEnd(),
+    /**
+     * 可见进度 0..1，由调用方统一持有。
+     *
+     * 宽度和组内间隔必须来自同一个数值，否则两者各跑各的动画，
+     * 补位时会出现一帧的错位。
+     */
+    reveal: Float = 1f,
 ) {
     val showStop = action == PrimaryAction.STOP
     val visual = sendVisualFor(action)
@@ -582,14 +617,9 @@ internal fun SendButton(
     // 禁用态不是把自己压暗，而是从布局里收掉：
     // 宽度归零，两侧按钮随之被推开/收拢，形成容器变换。
     val visible = action != PrimaryAction.DISABLED
-    val width by animateDpAsState(
-        targetValue = if (visible) ChatInputMetrics.ButtonSize else 0.dp,
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.MorphMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "sendWidth",
-    )
+    // 宽度直接由 reveal 缩放，与间隔同源，不会错拍
+    val revealFraction = reveal.coerceIn(0f, 1f)
+    val width = ChatInputMetrics.ButtonSize * revealFraction
 
     if (width <= 0.dp) return
 
@@ -606,9 +636,8 @@ internal fun SendButton(
                 .size(ChatInputMetrics.ButtonSize)
                 .graphicsLayer {
                     // 宽度还没长开时按比例缩，保持正圆不被压扁
-                    val fraction = (width / ChatInputMetrics.ButtonSize).coerceIn(0f, 1f)
-                    scaleX = fraction
-                    scaleY = fraction
+                    scaleX = revealFraction
+                    scaleY = revealFraction
                 }
                 .clip(segmentShape(outerStart, outerEnd, cornerProgress))
                 .background(container)

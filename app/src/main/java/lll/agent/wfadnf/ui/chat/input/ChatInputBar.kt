@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -345,11 +346,11 @@ fun ChatInputBar(
         append(modelName.orEmpty())
     }
 
-    // 形态切换拆成两段，顺序是「容器先动、内部后展开」：
-    //   展开：先移动整条输入栏，再展开内部组件
-    //   收起：内部组件先合拢，整条输入栏再移动
-    // 两段同时跑的话，卡片缩小的过程中按钮还在原来的相对位置上，
-    // 会短暂跑到卡片外面去。
+    // 形态切换拆成两段，两个方向顺序相反：
+    //   展开：容器先到位，内部组件再展开；
+    //   收起：内部组件先收，容器再动。
+    // 两个方向都用同一个顺序是不对的 —— 展开时先合拢会显得卡片在等按钮，
+    // 收起时先动容器会让按钮悬在半空。
     val expanding = expandedLayout
     val containerDelay = if (expanding) 0 else ChatInputMetrics.ContentMorphMillis
     val contentDelay = if (expanding) ChatInputMetrics.ContainerMorphMillis else 0
@@ -597,7 +598,9 @@ fun ChatInputBar(
                                 delayMillis = insetDelay,
                                 easing = ChatInputExpandEasing,
                             ),
-                            alignment = Alignment.TopCenter,
+                            // 高度变化固定底边：卡片向下生长/收缩，
+                            // 用 TopCenter 的话内容会跟着顶边跑，看着像整体在挪
+                            alignment = Alignment.BottomCenter,
                         )
                         // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
                         // 不再是另一个界面。
@@ -734,6 +737,24 @@ fun ChatInputBar(
                     // 某一侧全部收起时系数才到 1，收起过程中是插值。
                     val sendProgress = if (action != PrimaryAction.DISABLED) 1f else 0f
                     val recordProgress = if (asrConfigured) 1f else 0f
+
+                    // 宽度与间隔共用同一组进度，补位时不会错拍
+                    val sendReveal by animateFloatAsState(
+                        targetValue = sendProgress,
+                        animationSpec = tween(
+                            durationMillis = ChatInputMetrics.MorphMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                        label = "sendReveal",
+                    )
+                    val recordReveal by animateFloatAsState(
+                        targetValue = recordProgress,
+                        animationSpec = tween(
+                            durationMillis = ChatInputMetrics.RecordRevealMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                        label = "recordReveal",
+                    )
                     // 每个位置左侧 / 右侧的兄弟可见进度
                     val progressAt = listOf(1f, 1f, recordProgress, sendProgress)
 
@@ -742,7 +763,9 @@ fun ChatInputBar(
                         after = progressAt.drop(index + 1),
                     )
 
-                    ButtonGroup {
+                    // 间距交给每个按钮自带的 SegmentGapSpacer：
+                    // 固定间距不会随按钮消失，补位时会留下一条缝
+                    ButtonGroup(spacing = Dp.Unspecified) {
                         val quickCorners = cornersOf(0)
                         QuickMessageButton(
                             onClick = {
@@ -753,6 +776,7 @@ fun ChatInputBar(
                             outerEnd = quickCorners.second,
                             expanded = quickMenuExpanded,
                         )
+                        SegmentGapSpacer(reveal = 1f)
                         val interjectCorners = cornersOf(1)
                         InterjectButton(
                             onClick = onInterject,
@@ -761,6 +785,7 @@ fun ChatInputBar(
                             // 插话只在助手运行中有意义
                             enabled = running,
                         )
+                        SegmentGapSpacer(reveal = recordReveal)
                         val recordCorners = cornersOf(2)
                         RecordButton(
                             onStartRecording = onStartRecording,
@@ -769,7 +794,9 @@ fun ChatInputBar(
                             outerEnd = recordCorners.second,
                             recording = recording,
                             asrConfigured = asrConfigured,
+                            reveal = recordReveal,
                         )
+                        SegmentGapSpacer(reveal = sendReveal)
                         val sendCorners = cornersOf(3)
                         SendButton(
                             action = action,
@@ -777,6 +804,7 @@ fun ChatInputBar(
                             onLongClick = longSendAction,
                             outerStart = sendCorners.first,
                             outerEnd = sendCorners.second,
+                            reveal = sendReveal,
                         )
                     }
                 }

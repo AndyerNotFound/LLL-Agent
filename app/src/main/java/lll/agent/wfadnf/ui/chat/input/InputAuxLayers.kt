@@ -1,8 +1,5 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -16,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -173,6 +171,16 @@ internal fun InputAuxBlock(
         label = "auxAlpha",
     )
 
+    // FAB 的容器变换进度：宽度与间隔共用，收起时一起缩到 0
+    val fabReveal by animateFloatAsState(
+        targetValue = if (state.moreTools.visible && !collapsed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.WarningMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fabReveal",
+    )
+
     val showQueueRow = !collapsed &&
         (state.queuedMessage != null || state.moreTools.visible)
     if (warningHeight <= 0.dp && !showQueueRow) return
@@ -187,43 +195,32 @@ internal fun InputAuxBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = ChatInputMetrics.EdgePadding),
-                verticalAlignment = Alignment.CenterVertically,
+                // 底边对齐：队列消息与 FAB 的底部水平线必须齐平，
+                // 任何一个的尺寸变化都不能把另一个推走
+                verticalAlignment = Alignment.Bottom,
             ) {
                 state.queuedMessage?.let { message ->
                     QueueMessageChip(
                         message = message,
                         spec = state.queueSpec,
                         alpha = contentAlpha,
+                        // 占剩余空间但按内容收缩：
+                        // FAB 长开时这块同步变窄，两者不会互相推到行外
+                        modifier = Modifier.weight(1f, fill = false),
                         onClick = { onEvent(InputAuxEvent.QueuedMessageClick(message)) },
                         onLongClick = { onEvent(InputAuxEvent.RefillQueued(message)) },
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                // FAB 用淡入淡出显隐，不做尺寸动画
-                AnimatedVisibility(
-                    visible = state.moreTools.visible && !collapsed,
-                    enter = fadeIn(
-                        animationSpec = tween(
-                            durationMillis = ChatInputMetrics.WarningMorphMillis,
-                            easing = ChatInputExpandEasing,
-                        ),
-                    ),
-                    exit = fadeOut(
-                        animationSpec = tween(
-                            durationMillis = ChatInputMetrics.WarningMorphMillis,
-                            easing = ChatInputExpandEasing,
-                        ),
-                    ),
-                ) {
-                    Row {
-                        Spacer(Modifier.width(state.moreTools.gapToQueue))
-                        MoreToolsFab(
-                            spec = state.moreTools,
-                            alpha = 1f,
-                            onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
-                        )
-                    }
+                if (state.queuedMessage == null) {
+                    Spacer(Modifier.weight(1f))
                 }
+                // FAB 走容器变换：宽度从 0dp 长到规格宽度，而不是淡入淡出。
+                // 间隔也随进度缩放，收起时不会留一条缝。
+                MoreToolsFab(
+                    spec = state.moreTools,
+                    reveal = if (collapsed) 0f else fabReveal,
+                    onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
+                )
             }
             Spacer(Modifier.height(state.queueSpec.gapToWarning))
         }
@@ -256,11 +253,12 @@ private fun QueueMessageChip(
     message: QueuedMessage,
     spec: QueueMessageSpec,
     alpha: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(max = spec.maxWidth)
             .testTag(ChatInputTags.QUEUE_MESSAGE)
             .clip(RoundedCornerShape(ChatInputMetrics.QueueChipRadius))
@@ -293,28 +291,70 @@ private fun QueueMessageChip(
     }
 }
 
-/** 更多工具 FAB 占位符：高度与宽度相等，尺寸由规格决定。 */
+/** 更多工具 FAB 占位符：容器变换显隐，高度固定为规格尺寸。 */
 @Composable
 private fun MoreToolsFab(
     spec: MoreToolsFabSpec,
-    alpha: Float,
+    reveal: Float,
     onClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .size(spec.size)
-            .testTag(ChatInputTags.MORE_TOOLS_FAB)
-            .clip(RoundedCornerShape(spec.cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Handyman,
-            contentDescription = stringResource(R.string.more_tools),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-            modifier = Modifier.size(ChatInputMetrics.MoreToolsFabIconSize),
-        )
+    val progress = reveal.coerceIn(0f, 1f)
+    // 间隔随进度缩放，收起时不留缝
+    val gap by animateDpAsState(
+        targetValue = spec.gapToQueue * progress,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.WarningMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fabGap",
+    )
+    // 宽度 0 → 规格宽度；高度始终等于规格宽度，保证高度与宽度相等
+    val width by animateDpAsState(
+        targetValue = spec.size * progress,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.WarningMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fabWidth",
+    )
+
+    if (width <= 0.dp) {
+        // 完全收起时仍然占位，避免行高变化导致其他元素跳动
+        Spacer(Modifier.width(0.dp))
+        return
+    }
+
+    Row(verticalAlignment = Alignment.Bottom) {
+        Spacer(Modifier.width(gap))
+        Box(
+            modifier = Modifier
+                .height(spec.size)
+                .width(width)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(spec.size)
+                    .graphicsLayer {
+                        // 宽度没长开时等比缩，避免圆角被压扁
+                        scaleX = progress
+                        scaleY = progress
+                    }
+                    .testTag(ChatInputTags.MORE_TOOLS_FAB)
+                    .clip(RoundedCornerShape(spec.cornerRadius))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Handyman,
+                    contentDescription = stringResource(R.string.more_tools),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(ChatInputMetrics.MoreToolsFabIconSize),
+                )
+            }
+        }
     }
 }
 
