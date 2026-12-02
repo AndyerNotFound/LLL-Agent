@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -253,16 +254,6 @@ fun ChatInputBar(
         append(modelName.orEmpty())
     }
 
-    // 面板可用高度：屏幕高度扣掉状态栏、8dp 安全间距与卡片底部让位，
-    // 再与 512dp 取小，避免面板顶到状态栏。
-    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val statusBarHeight = with(density) {
-        WindowInsets.statusBars.getTop(density).toDp()
-    }
-    val availableAboveCard = (
-        screenHeight - statusBarHeight - ChatInputMetrics.StatusBarGap -
-            bottomInset - ChatInputMetrics.CardHeight
-        ).coerceAtLeast(0.dp)
     // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
@@ -292,6 +283,17 @@ fun ChatInputBar(
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputBottomInset",
     )
+
+    // 面板可用高度：屏幕高度扣掉状态栏、8dp 安全间距与底部让位，
+    // 再与 512dp 取小，避免面板顶到状态栏。
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val statusBarHeight = with(density) {
+        WindowInsets.statusBars.getTop(density).toDp()
+    }
+    val availableAboveCard = (
+        screenHeight - statusBarHeight - ChatInputMetrics.StatusBarGap -
+            bottomInset - ChatInputMetrics.CardHeight
+        ).coerceAtLeast(0.dp)
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
