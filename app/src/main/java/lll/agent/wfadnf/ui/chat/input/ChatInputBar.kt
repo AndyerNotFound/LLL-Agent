@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -337,8 +338,14 @@ fun ChatInputBar(
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        // 面板总高减去卡片高度 = 露在卡片上方的 256dp
-                        .offset(y = -(quickPanelHeight(cardHeightForPanel) - cardHeightForPanel)),
+                        // 用 graphicsLayer 位移而不是 offset：
+                        // offset 会参与布局与命中计算，负偏移会让点击坐标错位；
+                        // translationY 只改绘制位置，命中区域跟随内容。
+                        .graphicsLayer {
+                            translationY = -(
+                                quickPanelHeight(cardHeightForPanel) - cardHeightForPanel
+                                ).toPx()
+                        },
                 )
 
                 // ── 图层一：卡片 ──────────────────────────────────────────
