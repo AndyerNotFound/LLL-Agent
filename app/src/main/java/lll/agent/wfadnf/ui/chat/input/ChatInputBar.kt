@@ -1,20 +1,16 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,13 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import lll.agent.wfadnf.R
 
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
@@ -52,16 +48,26 @@ private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
  * 几何按 48dp 直径的胶囊设计，内圆角由同心圆推导：
  * 外半径 24dp、边距 8dp，于是内半径 16dp、按钮直径 32dp。
  *
- * 形态有两种：
- * - 收起：单行胶囊，文字夹在左右两组按钮之间，距屏幕边缘与底部各 24dp。
- * - 展开（键盘弹起或有内容）：输入框移到上行、按钮行在下，距屏幕边缘与底部各 8dp。
+ * ## 两层结构
  *
- * 所有过渡共用同一条曲线（[ChatInputExpandEasing]）与同一个时长
- * （[ChatInputMetrics.MorphMillis]），因此外边距、内边距、按钮行进出是同步的。
+ * 按钮和卡片是两个独立图层：
  *
- * **输入框在整个生命周期里只被组合一次。** 收起与展开的差异全部通过
- * 内边距和装饰内容表达，绝不切换成两个不同的 Composable 分支——
- * 那样会让 TextField 实例被销毁重建，焦点丢失后键盘立刻收起，形成死循环。
+ * ```
+ * Box
+ * ├── 卡片层   Surface —— 整体容器变换，高度在收起/展开之间连续变化
+ * │            └── 输入框 —— 尺寸与位置在卡片内变换
+ * └── 按钮层   常驻，只跟随卡片下行
+ * ```
+ *
+ * 按钮**只被组合一次**，从不因为卡片展开或收起而重建。它们的位置只取决于
+ * 卡片下行的屏幕坐标；而卡片是贴底对齐的，所以按钮在屏幕上完全不动。
+ *
+ * 之前的写法把同一组按钮在收起态塞进 decorationBox、在展开态换成独立 Row，
+ * 切换时必然销毁重建，位置随之跳动——这正是要避免的。
+ *
+ * 输入框同样只被组合一次：收起与展开的差异全部通过内边距表达，
+ * 绝不切换成两个不同的 Composable 分支，否则 TextField 实例被销毁重建，
+ * 焦点丢失后键盘立刻收起，形成死循环。
  */
 @Composable
 fun ChatInputBar(
@@ -134,7 +140,7 @@ fun ChatInputBar(
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenEditing by remember { mutableStateOf(false) }
 
-    // 形态进度：0 = 收起，1 = 展开。位置与尺寸都从它派生，保证同步过渡。
+    // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
         animationSpec = tween(
@@ -162,13 +168,20 @@ fun ChatInputBar(
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputBottomInset",
     )
-    // 输入框内边距随进度连续插值，而不是瞬间切换
-    val fieldInset = ChatInputMetrics.ExpandedFieldInset * morph
+
+    // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
+    // 用 lerp 而不是布尔切换，位置连续变化。
+    val buttonBandWidth = ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.ContentGap
+    val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph)
+    val fieldTopPadding = ChatInputMetrics.ExpandedFieldInset * morph
     val fieldContentPadding = PaddingValues(
-        start = fieldInset,
-        end = fieldInset,
-        top = fieldInset,
+        start = fieldHorizontalPadding,
+        end = fieldHorizontalPadding,
+        top = fieldTopPadding,
     )
+    // 收起时输入框独占那一行；展开时下方才让出按钮行的高度
+    val reservedButtonBand = ChatInputMetrics.ButtonSize * morph
+    val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph
 
     Surface(
         color = Color.Transparent,
@@ -187,136 +200,91 @@ fun ChatInputBar(
                 .padding(horizontal = horizontalInset)
                 .padding(bottom = bottomInset),
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 关键：alignment = BottomCenter。
-                    // 默认是 TopStart，卡片长高时顶边钉住、底边向下推，下方内容被顶开重绘；
-                    // 贴底对齐后顶边向上生长，按钮行的屏幕位置保持不动。
-                    .animateContentSize(
-                        animationSpec = tween(
-                            durationMillis = ChatInputMetrics.HeightThrottleMillis,
-                            easing = ChatInputExpandEasing,
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // ── 图层一：卡片 ──────────────────────────────────────────
+                // 贴底对齐：卡片长高时顶边向上生长，底行（也就是按钮行）的
+                // 屏幕坐标保持不变，下方内容不会被顶开重绘。
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = tween(
+                                durationMillis = ChatInputMetrics.HeightThrottleMillis,
+                                easing = ChatInputExpandEasing,
+                            ),
+                            alignment = Alignment.BottomCenter,
                         ),
-                        alignment = Alignment.BottomCenter,
+                    shape = RoundedCornerShape(style.cornerRadius),
+                    tonalElevation = 0.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     ),
-                shape = RoundedCornerShape(style.cornerRadius),
-                tonalElevation = 0.dp,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                ),
-                color = containerColor,
-            ) {
-                Column(
-                    modifier = Modifier.padding(style.edgePadding),
-                    verticalArrangement = Arrangement.spacedBy(
-                        ChatInputMetrics.FieldToActionsGap * morph,
-                    ),
+                    color = containerColor,
                 ) {
-                    ChatInputTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        onSubmit = ::submit,
-                        sendOnEnter = style.sendOnEnter,
-                        onFocusChange = { fieldFocused = it },
-                        contentPadding = fieldContentPadding,
-                        placeholder = {
-                            MorphingPlaceholder(
-                                target = if (expandedLayout) expandedPlaceholder else collapsedPlaceholder,
-                            )
-                        },
-                        // 收起态：两侧按钮画在输入框装饰层里，输入框实例不变。
-                        // 用 alpha 随形态进度淡出，避免硬切造成的跳变。
-                        leadingContent = if (expandedLayout) {
-                            null
-                        } else {
-                            {
-                                Box(modifier = Modifier.alpha(1f - morph)) {
-                                    ButtonGroup {
-                                        QuickMessageButton(
-                                            quickMessages = quickMessages,
-                                            value = value,
-                                            onValueChange = onValueChange,
-                                            grouped = true,
-                                        )
-                                        ModelButton(
-                                            modelName = modelName,
-                                            onClick = onModelClick,
-                                            grouped = true,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        trailingContent = if (expandedLayout) {
-                            null
-                        } else {
-                            {
-                                Box(modifier = Modifier.alpha(1f - morph)) {
-                                    ButtonGroup {
-                                        MoreButton(onClick = onMoreClick, grouped = true)
-                                        SendButton(
-                                            action = action,
-                                            onClick = ::submit,
-                                            onLongClick = longSendAction,
-                                            grouped = true,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        fullscreenWhenFocused = expandedLayout,
-                        showFullscreenAction = expandedLayout,
-                        onRequestFullscreen = { fullScreenEditing = true },
-                    )
-
-                    // 展开态按钮行：从下方滑入并淡入，与内边距同步
-                    AnimatedVisibility(
-                        visible = expandedLayout,
-                        enter = fadeIn(tween(ChatInputMetrics.MorphMillis)) + slideInVertically(
-                            animationSpec = tween(
-                                ChatInputMetrics.MorphMillis,
-                                easing = ChatInputExpandEasing,
-                            ),
-                        ) { height -> height / 2 },
-                        exit = fadeOut(tween(ChatInputMetrics.MorphMillis)) + slideOutVertically(
-                            animationSpec = tween(
-                                ChatInputMetrics.MorphMillis,
-                                easing = ChatInputExpandEasing,
-                            ),
-                        ) { height -> height / 2 },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(CollapsedContentHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            ButtonGroup {
-                                QuickMessageButton(
-                                    quickMessages = quickMessages,
-                                    value = value,
-                                    onValueChange = onValueChange,
-                                    grouped = true,
+                    Column(modifier = Modifier.padding(style.edgePadding)) {
+                        ChatInputTextField(
+                            value = value,
+                            onValueChange = onValueChange,
+                            onSubmit = ::submit,
+                            sendOnEnter = style.sendOnEnter,
+                            onFocusChange = { fieldFocused = it },
+                            contentPadding = fieldContentPadding,
+                            placeholder = {
+                                MorphingPlaceholder(
+                                    target = if (expandedLayout) {
+                                        expandedPlaceholder
+                                    } else {
+                                        collapsedPlaceholder
+                                    },
                                 )
-                                ModelButton(
-                                    modelName = modelName,
-                                    onClick = onModelClick,
-                                    grouped = true,
-                                )
-                            }
-                            ButtonGroup {
-                                MoreButton(onClick = onMoreClick, grouped = true)
-                                SendButton(
-                                    action = action,
-                                    onClick = ::submit,
-                                    onLongClick = longSendAction,
-                                    grouped = true,
-                                )
-                            }
+                            },
+                            fullscreenWhenFocused = expandedLayout,
+                            showFullscreenAction = expandedLayout,
+                            onRequestFullscreen = { fullScreenEditing = true },
+                        )
+                        // 展开时把按钮行的位置预留出来，收起时高度归零
+                        if (fieldToBandGap > 0.dp) {
+                            Spacer(Modifier.height(fieldToBandGap))
                         }
+                        Spacer(Modifier.height(reservedButtonBand))
+                    }
+                }
+
+                // ── 图层二：按钮 ──────────────────────────────────────────
+                // 常驻图层，只跟随卡片下行。卡片展开/收起不会重建这些按钮，
+                // 因此它们在屏幕上的位置始终不变。
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = style.edgePadding)
+                        .padding(bottom = style.edgePadding)
+                        .height(CollapsedContentHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    ButtonGroup {
+                        QuickMessageButton(
+                            quickMessages = quickMessages,
+                            value = value,
+                            onValueChange = onValueChange,
+                            grouped = true,
+                        )
+                        ModelButton(
+                            modelName = modelName,
+                            onClick = onModelClick,
+                            grouped = true,
+                        )
+                    }
+                    ButtonGroup {
+                        MoreButton(onClick = onMoreClick, grouped = true)
+                        SendButton(
+                            action = action,
+                            onClick = ::submit,
+                            onLongClick = longSendAction,
+                            grouped = true,
+                        )
                     }
                 }
             }

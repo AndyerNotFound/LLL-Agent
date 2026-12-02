@@ -84,10 +84,6 @@ internal fun ChatInputTextField(
     placeholder: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
-    /** 收起态画在输入框左侧的按钮组；与输入框同处一个实例，不会导致焦点丢失。 */
-    leadingContent: (@Composable () -> Unit)? = null,
-    /** 收起态画在输入框右侧的按钮组。 */
-    trailingContent: (@Composable () -> Unit)? = null,
     fullscreenWhenFocused: Boolean = false,
     showFullscreenAction: Boolean = true,
     onRequestFullscreen: () -> Unit = {},
@@ -143,10 +139,6 @@ internal fun ChatInputTextField(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (leadingContent != null) {
-                    leadingContent()
-                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
-                }
                 if (leadingIcon != null) {
                     leadingIcon()
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))
@@ -156,10 +148,6 @@ internal fun ChatInputTextField(
                         placeholderContent()
                     }
                     innerTextField()
-                }
-                if (trailingContent != null) {
-                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
-                    trailingContent()
                 }
                 if (trailingIcon != null) {
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))
