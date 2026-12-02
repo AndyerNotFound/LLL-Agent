@@ -144,6 +144,9 @@ fun ChatInputBar(
     onModelClick: () -> Unit = {},
     onStop: () -> Unit = {},
     onLongSend: ((String) -> Unit)? = null,
+    /** 编辑模式：展示「编辑中」面板，关闭时清空输入框。 */
+    editingMode: Boolean = false,
+    onEditingModeChange: (Boolean) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -241,8 +244,10 @@ fun ChatInputBar(
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputScreenInset",
     )
+    // 底边距只看键盘，不看是否展开：
+    // 有内容但键盘收起时，卡片同样距屏幕底边 24dp，不会贴到底部。
     val bottomInset by animateDpAsState(
-        targetValue = if (expandedLayout) {
+        targetValue = if (keyboardVisible) {
             ChatInputMetrics.FocusedBottomInset
         } else {
             ChatInputMetrics.RestingBottomInset
@@ -355,6 +360,19 @@ fun ChatInputBar(
                             },
                         )
                         quickMenuExpanded = false
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
+                // ── 编辑模式面板 ──────────────────────────────────────────
+                // 与快捷消息面板同款样式，因此同样贴底、同宽、同圆角。
+                EditModePanel(
+                    visible = editingMode,
+                    cardHeight = cardHeightForPanel,
+                    onClose = {
+                        // 结束编辑并清空输入框
+                        onValueChange("")
+                        onEditingModeChange(false)
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )

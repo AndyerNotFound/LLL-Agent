@@ -131,16 +131,16 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `quick panel sits above the card by 256dp`() {
+    fun `quick panel sits above the card by 512dp`() {
         // 面板底边与卡片底边对齐，卡片盖住最下面那一段，
-        // 因此面板总高 = 256dp + 卡片高度
-        assertEquals(256.dp, ChatInputMetrics.QuickPanelMaxHeight)
+        // 因此面板总高 = 512dp + 卡片高度
+        assertEquals(512.dp, ChatInputMetrics.QuickPanelMaxHeight)
         assertEquals(
-            256.dp + ChatInputMetrics.CardHeight,
+            512.dp + ChatInputMetrics.CardHeight,
             quickPanelHeight(ChatInputMetrics.CardHeight),
         )
-        // 卡片变高时面板同步变高，露出的那段始终是 256dp
-        assertEquals(256.dp + 120.dp, quickPanelHeight(120.dp))
+        // 卡片变高时面板同步变高，露出的那段始终是 512dp
+        assertEquals(512.dp + 120.dp, quickPanelHeight(120.dp))
     }
 
     @Test
@@ -194,6 +194,37 @@ class ChatInputGeometryTest {
         // 圆角与卡片一致，才是同一块卡片的延续
         assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.CardRadius)
         assertEquals(58.dp, ChatInputMetrics.QuickItemHeight)
+    }
+
+    @Test
+    fun `quick item text width is pinned to the narrowest panel`() {
+        // 文本上限按最窄面板测算，屏幕变宽时不再变化，避免来回换行
+        assertEquals(320.dp, ChatInputMetrics.QuickPanelMinWidth)
+        val maxWidth = quickItemTextMaxWidth()
+        assertEquals(320.dp - 8.dp * 2 - 14.dp * 2, maxWidth)
+        // 副标题再让出 4dp 缩进
+        assertEquals(maxWidth - 4.dp, quickItemSubtitleMaxWidth())
+        assertTrue(quickItemSubtitleMaxWidth() < maxWidth)
+    }
+
+    @Test
+    fun `edit panel keeps the same style as the quick panel`() {
+        // 编辑面板同样贴底、同宽、同圆角，露出高度 = 上边距 + 标题 + 下边距
+        assertEquals(
+            ChatInputMetrics.QuickPanelTitleInset * 2 + ChatInputMetrics.QuickPanelTitleHeight,
+            ChatInputMetrics.EditPanelVisibleHeight,
+        )
+        assertEquals(22.dp * 2 + 16.dp, ChatInputMetrics.EditPanelVisibleHeight)
+        // 标题与快捷消息面板同字号
+        assertEquals(16.sp, ChatInputMetrics.QuickPanelTitleSize)
+    }
+
+    @Test
+    fun `resting bottom inset does not shrink just because there is text`() {
+        // 24dp 是「键盘收起」的边距，与是否有内容无关
+        assertEquals(24.dp, ChatInputMetrics.RestingBottomInset)
+        assertEquals(8.dp, ChatInputMetrics.FocusedBottomInset)
+        assertTrue(ChatInputMetrics.FocusedBottomInset < ChatInputMetrics.RestingBottomInset)
     }
 
     @Test

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,7 +88,7 @@ internal fun QuickMessagePanel(
             ) {
                 Text(
                     text = "快捷消息",
-                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = ChatInputMetrics.QuickPanelTitleSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -164,6 +165,7 @@ private fun QuickMessageItem(
     ) {
         Text(
             text = title,
+            modifier = Modifier.widthIn(max = quickItemTextMaxWidth()),
             fontSize = ChatInputMetrics.QuickItemTitleSize,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -172,7 +174,9 @@ private fun QuickMessageItem(
         Spacer(Modifier.height(ChatInputMetrics.QuickItemSubtitleGap))
         Text(
             text = subtitle,
-            modifier = Modifier.padding(start = ChatInputMetrics.QuickItemSubtitleIndent),
+            modifier = Modifier
+                .padding(start = ChatInputMetrics.QuickItemSubtitleIndent)
+                .widthIn(max = quickItemSubtitleMaxWidth()),
             fontSize = ChatInputMetrics.QuickItemSubtitleSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

@@ -35,6 +35,7 @@ import lll.agent.wfadnf.ui.chat.input.QuickMessage
 fun AgentHomeScreen() {
     var input by rememberSaveable { mutableStateOf("") }
     var running by rememberSaveable { mutableStateOf(false) }
+    var editingMode by rememberSaveable { mutableStateOf(false) }
     var lastSent by rememberSaveable { mutableStateOf("") }
 
     // 演示数据：条数与长文案都要够，才能看到滚动区在标题下方被裁掉的效果
@@ -92,6 +93,14 @@ fun AgentHomeScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Text(
+                    text = "编辑模式",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = editingMode,
+                    onCheckedChange = { editingMode = it },
+                )
             }
 
             ChatInputBar(
@@ -102,6 +111,8 @@ fun AgentHomeScreen() {
                     input = ""
                 },
                 running = running,
+                editingMode = editingMode,
+                onEditingModeChange = { editingMode = it },
                 modelName = "Demo Model",
                 quickMessages = quickMessages,
                 modifier = Modifier.align(Alignment.BottomCenter),
