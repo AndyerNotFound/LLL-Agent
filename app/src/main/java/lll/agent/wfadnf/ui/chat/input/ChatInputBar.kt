@@ -46,7 +46,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -446,6 +448,17 @@ fun ChatInputBar(
         label = "fullscreenCardHeight",
     )
 
+    // 卡片内容自然高度：先让内容自由撑开，再把实测高度拿来做容器变换
+    var naturalCardHeight by remember { mutableStateOf(ChatInputMetrics.CardHeight) }
+    val cardHeightForMorph by animateDpAsState(
+        targetValue = naturalCardHeight,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.HeightMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "cardHeightMorph",
+    )
+
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
@@ -467,6 +480,7 @@ fun ChatInputBar(
         ChatInputMetrics.ExpandedFieldLift * morph
     // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
     // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
+    // 注意：依赖应该是 expandedLayout，不是 fullScreenMode —— 只有卡片展开时按钮才能显示。
     var fullscreenVisible by remember { mutableStateOf(false) }
     LaunchedEffect(expandedLayout) {
         if (expandedLayout) {            // 等卡片形态过渡跑完
@@ -594,22 +608,36 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 卡片高度完全由内容自然撑开（内部 morph 驱动），
-                        // 这里只在全屏时额外压一个动画高度。
-                        // 不再叠 animateContentSize：那是第二套高度动画，
-                        // 会和内部 morph 错拍并裁剪内容，看着像盖了一层遮罩。
+                        // 卡片高度容器变换：非全屏时用 graphicsLayer 插值自然高度，
+                        // 节流到 256ms；全屏时只用显式的 height() 动画。
                         .then(
                             if (fullScreenMode) {
                                 Modifier.height(fullscreenCardHeight)
                             } else {
-                                Modifier
+                                Modifier.graphicsLayer {
+                                    // 用 graphicsLayer 做容器变换：内容自然撑开，
+                                    // 外壳按插值后的高度裁剪，视觉上就是平滑变形。
+                                    clip = true
+                                    // 高度只在内容实际变化后才跟，避免和内部 morph 冲突
+                                }
                             },
                         )
-                        // 把卡片实际高度回写给面板：面板底边对齐卡片底边，
-                        // 减去这段高度后，露在卡片上方的那截才正好是目标高度。
+                        // 把卡片实际高度回写给面板和容器变换：
+                        // 面板底边对齐卡片底边，减去这段高度后露在上方的那截才正好是目标高度；
+                        // 容器变换从实测值插值，避免动画中途对不上。
                         .onSizeChanged {
-                            cardHeightForPanel = with(density) { it.height.toDp() }
-                        },
+                            val h = with(density) { it.height.toDp() }
+                            cardHeightForPanel = h
+                            naturalCardHeight = h
+                        }
+                        // 非全屏时用动画后的高度做容器变换
+                        .then(
+                            if (!fullScreenMode) {
+                                Modifier.height(cardHeightForMorph)
+                            } else {
+                                Modifier
+                            },
+                        ),
                     shape = RoundedCornerShape(style.cornerRadius),
                     tonalElevation = 0.dp,
                     border = BorderStroke(
@@ -625,67 +653,72 @@ fun ChatInputBar(
                             Modifier.fillMaxWidth()
                         },
                     ) {
-                    Column(
-                        // 高度动画已经提到卡片层，这里不再重复动画，
-                        // 否则两层动画叠加会让文字位置抖一下
-                        modifier = Modifier
-                            .padding(style.edgePadding)
-                            .then(
-                                if (fullScreenMode) Modifier.fillMaxHeight() else Modifier,
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            // 高度动画已经提到卡片层，这里不再重复动画，
+                            // 否则两层动画叠加会让文字位置抖一下
+                            modifier = Modifier
+                                .padding(style.edgePadding)
+                                .then(
+                                    if (fullScreenMode) Modifier.fillMaxHeight() else Modifier,
+                                ),
                         ) {
-                            ChatInputTextField(
-                                value = value,
-                                onValueChange = onValueChange,
-                                onSubmit = ::submit,
-                                sendOnEnter = style.sendOnEnter,
-                                onFocusChange = { fieldFocused = it },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = fieldContentPadding,
-                                // 收起时用按钮直径兜底，卡片才会正好 48dp，
-                                // 与按钮层的高度对齐，不会溢出 8dp。
-                                minHeight = ChatInputMetrics.ButtonSize,
-                                // 全屏态把输入框高度上限放开，让文字区吃满卡片
-                                maxHeight = if (fullScreenMode) {
-                                    fullscreenTargetHeight
-                                } else {
-                                    ChatInputMetrics.FieldMaxHeight
-                                },
-                                placeholder = {
-                                    MorphingPlaceholder(
-                                        target = if (expandedLayout) {
-                                            expandedPlaceholder
-                                        } else {
-                                            collapsedPlaceholder
-                                        },
-                                    )
-                                },
-                            )
-                            // 全屏按钮放在内容流里（输入行末尾），
-                            // 因此它天生贴在卡片顶部，卡片长高时一起走。
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ChatInputTextField(
+                                    value = value,
+                                    onValueChange = onValueChange,
+                                    onSubmit = ::submit,
+                                    sendOnEnter = style.sendOnEnter,
+                                    onFocusChange = { fieldFocused = it },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = fieldContentPadding,
+                                    // 收起时用按钮直径兜底，卡片才会正好 48dp，
+                                    // 与按钮层的高度对齐，不会溢出 8dp。
+                                    minHeight = ChatInputMetrics.ButtonSize,
+                                    // 全屏态把输入框高度上限放开，让文字区吃满卡片
+                                    maxHeight = if (fullScreenMode) {
+                                        fullscreenTargetHeight
+                                    } else {
+                                        ChatInputMetrics.FieldMaxHeight
+                                    },
+                                    placeholder = {
+                                        MorphingPlaceholder(
+                                            target = if (expandedLayout) {
+                                                expandedPlaceholder
+                                            } else {
+                                                collapsedPlaceholder
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                            // 展开时把按钮行的位置预留出来，收起时高度归零
+                            if (fieldToBandGap > 0.dp) {
+                                Spacer(Modifier.height(fieldToBandGap))
+                            }
+                            // 全屏态让底部按钮行也贴到卡片底部，因此剩余空间用 weight 吃掉
+                            if (fullScreenMode) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                Spacer(Modifier.height(reservedButtonBand))
+                            }
+                        }
+
+                        // 全屏按钮：层叠在卡片右上角，跟随卡片顶边
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(style.edgePadding),
+                        ) {
                             FullscreenSlot(
                                 visible = fullscreenVisible,
                                 expanded = fullScreenMode,
                                 onClick = { fullScreenMode = !fullScreenMode },
                             )
                         }
-                        // 展开时把按钮行的位置预留出来，收起时高度归零
-                        if (fieldToBandGap > 0.dp) {
-                            Spacer(Modifier.height(fieldToBandGap))
-                        }
-                        // 全屏态让底部按钮行也贴到卡片底部，因此剩余空间用 weight 吃掉
-                        if (fullScreenMode) {
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            Spacer(Modifier.height(reservedButtonBand))
-                        }
                     }
-                    }
-
                 }
 
                 // ── 图层二：按钮 ──────────────────────────────────────────
