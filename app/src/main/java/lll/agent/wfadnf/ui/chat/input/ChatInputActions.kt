@@ -288,13 +288,33 @@ internal fun ModelChipButton(
         label = "modelChipLabelWidth",
     )
 
+    // 点按反馈与图标按钮同款：圆角插值到外圆角，图标同步缩放
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "modelChipPressCorners",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed) ChatInputMetrics.PressIconScale else 1f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.PressMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "modelChipPressIcon",
+    )
+
     Row(
         modifier = modifier
             .height(ChatInputMetrics.ButtonSize)
             .width(width)
-            .clip(segmentShape(slot))
+            .clip(segmentShape(slot, cornerProgress))
             .background(standardButtonColor())
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag(ChatInputTags.MODEL_BUTTON),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -304,7 +324,12 @@ internal fun ModelChipButton(
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                modifier = Modifier.size(ChatInputMetrics.IconSize),
+                modifier = Modifier
+                    .size(ChatInputMetrics.IconSize)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

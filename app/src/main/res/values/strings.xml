@@ -19,4 +19,5 @@
     <string name="interject">插话</string>
     <string name="record">录音</string>
     <string name="chat_input_exit_fullscreen">退出全屏</string>
+    <string name="sheet_close">关闭</string>
 </resources>

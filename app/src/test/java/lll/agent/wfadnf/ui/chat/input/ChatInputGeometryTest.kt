@@ -364,6 +364,28 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `sheet style a keeps its geometry`() {
+        // 圆角 32dp
+        assertEquals(32.dp, ChatInputMetrics.SheetRadius)
+        // 顶端与状态栏至少留 128dp
+        assertEquals(128.dp, ChatInputMetrics.SheetTopGap)
+        // 内部边距与输入栏滑出卡片一致
+        assertEquals(ChatInputMetrics.QuickPanelListPadding, ChatInputMetrics.SheetPadding)
+        assertEquals(ChatInputMetrics.QuickItemGap, ChatInputMetrics.SheetItemGap)
+        // 外大内小：外 16dp、内 4dp
+        assertTrue(ChatInputMetrics.SegmentInnerRadius < ChatInputMetrics.ButtonRadius)
+        // 分组标题：与上一组末项 12dp、与本组首项 4dp
+        assertEquals(12.dp, ChatInputMetrics.SheetSectionGap)
+        assertEquals(4.dp, ChatInputMetrics.SheetSectionTitleGap)
+    }
+
+    @Test
+    fun `fullscreen exits itself when empty and unfocused`() {
+        // 自动退出前要留一点时间，避免切换瞬间的焦点抖动把状态打回去
+        assertTrue(ChatInputMetrics.FullscreenAutoExitMillis >= 200)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -182,7 +183,9 @@ fun ChatInputBar(
     running: Boolean = false,
     style: ChatInputStyle = ChatInputStyle(),
     applyWindowInsets: Boolean = true,
-    onMoreClick: () -> Unit = {},
+    /** 通用样式 A 面板的分组内容。为空则不弹面板。 */
+    sheetSections: List<SheetSection> = emptyList(),
+    onSheetSelect: (SheetOption) -> Unit = {},
     onModelClick: () -> Unit = {},
     onStop: () -> Unit = {},
     onLongSend: ((String) -> Unit)? = null,
@@ -274,6 +277,21 @@ fun ChatInputBar(
     val expandedLayout = keyboardVisible || hasContent || keyboardHoldExpanded
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenMode by remember { mutableStateOf(false) }
+
+    // 通用样式 A 面板的展开状态
+    var sheetVisible by remember { mutableStateOf(false) }
+
+    // 全屏态既没有内容、也失去了焦点 —— 说明用户已经不想再写了。
+    // 这时自动退回收起形态，避免停在空白大卡片上。
+    // 加一点延迟：切换全屏本身会让焦点短暂抖动，不能立刻把状态打回去。
+    LaunchedEffect(fullScreenMode, value, fieldFocused) {
+        if (fullScreenMode && value.isBlank() && !fieldFocused) {
+            delay(ChatInputMetrics.FullscreenAutoExitMillis.toLong())
+            if (value.isBlank() && !fieldFocused) {
+                fullScreenMode = false
+            }
+        }
+    }
     // 快捷消息菜单的展开状态提到这里：
     // 一是菜单按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
     // 否则菜单一开、键盘一收，卡片会立刻切回收起形态。
@@ -342,6 +360,11 @@ fun ChatInputBar(
             bottomInset - ChatInputMetrics.CardHeight
         ).coerceAtLeast(0.dp)
 
+    // 面板最大高度：顶端不能高过「状态栏下 128dp」
+    val sheetMaxHeight = (
+        screenHeight - statusBarHeight - ChatInputMetrics.SheetTopGap
+        ).coerceAtLeast(ChatInputMetrics.SheetItemMinHeight)
+
     // 全屏态：卡片四周 8dp，顶部额外让出状态栏。
     // 高度由屏幕高度推导，因此这一步是真正的容器变换，不是换一个页面。
     val fullscreenTopInset = statusBarHeight + ChatInputMetrics.FullscreenInset
@@ -354,6 +377,15 @@ fun ChatInputBar(
     } else {
         0.dp
     }
+    // 顶部让位：0 → 状态栏 + 8dp，整条输入栏平滑下移，不会跳
+    val fullscreenTopPadding by animateDpAsState(
+        targetValue = if (fullScreenMode) fullscreenTopInset else 0.dp,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenTopPadding",
+    )
     val fullscreenCardHeight by animateDpAsState(
         targetValue = fullscreenHeight - menuReserve,
         animationSpec = tween(
@@ -422,6 +454,22 @@ fun ChatInputBar(
             )
         }
 
+        // ── 通用样式 A ────────────────────────────────────────────────
+        // 盖在整条输入栏之上：点外部、点关闭按钮都能收起。
+        // 面板本身禁用滑动关闭，避免和输入栏的上下手势打架。
+        if (sheetSections.isNotEmpty()) {
+            SheetStyleA(
+                visible = sheetVisible,
+                sections = sheetSections,
+                maxHeight = sheetMaxHeight,
+                onDismiss = { sheetVisible = false },
+                onSelect = { option ->
+                    sheetVisible = false
+                    onSheetSelect(option)
+                },
+            )
+        }
+
         Surface(
             color = Color.Transparent,
             modifier = Modifier
@@ -441,14 +489,9 @@ fun ChatInputBar(
                     )
                     .padding(horizontal = horizontalInset)
                     .padding(bottom = bottomInset)
-                    // 全屏态顶部额外让出状态栏，卡片不会顶到状态栏下面
-                    .then(
-                        if (fullScreenMode) {
-                            Modifier.padding(top = fullscreenTopInset)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    // 全屏态顶部额外让出状态栏。
+                    // 必须走动画：否则切换瞬间整条输入栏会向下跳一下。
+                    .padding(top = fullscreenTopPadding),
             ) {
             Box(
                 modifier = Modifier
@@ -499,6 +542,12 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
+                        // 高度动画统一放在卡片这一层：条件高度加进来时由它插值，
+                        // 内容始终贴顶，不会出现「内容先跳一下」。
+                        .animateContentSize(
+                            animationSpec = morphSpec,
+                            alignment = Alignment.TopCenter,
+                        )
                         // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
                         // 不再是另一个界面。
                         .then(
@@ -519,14 +568,20 @@ fun ChatInputBar(
                     ),
                     color = containerColor,
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = if (fullScreenMode) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                    ) {
                     Column(
+                        // 高度动画已经提到卡片层，这里不再重复动画，
+                        // 否则两层动画叠加会让文字位置抖一下
                         modifier = Modifier
                             .padding(style.edgePadding)
-                            // 形态切换时高度平滑过渡；内容长高时由 wrapContentHeight 跟随
-                            .animateContentSize(
-                                animationSpec = morphSpec,
-                                alignment = Alignment.BottomCenter,
+                            .then(
+                                if (fullScreenMode) Modifier.fillMaxHeight() else Modifier,
                             ),
                     ) {
                         Row(
@@ -601,7 +656,9 @@ fun ChatInputBar(
                     // 左侧：更多 → 模型选择
                     ButtonGroup {
                         MoreButton(
-                            onClick = onMoreClick,
+                            onClick = {
+                                sheetVisible = true
+                            },
                             slot = slotForIndex(0, 2),
                         )
                         ModelChipButton(

@@ -162,8 +162,46 @@ internal object ChatInputMetrics {
     /** 全屏态下卡片四周的边距；顶部还要额外让出状态栏。 */
     val FullscreenInset = 8.dp
 
+    /** 全屏态空内容且失焦时，等多久自动退回收起形态。 */
+    const val FullscreenAutoExitMillis = 320
+
     /** 全屏态下为选单卡片让出的最大高度。 */
     val FullscreenMenuReserve = 256.dp
+
+    // ── 通用样式 A（底部面板）──────────────────────────────────────
+    /** 面板顶端与状态栏之间至少保留的距离。 */
+    val SheetTopGap = 128.dp
+
+    /** 面板圆角：四角一致。 */
+    val SheetRadius = 32.dp
+
+    /** 面板内部左右与底部留白；与输入栏滑出卡片一致。 */
+    val SheetPadding = 8.dp
+
+    /** 选项之间的间距；与输入栏滑出卡片一致。 */
+    val SheetItemGap = 4.dp
+
+    /** 选项内部留白。 */
+    val SheetItemPadding = 10.dp
+
+    /** 选项最小高度，保证图标不被压扁。 */
+    val SheetItemMinHeight = 56.dp
+
+    /** 选项图标底片尺寸与圆角。 */
+    val SheetIconSize = 32.dp
+    val SheetIconRadius = 10.dp
+    val SheetIconGlyphSize = 18.dp
+
+    /** 图标与文字之间的间距。 */
+    val SheetIconGap = 10.dp
+
+    /** 分组标题：字号、与上一组末项的间距、与本组首项的间距。 */
+    val SheetSectionTitleSize = 12.sp
+    val SheetSectionGap = 12.dp
+    val SheetSectionTitleGap = 4.dp
+
+    /** 面板弹出/收起的时长。 */
+    const val SheetMorphMillis = 260
 
     /**
      * 输入框在展开态额外抬高的距离。
@@ -389,6 +427,10 @@ internal object ChatInputTags {
     const val RECORD = "chat_record_button"
     const val INTERJECT = "chat_interject_button"
     const val FULLSCREEN = "chat_fullscreen_button"
+    fun sheetItem(index: String) = "chat_sheet_item_$index"
+    const val SHEET_CLOSE = "chat_sheet_close"
+    const val SHEET_SCRIM = "chat_sheet_scrim"
+    const val SHEET = "chat_sheet_a"
 
     fun quickItem(index: Int): String = "chat_quick_message_$index"
 }

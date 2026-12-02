@@ -21,9 +21,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.Icons
 import lll.agent.wfadnf.R
 import lll.agent.wfadnf.ui.chat.input.ChatInputBar
 import lll.agent.wfadnf.ui.chat.input.InputMenuItem
+import lll.agent.wfadnf.ui.chat.input.SheetSection
+import lll.agent.wfadnf.ui.chat.input.SheetOption
 import lll.agent.wfadnf.ui.chat.input.QuickMessage
 
 /**
@@ -57,6 +65,56 @@ fun AgentHomeScreen() {
         InputMenuItem("ChatInputBar.kt", "输入栏主入口，负责容器变换"),
         InputMenuItem("ChatInputModels.kt", "几何常量与纯逻辑函数"),
         InputMenuItem("build.gradle.kts", "模块构建脚本"),
+    )
+
+    // 通用样式 A 演示数据：两组带分组标题的选项
+    val demoSheetSections = listOf(
+        SheetSection(
+            title = "对话",
+            options = listOf(
+                SheetOption(
+                    id = "clear",
+                    title = "清空对话",
+                    subtitle = "删除当前会话的全部消息",
+                    icon = Icons.Rounded.DeleteOutline,
+                    iconBackground = MaterialTheme.colorScheme.errorContainer,
+                    iconTint = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                SheetOption(
+                    id = "rename",
+                    title = "重命名会话",
+                    subtitle = "给这段对话换个标题",
+                    icon = Icons.Rounded.Edit,
+                    iconBackground = MaterialTheme.colorScheme.primaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ),
+        ),
+        SheetSection(
+            title = "助手",
+            options = listOf(
+                SheetOption(
+                    id = "prompt",
+                    title = "系统提示词",
+                    subtitle = "调整助手的角色与行为",
+                    icon = Icons.Rounded.Tune,
+                    iconBackground = MaterialTheme.colorScheme.tertiaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                ),
+                SheetOption(
+                    id = "export",
+                    title = "导出对话",
+                    subtitle = "保存为 Markdown 或 JSON",
+                    icon = Icons.Rounded.FileDownload,
+                ),
+                SheetOption(
+                    id = "settings",
+                    title = "设置",
+                    subtitle = "打开完整设置页面",
+                    icon = Icons.Rounded.Settings,
+                ),
+            ),
+        ),
     )
 
     Surface(
@@ -126,6 +184,8 @@ fun AgentHomeScreen() {
                 thinkingLabel = "深度思考",
                 quickMessages = quickMessages,
                 triggerItems = demoTriggerItems,
+                sheetSections = demoSheetSections,
+                onSheetSelect = { lastSent = "面板：${it.title}" },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
