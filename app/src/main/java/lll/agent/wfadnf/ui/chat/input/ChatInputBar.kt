@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
 import lll.agent.wfadnf.R
+import kotlin.math.abs
 
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
@@ -555,11 +556,25 @@ fun ChatInputBar(
             color = Color.Transparent,
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (fullScreenMode) {
+                        Modifier.fillMaxHeight()
+                    } else {
+                        Modifier
+                    },
+                )
                 .align(Alignment.BottomCenter),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (fullScreenMode) {
+                            Modifier.fillMaxHeight()
+                        } else {
+                            Modifier
+                        },
+                    )
                     .then(
                         if (applyWindowInsets) {
                             // 用动画后的高度代替 imePadding()，键盘收起也走同一段过渡
@@ -572,6 +587,19 @@ fun ChatInputBar(
                     .padding(bottom = bottomInset)
                     // sheet 拉起时整条输入栏上移到 sheet 上方 8dp
                     .padding(bottom = sheetLift)
+                    // 全屏时整个 Column 顶部 padding，把卡片顶边推到状态栏下 8dp
+                    .then(
+                        if (fullScreenMode) {
+                            Modifier.padding(top = fullscreenTopInset)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                verticalArrangement = if (fullScreenMode) {
+                    Arrangement.Top
+                } else {
+                    Arrangement.Bottom
+                },
             ) {
             Box(
                 modifier = Modifier
@@ -651,10 +679,15 @@ fun ChatInputBar(
                         // 它们的底边对齐卡片底边，减去这段高度后露在上方的那截才正好是目标高度。
                         // 锁高度期间不再回写自然高度 —— 那时量到的是被约束后的值，
                         // 写回去就成了「量到多少就锁到多少」的死循环，卡片永远长不开。
+                        // 加去抖：高度变化小于 1dp 时不写，避免动画每一帧都触发重组。
                         .onSizeChanged {
                             val h = with(density) { it.height.toDp() }
-                            cardHeightForPanel = h
-                            if (!cardHeightLocked) restingCardHeight = h
+                            if (abs((h - cardHeightForPanel).value) >= 1f) {
+                                cardHeightForPanel = h
+                            }
+                            if (!cardHeightLocked && abs((h - restingCardHeight).value) >= 1f) {
+                                restingCardHeight = h
+                            }
                         }
                         // 平时不写死高度：卡片贴着内容自然撑开，外形由 morph 连续驱动。
                         // 只有进出全屏时临时接管，用 256ms 的容器变换长到目标高度。
