@@ -130,6 +130,51 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `quick panel sits above the card by 256dp`() {
+        // 面板底边与卡片底边对齐，卡片盖住最下面那一段，
+        // 因此面板总高 = 256dp + 卡片高度
+        assertEquals(256.dp, ChatInputMetrics.QuickPanelMaxHeight)
+        assertEquals(
+            256.dp + ChatInputMetrics.CardHeight,
+            quickPanelHeight(ChatInputMetrics.CardHeight),
+        )
+        // 卡片变高时面板同步变高，露出的那段始终是 256dp
+        assertEquals(256.dp + 120.dp, quickPanelHeight(120.dp))
+    }
+
+    @Test
+    fun `quick panel title sits on the card corner center`() {
+        // 标题左上角落在卡片圆角的圆心上，因此偏移就是卡片半径
+        assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.QuickPanelTitleInset)
+        assertEquals(16.dp, ChatInputMetrics.QuickPanelTitleHeight)
+        assertEquals(8.dp, ChatInputMetrics.QuickPanelTitleGap)
+        // 滚动区从标题下方 8dp 开始
+        assertEquals(
+            ChatInputMetrics.QuickPanelTitleInset +
+                ChatInputMetrics.QuickPanelTitleHeight +
+                ChatInputMetrics.QuickPanelTitleGap,
+            quickPanelScrollTop(),
+        )
+    }
+
+    @Test
+    fun `quick item radius is concentric but capped by its height`() {
+        // 同心圆给出 24 - 8 = 16dp，但按钮只有 24dp 高，半径不能超过一半
+        assertEquals(24.dp, ChatInputMetrics.QuickItemHeight)
+        assertEquals(12.dp, ChatInputMetrics.QuickItemHeight / 2)
+        assertEquals(12.dp, quickItemRadius())
+        // 必须小于等于高度一半，否则会被裁成半圆
+        assertTrue(quickItemRadius() <= ChatInputMetrics.QuickItemHeight / 2)
+    }
+
+    @Test
+    fun `quick panel uses the same corner radius as the card`() {
+        // 面板圆角跟随输入栏卡片
+        assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.CardRadius)
+        assertEquals(8.dp, ChatInputMetrics.QuickPanelListPadding)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

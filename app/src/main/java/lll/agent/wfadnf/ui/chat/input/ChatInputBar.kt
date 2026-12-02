@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -286,6 +287,10 @@ fun ChatInputBar(
             fullscreenVisible = false
         }
     }
+
+    // 面板需要知道卡片当前的实际高度：它的底边和卡片底边对齐，
+    // 只有减去卡片高度，露在卡片上方的那段才正好是 256dp。
+    var cardHeightForPanel by remember { mutableStateOf(ChatInputMetrics.CardHeight) }
     Surface(
         color = Color.Transparent,
         modifier = modifier.fillMaxWidth(),
@@ -311,9 +316,34 @@ fun ChatInputBar(
                     // wrapContentHeight(Bottom) 把内容贴到底边，多出来的高度全部长在顶边。
                     .wrapContentHeight(Alignment.Bottom),
             ) {
+                // ── 图层零：快捷消息面板 ──────────────────────────────────
+                // 底边与卡片底边对齐，卡片盖住下面那一段，露出的正好是 256dp。
+                QuickMessagePanel(
+                    expanded = quickMenuExpanded,
+                    quickMessages = quickMessages,
+                    cardHeight = cardHeightForPanel,
+                    horizontalInset = 0.dp,
+                    bottomInset = 0.dp,
+                    onSelect = { quickMessage, replace ->
+                        onValueChange(
+                            if (replace) {
+                                quickMessage.content
+                            } else {
+                                appendQuickMessage(value, quickMessage.content)
+                            },
+                        )
+                        quickMenuExpanded = false
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
                 // ── 图层一：卡片 ──────────────────────────────────────────
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 把卡片实际高度回写给面板：面板底边对齐卡片底边，
+                        // 减去这段高度后，露在卡片上方的那截才正好是 256dp。
+                        .onSizeChanged { cardHeightForPanel = with(density) { it.height.toDp() } },
                     shape = RoundedCornerShape(style.cornerRadius),
                     tonalElevation = 0.dp,
                     border = BorderStroke(
@@ -385,13 +415,9 @@ fun ChatInputBar(
                 ) {
                     ButtonGroup {
                         QuickMessageButton(
-                            quickMessages = quickMessages,
-                            value = value,
-                            onValueChange = onValueChange,
+                            onClick = { quickMenuExpanded = !quickMenuExpanded },
                             slot = ButtonSlot.START,
                             expanded = quickMenuExpanded,
-                            // 点它不主动收键盘：菜单一开、键盘一收会让卡片切回收起形态
-                            onExpandedChange = { quickMenuExpanded = it },
                         )
                         ModelButton(
                             modelName = modelName,

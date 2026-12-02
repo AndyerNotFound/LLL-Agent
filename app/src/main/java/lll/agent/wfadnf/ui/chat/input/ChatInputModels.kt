@@ -126,6 +126,30 @@ internal object ChatInputMetrics {
      * 这里既做平滑，也起到节流作用：动画在跑时新目标会被合并。
      */
     const val HeightThrottleMillis = 256
+
+    /** 快捷消息面板在卡片顶部之上最多露出的高度。 */
+    val QuickPanelMaxHeight = 256.dp
+
+    /** 面板标题「快捷消息」的高度。 */
+    val QuickPanelTitleHeight = 16.dp
+
+    /** 标题左上角距面板左上角的偏移：落在卡片圆角的圆心上。 */
+    val QuickPanelTitleInset: Dp = CardRadius
+
+    /** 标题下边缘到滚动区上边缘的间距。 */
+    val QuickPanelTitleGap = 8.dp
+
+    /** 滚动列表的左右与底部外边距。 */
+    val QuickPanelListPadding = 8.dp
+
+    /** 快捷选项按钮高度。 */
+    val QuickItemHeight = 24.dp
+
+    /** 快捷选项按钮之间的间距。 */
+    val QuickItemGap = 4.dp
+
+    /** 面板展开与收起的时长；沿用容器变换那套曲线。 */
+    const val QuickPanelMorphMillis = MorphMillis
 }
 
 @Immutable
@@ -172,11 +196,38 @@ internal fun concentricInnerRadius(outerRadius: Dp, gap: Dp): Dp =
 /** 按钮中心到卡片边缘的实际距离。 */
 internal fun buttonCenterInset(buttonSize: Dp, edgePadding: Dp): Dp = buttonSize / 2 + edgePadding
 
+/**
+ * 快捷消息面板的完整高度。
+ *
+ * 面板底边与输入栏卡片底边对齐，卡片会盖住最下方 [cardHeight] 那一段，
+ * 因此在卡片顶部之上露出的部分正好是 [ChatInputMetrics.QuickPanelMaxHeight]。
+ */
+internal fun quickPanelHeight(cardHeight: Dp): Dp =
+    ChatInputMetrics.QuickPanelMaxHeight + cardHeight
+
+/** 滚动区上边缘：标题底部再留 [ChatInputMetrics.QuickPanelTitleGap]。 */
+internal fun quickPanelScrollTop(): Dp =
+    ChatInputMetrics.QuickPanelTitleInset +
+        ChatInputMetrics.QuickPanelTitleHeight +
+        ChatInputMetrics.QuickPanelTitleGap
+
+/**
+ * 快捷选项按钮的圆角：与面板同心圆，再按按钮高度收敛。
+ *
+ * 同心圆给出 24 − 8 = 16dp，但按钮只有 24dp 高，
+ * 半径超过高度一半就会被裁成半圆，因此上限取 [ChatInputMetrics.QuickItemHeight] / 2。
+ */
+internal fun quickItemRadius(): Dp = concentricInnerRadius(
+    ChatInputMetrics.CardRadius,
+    ChatInputMetrics.QuickPanelListPadding,
+).coerceAtMost(ChatInputMetrics.QuickItemHeight / 2)
+
 internal object ChatInputTags {
     const val FIELD = "chat_input"
     const val SEND = "chat_send_button"
     const val MORE = "chat_more_button"
     const val QUICK = "chat_quick_message_button"
+    const val QUICK_PANEL = "chat_quick_message_panel"
     const val MODEL_BUTTON = "chat_model_button"
     const val FULLSCREEN = "chat_fullscreen_button"
     const val FULLSCREEN_EDITOR = "chat_fullscreen_editor"

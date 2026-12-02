@@ -14,13 +14,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -28,11 +24,9 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -41,12 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
 /** 所有动作按钮共用的 Standard 背景。 */
@@ -320,18 +310,13 @@ internal fun SendButton(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun QuickMessageButton(
-    quickMessages: List<QuickMessage>,
-    value: String,
-    onValueChange: (String) -> Unit,
+    onClick: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
-    /** 菜单是否展开；展开期间按钮保持 Toggle 态。 */
+    /** 面板是否展开；展开期间按钮保持 Toggle 态。 */
     expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
@@ -372,86 +357,35 @@ internal fun QuickMessageButton(
         progress,
     )
 
-    Box {
+    Box(
+        modifier = Modifier
+            .size(ChatInputMetrics.ButtonSize)
+            .clip(segmentShape(slot, cornerProgress))
+            .background(container)
+            .testTag(ChatInputTags.QUICK)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = content),
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier = Modifier
-                .size(ChatInputMetrics.ButtonSize)
-                .clip(segmentShape(slot, cornerProgress))
-                .background(container)
-                .testTag(ChatInputTags.QUICK)
-                .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(color = content),
-                    onClick = { onExpandedChange(!expanded) },
-                ),
+                .size(ChatInputMetrics.IconSize)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(ChatInputMetrics.IconSize)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    },
-                contentAlignment = Alignment.Center,
+            CompositionLocalProvider(
+                LocalContentColor provides content,
             ) {
-                CompositionLocalProvider(
-                    LocalContentColor provides content,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = stringResource(R.string.quick_messages),
-                    )
-                }
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { onExpandedChange(false) },
-            modifier = Modifier.widthIn(min = 200.dp, max = 360.dp),
-        ) {
-            if (quickMessages.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.quick_messages_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = stringResource(R.string.quick_messages),
                 )
-            }
-
-            quickMessages.forEachIndexed { index, quickMessage ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(ChatInputTags.quickItem(index))
-                        .combinedClickable(
-                            onClick = {
-                                onValueChange(appendQuickMessage(value, quickMessage.content))
-                                onExpandedChange(false)
-                            },
-                            onLongClick = {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onValueChange(quickMessage.content)
-                                onExpandedChange(false)
-                            },
-                        ),
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(
-                            text = quickMessage.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = quickMessage.content,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
             }
         }
     }
