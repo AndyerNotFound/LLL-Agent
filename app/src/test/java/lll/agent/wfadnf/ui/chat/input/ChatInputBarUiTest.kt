@@ -121,7 +121,15 @@ class ChatInputBarUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         composeRule.waitForIdle()
-        assertEquals("actual=<" + text + ">", "draft\nquick", text)
+        // 临时诊断：把实际值写到文件，CI 里可直接查看
+        java.io.File("/tmp/quick-debug.txt").writeText(
+            "text=<" + text + ">\n" +
+                "panelExists=" + composeRule.onAllNodesWithTag(ChatInputTags.QUICK_PANEL)
+                    .fetchSemanticsNodes().size + "\n" +
+                "itemExists=" + composeRule.onAllNodesWithTag(ChatInputTags.quickItem(0))
+                    .fetchSemanticsNodes().size + "\n",
+        )
+        assertEquals("draft\nquick", text)
 
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
         composeRule.mainClock.advanceTimeBy(800)
