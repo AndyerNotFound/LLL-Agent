@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -42,7 +41,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -319,9 +317,9 @@ fun ChatInputBar(
                     .wrapContentHeight(Alignment.Bottom),
             ) {
                 // ── 图层零：快捷消息面板 ──────────────────────────────────
-                // 底边与卡片底边对齐，卡片盖住下面那一段，露出的正好是 256dp。
-                // 用 align(BottomCenter) + 负 offset 向上延伸：
-                // 面板不改变 Box 尺寸，卡片仍贴底，按钮位置不受影响。
+                // 与卡片一起贴底对齐，Box 高度取两者较大值。
+                // 展开时 Box 向上生长、卡片位置不动；面板下部被卡片盖住，
+                // 露出的正好是 256dp。全程不需要任何位移。
                 QuickMessagePanel(
                     expanded = quickMenuExpanded,
                     quickMessages = quickMessages,
@@ -336,16 +334,7 @@ fun ChatInputBar(
                         )
                         quickMenuExpanded = false
                     },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        // 用 graphicsLayer 位移而不是 offset：
-                        // offset 会参与布局与命中计算，负偏移会让点击坐标错位；
-                        // translationY 只改绘制位置，命中区域跟随内容。
-                        .graphicsLayer {
-                            translationY = -(
-                                quickPanelHeight(cardHeightForPanel) - cardHeightForPanel
-                                ).toPx()
-                        },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
                 // ── 图层一：卡片 ──────────────────────────────────────────
