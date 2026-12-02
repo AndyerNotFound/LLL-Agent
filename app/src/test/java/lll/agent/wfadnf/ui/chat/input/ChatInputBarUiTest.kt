@@ -1,19 +1,19 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.longClick
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import lll.agent.wfadnf.ui.theme.LllAgentTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -21,21 +21,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
-@RunWith(AndroidJUnit4::class)
-class ChatInputBarTest {
+/**
+ * 输入栏交互测试跑在 Robolectric 上：GitHub 的 Linux runner 没有 KVM，
+ * 硬件加速的模拟器起不来，而这里的断言全在语义树和回调上，不需要真机。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp")
+class ChatInputBarUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
-    fun emptyInputDisablesSend_andSubmitPreservesOriginalText() {
+    fun emptyInputDisablesSend() {
+        var text by mutableStateOf("")
+        composeRule.setContent {
+            TestInput(text, { text = it }, {})
+        }
+
+        composeRule.onNodeWithTag(ChatInputTags.SEND).assertIsNotEnabled()
+    }
+
+    @Test
+    fun submitForwardsOriginalTextWithoutTrimming() {
         var text by mutableStateOf("")
         var sent: String? = null
         composeRule.setContent {
             TestInput(text, { text = it }, { sent = it })
         }
 
-        composeRule.onNodeWithTag(ChatInputTags.SEND).assertIsNotEnabled()
         composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("  hello  ")
         composeRule.onNodeWithTag(ChatInputTags.SEND).assertIsEnabled().performClick()
         composeRule.waitForIdle()
@@ -43,7 +61,7 @@ class ChatInputBarTest {
     }
 
     @Test
-    fun runningWithBlankInputSendsStopInstead() {
+    fun runningWithBlankInputStopsInsteadOfSending() {
         var text by mutableStateOf("")
         var sent: String? = null
         var stopped = false
@@ -64,8 +82,7 @@ class ChatInputBarTest {
     }
 
     @Test
-    fun singleLineExpandsModelPillAndForwardsClick() {
-        // 初始就有文字：单行态直接展开，避免点击被底部动作行挡住导致焦点不稳定。
+    fun singleLineShowsModelPillAndForwardsClick() {
         var text by mutableStateOf("draft")
         var modelClicked = false
         composeRule.setContent {
@@ -86,14 +103,13 @@ class ChatInputBarTest {
     @Test
     fun quickMessageShortClickAppendsAndLongClickReplaces() {
         var text by mutableStateOf("draft")
-        val quickMessages = listOf(QuickMessage("Quick", "quick"))
         composeRule.setContent {
             TestInput(
                 value = text,
                 onValueChange = { text = it },
                 onSend = {},
                 layout = ChatInputLayout.SINGLE,
-                quickMessages = quickMessages,
+                quickMessages = listOf(QuickMessage("Quick", "quick")),
             )
         }
 
@@ -107,7 +123,7 @@ class ChatInputBarTest {
     }
 
     @Test
-    fun fullScreenEditorSharesTextWithMainField() {
+    fun fullScreenEditorEditsTheSameText() {
         var text by mutableStateOf("draft")
         composeRule.setContent {
             TestInput(text, { text = it }, {})
@@ -124,7 +140,7 @@ class ChatInputBarTest {
     }
 
     @Test
-    fun imeActionSendsOnlyWhenEnabled() {
+    fun imeSendForwardsTextWhenEnabled() {
         var text by mutableStateOf("")
         var sent: String? = null
         composeRule.setContent {
@@ -143,7 +159,7 @@ class ChatInputBarTest {
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun TestInput(
     value: String,
     onValueChange: (String) -> Unit,

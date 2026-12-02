@@ -79,8 +79,8 @@ jobs:
         shell: bash
         run: java -Dfile.encoding=UTF-8 -cp out lll.agent.wfadnf.Main basic
 
-  android-ui-test:
-    name: Android unit + Compose UI tests
+  android-unit-test:
+    name: Android unit + Compose UI tests (Robolectric)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,12 +94,5 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run tests on an Android 15 emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: default
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: ./gradlew --no-daemon :app:testDebugUnitTest :app:connectedDebugAndroidTest
+      - name: Run unit and Compose UI tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest

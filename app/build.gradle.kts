@@ -51,7 +51,13 @@ android {
         versionCode = canaryRun?.let { 1000 + it } ?: 1
         versionName = canaryRun?.let { "0.1.0-canary.$it" } ?: "0.1.0"
         resourceConfigurations += listOf("zh", "en")
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric 需要读取合并后的资源，才能解析字符串和主题
+            isIncludeAndroidResources = true
+        }
     }
 
     signingConfigs {
@@ -113,11 +119,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
-
-    androidTestImplementation(composeBom)
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 // 没有签名密钥时（本地 clone 直接跑），release 会产出装不上的未签名包，
