@@ -82,7 +82,7 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun singleLineShowsModelPillAndForwardsClick() {
+    fun singleLineShowsModelButtonAndForwardsClick() {
         var text by mutableStateOf("draft")
         var modelClicked = false
         composeRule.setContent {
@@ -95,7 +95,7 @@ class ChatInputBarUiTest {
             )
         }
 
-        composeRule.onNodeWithTag(ChatInputTags.MODEL_PILL).assertExists().performClick()
+        composeRule.onNodeWithTag(ChatInputTags.MODEL_BUTTON).assertExists().performClick()
         composeRule.waitForIdle()
         assertTrue(modelClicked)
     }

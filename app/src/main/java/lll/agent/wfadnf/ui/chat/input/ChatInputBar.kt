@@ -1,11 +1,9 @@
 package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,14 +29,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
-private val ActionRowHeight = 48.dp
-private val ActionRowInset = 4.dp
-private val ExpansionHeight = 56.dp
+/** 收起态内容带高度：卡片 32dp 减去上下各 8dp 内边距。 */
+private val CollapsedContentHeight = 16.dp
 
 /**
  * 从 L3Hub ChatInput 抽出的自包含输入栏。
  *
- * 保留布局、动效和文本交互；助手、附件、语音、Haze、消息队列及模型业务均由上层负责。
+ * 几何按 32dp 直径的胶囊设计：圆角半径 16dp，图标按钮直径 16dp，
+ * 按钮中心到卡片边缘恒为 16dp（8dp 半径 + 8dp 内边距）。
  * [onSend] 收到原始文本，是否清空、排队或提交给引擎由调用方决定。
  */
 @Composable
@@ -64,11 +61,6 @@ fun ChatInputBar(
     var fieldFocused by remember { mutableStateOf(false) }
     val expanded = style.layout == ChatInputLayout.SINGLE &&
         shouldExpandSingleLine(fieldFocused, value)
-    val expandProgress = animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(380, easing = ChatInputExpandEasing),
-        label = "chatInputExpand",
-    )
 
     fun hideKeyboard() {
         // 与 L3Hub 一致：先交还焦点再收键盘，避免部分输入法吞掉这次点击。
@@ -112,8 +104,8 @@ fun ChatInputBar(
                         Modifier
                     },
                 )
-                .padding(horizontal = 8.dp)
-                .padding(bottom = 8.dp),
+                .padding(horizontal = ChatInputMetrics.EdgePadding)
+                .padding(bottom = ChatInputMetrics.EdgePadding),
         ) {
             Surface(
                 modifier = Modifier
@@ -128,11 +120,8 @@ fun ChatInputBar(
                 color = containerColor,
             ) {
                 Column(
-                    modifier = Modifier.padding(
-                        horizontal = style.inputPadding,
-                        vertical = 4.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(style.edgePadding),
+                    verticalArrangement = Arrangement.spacedBy(style.edgePadding),
                 ) {
                     when (style.layout) {
                         ChatInputLayout.SINGLE -> SingleLineContent(
@@ -140,8 +129,6 @@ fun ChatInputBar(
                             onValueChange = onValueChange,
                             onSubmit = ::submit,
                             onFocusChange = { fieldFocused = it },
-                            expanded = expanded,
-                            expandProgress = expandProgress,
                             placeholder = if (expanded) expandedPlaceholder else collapsedPlaceholder,
                             modelName = modelName,
                             quickMessages = quickMessages,
@@ -178,8 +165,6 @@ private fun SingleLineContent(
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
-    expanded: Boolean,
-    expandProgress: State<Float>,
     placeholder: String,
     modelName: String?,
     quickMessages: List<QuickMessage>,
@@ -189,50 +174,50 @@ private fun SingleLineContent(
     onModelClick: () -> Unit,
     onLongSend: (() -> Unit)?,
 ) {
-    Box(modifier = Modifier.fillMaxWidth()) {
+    // 文字与两组按钮同处一行，文字用权重占中间：无论收起还是折行展开，
+    // 按钮与卡片边缘的距离都不会变，不需要再靠内边距插值把文字顶上去。
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // 快捷消息 + 模型间距 0dp（小于 2dp），并成一组共用 Standard 背景
+        ButtonGroup {
+            QuickMessageButton(
+                quickMessages = quickMessages,
+                value = value,
+                onValueChange = onValueChange,
+                grouped = true,
+            )
+            ModelButton(
+                modelName = modelName,
+                onClick = onModelClick,
+                grouped = true,
+            )
+        }
+
         ChatInputTextField(
             value = value,
             onValueChange = onValueChange,
             onSubmit = onSubmit,
             sendOnEnter = sendOnEnter,
             onFocusChange = onFocusChange,
-            expansion = SingleLineExpansion(
-                progress = expandProgress,
-                // 收起时文字要夹在左右两组按钮中间，否则会从图标底下穿过去
-                collapsedStart = 96.dp,
-                collapsedEnd = 52.dp,
-                bottom = ExpansionHeight,
-            ),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = ChatInputMetrics.ContentGap),
             placeholder = { MorphingPlaceholder(target = placeholder) },
             // 单行布局里右下角是发送键，再叠一个全屏按钮会抢同一块点击区域。
             showFullscreenAction = false,
         )
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(bottom = ActionRowInset)
-                .height(ActionRowHeight),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            MoreButton(onMoreClick)
-            QuickMessageButton(quickMessages, value, onValueChange)
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                ChatInputModelPill(
-                    modelName = modelName,
-                    visible = expanded,
-                    onClick = onModelClick,
-                )
-            }
+        // 更多 + 发送同样间距 0dp，并成第二组
+        ButtonGroup {
+            MoreButton(onClick = onMoreClick, grouped = true)
             SendButton(
                 action = action,
                 onClick = onSubmit,
                 onLongClick = onLongSend,
+                grouped = true,
             )
         }
     }
@@ -267,18 +252,20 @@ private fun DoubleLineContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-            .height(ActionRowHeight),
+            .height(CollapsedContentHeight),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(ChatInputMetrics.ContentGap),
     ) {
         ModelButton(modelName, onModelClick)
         Spacer(Modifier.weight(1f))
-        MoreButton(onMoreClick)
-        SendButton(
-            action = action,
-            onClick = onSubmit,
-            onLongClick = onLongSend,
-        )
+        ButtonGroup {
+            MoreButton(onClick = onMoreClick, grouped = true)
+            SendButton(
+                action = action,
+                onClick = onSubmit,
+                onLongClick = onLongSend,
+                grouped = true,
+            )
+        }
     }
 }

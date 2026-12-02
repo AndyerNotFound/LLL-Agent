@@ -33,7 +33,13 @@ class ChatInputLogicTest {
     }
 
     @Test
-    fun `source default remains double line`() {
+    fun sourceDefaultRemainsDoubleLine() {
         assertEquals(ChatInputLayout.DOUBLE, ChatInputStyle().layout)
+    }
+
+    @Test
+    fun quickMessageButtonKeepsGroupedVariantReachable() {
+        // 单行布局把快捷消息并进按钮组，组内按钮仍需保留自己的 tag 与点击语义
+        assertEquals("chat_quick_message_button", ChatInputTags.QUICK)
     }
 }

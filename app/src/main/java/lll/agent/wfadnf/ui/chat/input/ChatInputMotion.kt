@@ -52,6 +52,7 @@ internal fun MorphingPlaceholder(
     ) { text ->
         Text(
             text = text,
+            style = inputTextStyle(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
