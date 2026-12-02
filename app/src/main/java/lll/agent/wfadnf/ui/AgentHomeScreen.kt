@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.FileDownload
@@ -46,6 +48,10 @@ fun AgentHomeScreen() {
     var running by rememberSaveable { mutableStateOf(false) }
     var editingMode by rememberSaveable { mutableStateOf(false) }
     var lastSent by rememberSaveable { mutableStateOf("") }
+    // 数据接口演示：ASR 未配置时录音按钮应当完全不出现
+    var asrConfigured by rememberSaveable { mutableStateOf(false) }
+    var recording by rememberSaveable { mutableStateOf(false) }
+    var thinkingLevel by rememberSaveable { mutableStateOf("深度思考") }
 
     // 演示数据：条数与长文案都要够，才能看到滚动区在标题下方被裁掉的效果
     val quickMessages = listOf(
@@ -59,6 +65,48 @@ fun AgentHomeScreen() {
         QuickMessage("起名字", "给这个函数起一个更准确的名字，并说明理由。"),
     )
 
+    // 「模型选择」面板内容，样式 C（占位）
+    val modelSheetSections = listOf(
+        SheetSection(
+            title = "思考强度",
+            options = listOf("快速", "标准", "深度思考").mapIndexed { index, name ->
+                SheetOption(
+                    id = "thinking_$index",
+                    title = name,
+                    subtitle = when (name) {
+                        "快速" -> "不做额外推理，直接回答"
+                        "标准" -> "适度推理，平衡速度与质量"
+                        else -> "先展开推理过程再给出结论"
+                    },
+                    icon = Icons.Rounded.Psychology,
+                    iconBackground = if (thinkingLevel == name) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    iconTint = if (thinkingLevel == name) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            },
+        ),
+        SheetSection(
+            title = "模型",
+            options = listOf(
+                SheetOption(
+                    id = "model_demo",
+                    title = "Demo Model",
+                    subtitle = "当前选中的模型",
+                    icon = Icons.Rounded.Memory,
+                    iconBackground = MaterialTheme.colorScheme.secondaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+            ),
+        ),
+    )
+
     // @ / 唤起的候选：文件引用与快捷指令混在一起演示
     val demoTriggerItems = listOf(
         InputMenuItem("src/Main.kt", "入口文件，包含应用启动逻辑"),
@@ -67,8 +115,8 @@ fun AgentHomeScreen() {
         InputMenuItem("build.gradle.kts", "模块构建脚本"),
     )
 
-    // 通用样式 A 演示数据：两组带分组标题的选项
-    val demoSheetSections = listOf(
+    // 「更多」面板内容，样式 B（占位）
+    val moreSheetSections = listOf(
         SheetSection(
             title = "对话",
             options = listOf(
@@ -161,6 +209,22 @@ fun AgentHomeScreen() {
                     )
                 }
                 Text(
+                    text = "已配置 ASR（录音按钮可见）",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = asrConfigured,
+                    onCheckedChange = {
+                        asrConfigured = it
+                        if (!it) recording = false
+                    },
+                )
+                Text(
+                    text = "录音中：$recording",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
                     text = "编辑模式",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -180,12 +244,19 @@ fun AgentHomeScreen() {
                 running = running,
                 editingMode = editingMode,
                 onEditingModeChange = { editingMode = it },
+                onInterject = { lastSent = "插话：$input" },
+                onModelClick = { lastSent = "点开模型选择" },
                 modelName = "Demo Model",
-                thinkingLabel = "深度思考",
                 quickMessages = quickMessages,
                 triggerItems = demoTriggerItems,
-                sheetSections = demoSheetSections,
+                moreSheetSections = moreSheetSections,
+                modelSheetSections = modelSheetSections,
                 onSheetSelect = { lastSent = "面板：${it.title}" },
+                asrConfigured = asrConfigured,
+                recording = recording,
+                onStartRecording = { recording = true },
+                onStopRecording = { recording = false },
+                thinkingLabel = thinkingLevel,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

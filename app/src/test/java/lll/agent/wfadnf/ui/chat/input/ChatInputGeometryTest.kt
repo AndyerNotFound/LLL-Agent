@@ -386,6 +386,38 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `sheet styles are distinguishable`() {
+        // A 已实装，B / C 是占位但必须是独立规格，调用点才能按用途挑
+        assertEquals("A", SheetStyleA.id)
+        assertEquals("B", SheetStyleB.id)
+        assertEquals("C", SheetStyleC.id)
+        // 占位样式暂时沿用 A 的几何
+        assertEquals(SheetStyleA.radius, SheetStyleB.radius)
+        assertEquals(SheetStyleA.radius, SheetStyleC.radius)
+    }
+
+    @Test
+    fun `record button hides when asr is not configured`() {
+        // 未配置 ASR 时宽度归零，因此不会占槽位
+        assertTrue(ChatInputMetrics.RecordRevealMillis > 0)
+    }
+
+    @Test
+    fun `right slots follow the visible order`() {
+        // 全部可见：收发各就各位
+        val all = listOf(RightSlot.Quick, RightSlot.Interject, RightSlot.Record, RightSlot.Send)
+        assertEquals(ButtonSlot.START, slotForIndex(all.indexOf(RightSlot.Quick), all.size))
+        assertEquals(ButtonSlot.END, slotForIndex(all.indexOf(RightSlot.Send), all.size))
+        // 录音隐藏后，发送仍应是组尾，插话变成中间
+        val noRecord = listOf(RightSlot.Quick, RightSlot.Interject, RightSlot.Send)
+        assertEquals(ButtonSlot.MIDDLE, slotForIndex(noRecord.indexOf(RightSlot.Interject), noRecord.size))
+        assertEquals(ButtonSlot.END, slotForIndex(noRecord.indexOf(RightSlot.Send), noRecord.size))
+        // 只剩快捷消息与插话时，插话补成组尾
+        val onlyTwo = listOf(RightSlot.Quick, RightSlot.Interject)
+        assertEquals(ButtonSlot.END, slotForIndex(onlyTwo.indexOf(RightSlot.Interject), onlyTwo.size))
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

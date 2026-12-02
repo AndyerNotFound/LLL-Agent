@@ -132,12 +132,14 @@ internal fun slotForIndex(index: Int, visibleCount: Int): ButtonSlot = when {
  * - 按下：四个圆角向外圆角插值，视觉上像被按圆了一点。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun ActionIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     slot: ButtonSlot = ButtonSlot.SINGLE,
     toggled: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     containerColor: Color = standardButtonColor(),
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     content: @Composable () -> Unit,
@@ -190,11 +192,12 @@ internal fun ActionIconButton(
             .size(ChatInputMetrics.ButtonSize)
             .clip(segmentShape(slot, cornerProgress))
             .background(resolvedContainer)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = resolvedContent),
                 enabled = enabled,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -389,28 +392,75 @@ internal fun InterjectButton(
     }
 }
 
-/** 录音：语音输入入口。 */
+/**
+ * 录音按钮。
+ *
+ * 三个约束：
+ * 1. 只有长按才进入录音，短按什么都不做 —— 避免误触把麦克风打开；
+ * 2. 进入后保持 Toggle 态，再长按一次或由外部把 [recording] 置回 false 结束；
+ * 3. 未配置 ASR 时整块收起：宽度归零并把邻居推开，恢复时从 0 长到 32dp，
+ *    与发送按钮的隐藏/恢复是同一套处理。
+ */
 @Composable
 internal fun RecordButton(
-    onClick: () -> Unit,
+    onStartRecording: () -> Unit,
+    onStopRecording: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
     recording: Boolean = false,
+    /** ASR 是否已配置；false 时按钮不出现。 */
+    asrConfigured: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    ActionIconButton(
-        onClick = onClick,
-        modifier = Modifier.testTag(ChatInputTags.RECORD),
-        slot = slot,
-        toggled = recording,
-        contentColor = if (recording) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+    val width by animateDpAsState(
+        targetValue = if (asrConfigured) ChatInputMetrics.ButtonSize else 0.dp,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.RecordRevealMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "recordWidth",
+    )
+
+    if (width <= 0.dp) return
+
+    Box(
+        modifier = modifier
+            .height(ChatInputMetrics.ButtonSize)
+            .width(width)
+            .clipToBounds()
+            .testTag(ChatInputTags.RECORD),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Mic,
-            contentDescription = stringResource(R.string.record),
-        )
+        Box(
+            modifier = Modifier
+                .size(ChatInputMetrics.ButtonSize)
+                .graphicsLayer {
+                    // 宽度没长开时等比缩小，保持正圆
+                    val fraction = (width / ChatInputMetrics.ButtonSize).coerceIn(0f, 1f)
+                    scaleX = fraction
+                    scaleY = fraction
+                },
+        ) {
+            ActionIconButton(
+                onClick = {
+                    // 短按不触发录音，只有长按才算
+                },
+                onLongClick = {
+                    if (recording) onStopRecording() else onStartRecording()
+                },
+                slot = slot,
+                toggled = recording,
+                contentColor = if (recording) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.record),
+                )
+            }
+        }
     }
 }
 

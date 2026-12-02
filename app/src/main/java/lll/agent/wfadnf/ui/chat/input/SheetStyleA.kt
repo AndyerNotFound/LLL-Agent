@@ -92,6 +92,7 @@ internal fun SheetStyleA(
     onSelect: (SheetOption) -> Unit,
     modifier: Modifier = Modifier,
     maxHeight: Dp = Dp.Unspecified,
+    style: SheetSpec = SheetStyleA,
     tag: String = ChatInputTags.SHEET,
 ) {
     val progress by animateFloatAsState(
@@ -128,7 +129,7 @@ internal fun SheetStyleA(
                     translationY = (1f - progress) * size.height
                 }
                 .testTag(tag),
-            shape = RoundedCornerShape(ChatInputMetrics.SheetRadius),
+            shape = RoundedCornerShape(style.radius),
             color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 0.dp,
         ) {
@@ -137,9 +138,9 @@ internal fun SheetStyleA(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
-                            start = ChatInputMetrics.SheetPadding,
-                            end = ChatInputMetrics.SheetPadding / 2,
-                            top = ChatInputMetrics.SheetPadding / 2,
+                            start = style.padding,
+                            end = style.padding / 2,
+                            top = style.padding / 2,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -161,11 +162,11 @@ internal fun SheetStyleA(
                         .weight(1f, fill = false)
                         .clipToBounds(),
                     contentPadding = PaddingValues(
-                        start = ChatInputMetrics.SheetPadding,
-                        end = ChatInputMetrics.SheetPadding,
-                        bottom = ChatInputMetrics.SheetPadding,
+                        start = style.padding,
+                        end = style.padding,
+                        bottom = style.padding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(ChatInputMetrics.SheetItemGap),
+                    verticalArrangement = Arrangement.spacedBy(style.itemGap),
                 ) {
                     sections.forEach { section ->
                         section.title?.let { title ->
@@ -173,11 +174,11 @@ internal fun SheetStyleA(
                                 Text(
                                     text = title,
                                     modifier = Modifier.padding(
-                                        start = ChatInputMetrics.QuickItemTitleInset,
-                                        top = ChatInputMetrics.SheetSectionGap,
-                                        bottom = ChatInputMetrics.SheetSectionTitleGap,
+                                        start = style.itemPadding,
+                                        top = style.sectionGap,
+                                        bottom = style.sectionTitleGap,
                                     ),
-                                    fontSize = ChatInputMetrics.SheetSectionTitleSize,
+                                    fontSize = style.sectionTitleSize,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -191,6 +192,7 @@ internal fun SheetStyleA(
                             SheetOptionButton(
                                 option = option,
                                 slot = slotForIndex(index, section.options.size),
+                                style = style,
                                 onClick = { onSelect(option) },
                                 tagIndex = "${section.title.orEmpty()}_$index",
                             )
@@ -212,6 +214,7 @@ internal fun SheetStyleA(
 private fun SheetOptionButton(
     option: SheetOption,
     slot: ButtonSlot,
+    style: SheetSpec,
     onClick: () -> Unit,
     tagIndex: String,
 ) {
@@ -237,22 +240,22 @@ private fun SheetOptionButton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = ChatInputMetrics.SheetItemMinHeight)
+            .heightIn(min = style.itemMinHeight)
             .testTag(ChatInputTags.sheetItem(tagIndex))
             .clip(segmentShape(slot, cornerProgress))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(
-                horizontal = ChatInputMetrics.SheetItemPadding,
-                vertical = ChatInputMetrics.SheetItemPadding,
+                horizontal = style.itemPadding,
+                vertical = style.itemPadding,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 图标底色因选项而异，用来区分类别
         Box(
             modifier = Modifier
-                .size(ChatInputMetrics.SheetIconSize)
-                .clip(RoundedCornerShape(ChatInputMetrics.SheetIconRadius))
+                .size(style.iconSize)
+                .clip(RoundedCornerShape(style.iconRadius))
                 .background(
                     if (option.iconBackground == Color.Unspecified) {
                         MaterialTheme.colorScheme.surfaceContainerHighest
@@ -274,10 +277,10 @@ private fun SheetOptionButton(
                 } else {
                     option.iconTint
                 },
-                modifier = Modifier.size(ChatInputMetrics.SheetIconGlyphSize),
+                modifier = Modifier.size(style.iconGlyphSize),
             )
         }
-        Spacer(Modifier.width(ChatInputMetrics.SheetIconGap))
+        Spacer(Modifier.width(style.iconGap))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = option.title,

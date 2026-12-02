@@ -3,6 +3,7 @@ package lll.agent.wfadnf.ui.chat.input
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -31,6 +32,8 @@ internal enum class MenuTrigger(val symbol: Char) {
 
 /** 当前生效的菜单来源。三者互斥。 */
 internal enum class MenuState { None, Quick, Trigger }
+
+
 
 /**
  * 把选中的候选项写回输入框。
@@ -202,6 +205,9 @@ internal object ChatInputMetrics {
 
     /** 面板弹出/收起的时长。 */
     const val SheetMorphMillis = 260
+
+    /** 录音按钮从隐藏恢复的时长；与发送按钮同一套节奏。 */
+    const val RecordRevealMillis = 260
 
     /**
      * 输入框在展开态额外抬高的距离。
@@ -434,3 +440,57 @@ internal object ChatInputTags {
 
     fun quickItem(index: Int): String = "chat_quick_message_$index"
 }
+
+/** 当前打开的 sheet 来源。多套样式按用途区分，同一时刻只开一个。 */
+internal enum class SheetKind { None, More, Model }
+
+/** 右侧按钮组的成员，用于按可见顺序分配槽位。 */
+internal enum class RightSlot { Quick, Interject, Record, Send }
+
+/**
+ * 一套 sheet 的几何规格。
+ *
+ * 目前只实装了 [SheetStyleA]；B 与 C 是占位，几何暂与 A 相同，
+ * 差异留给后续设计稿。把规格抽出来，是为了让「选样式」这件事
+ * 从调用点就能表达，而不是将来再改一遍签名。
+ */
+@Immutable
+data class SheetSpec(
+    /** 用于区分与测试。 */
+    val id: String,
+    val radius: Dp,
+    val padding: Dp,
+    val itemGap: Dp,
+    val itemPadding: Dp,
+    val itemMinHeight: Dp,
+    val iconSize: Dp,
+    val iconRadius: Dp,
+    val iconGlyphSize: Dp,
+    val iconGap: Dp,
+    val sectionTitleSize: TextUnit,
+    val sectionGap: Dp,
+    val sectionTitleGap: Dp,
+)
+
+/** 样式 A：已实装，圆角 32dp、56dp 选项。 */
+internal val SheetStyleA = SheetSpec(
+    id = "A",
+    radius = ChatInputMetrics.SheetRadius,
+    padding = ChatInputMetrics.SheetPadding,
+    itemGap = ChatInputMetrics.SheetItemGap,
+    itemPadding = ChatInputMetrics.SheetItemPadding,
+    itemMinHeight = ChatInputMetrics.SheetItemMinHeight,
+    iconSize = ChatInputMetrics.SheetIconSize,
+    iconRadius = ChatInputMetrics.SheetIconRadius,
+    iconGlyphSize = ChatInputMetrics.SheetIconGlyphSize,
+    iconGap = ChatInputMetrics.SheetIconGap,
+    sectionTitleSize = ChatInputMetrics.SheetSectionTitleSize,
+    sectionGap = ChatInputMetrics.SheetSectionGap,
+    sectionTitleGap = ChatInputMetrics.SheetSectionTitleGap,
+)
+
+/** 样式 B：占位。`更多` 用它，几何先跟 A 一致。 */
+internal val SheetStyleB = SheetStyleA.copy(id = "B")
+
+/** 样式 C：占位。`模型选择` 用它，几何先跟 A 一致。 */
+internal val SheetStyleC = SheetStyleA.copy(id = "C")

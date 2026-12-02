@@ -183,8 +183,7 @@ fun ChatInputBar(
     running: Boolean = false,
     style: ChatInputStyle = ChatInputStyle(),
     applyWindowInsets: Boolean = true,
-    /** 通用样式 A 面板的分组内容。为空则不弹面板。 */
-    sheetSections: List<SheetSection> = emptyList(),
+    /** 任意 sheet 里选中一项。 */
     onSheetSelect: (SheetOption) -> Unit = {},
     onModelClick: () -> Unit = {},
     onStop: () -> Unit = {},
@@ -198,10 +197,14 @@ fun ChatInputBar(
     thinkingLabel: String? = null,
     /** 插话：运行中追加一句，不打断当前回合。 */
     onInterject: () -> Unit = {},
-    /** 录音：语音输入入口。 */
-    onRecord: () -> Unit = {},
+    /** 长按开始录音。 */
+    onStartRecording: () -> Unit = {},
+    /** 再次长按或外部结束时调用。 */
+    onStopRecording: () -> Unit = {},
     /** 录音进行中，按钮保持 Toggle 态。 */
     recording: Boolean = false,
+    /** ASR 是否已配置；未配置时录音按钮整块收起。 */
+    asrConfigured: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -278,8 +281,8 @@ fun ChatInputBar(
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenMode by remember { mutableStateOf(false) }
 
-    // 通用样式 A 面板的展开状态
-    var sheetVisible by remember { mutableStateOf(false) }
+    // 当前打开的 sheet 来源；按来源挑不同样式
+    var sheetKind by remember { mutableStateOf(SheetKind.None) }
 
     // 全屏态既没有内容、也失去了焦点 —— 说明用户已经不想再写了。
     // 这时自动退回收起形态，避免停在空白大卡片上。
@@ -457,14 +460,27 @@ fun ChatInputBar(
         // ── 通用样式 A ────────────────────────────────────────────────
         // 盖在整条输入栏之上：点外部、点关闭按钮都能收起。
         // 面板本身禁用滑动关闭，避免和输入栏的上下手势打架。
-        if (sheetSections.isNotEmpty()) {
+        // 按来源挑样式：更多 → B，模型选择 → C，其余走 A。
+        // 样式只是几何规格，内容由各自的 sections 决定。
+        val activeSheet = when (sheetKind) {
+            SheetKind.More -> SheetStyleB
+            SheetKind.Model -> SheetStyleC
+            SheetKind.None -> SheetStyleA
+        }
+        val activeSections = when (sheetKind) {
+            SheetKind.More -> moreSheetSections
+            SheetKind.Model -> modelSheetSections
+            SheetKind.None -> emptyList()
+        }
+        if (activeSections.isNotEmpty()) {
             SheetStyleA(
-                visible = sheetVisible,
-                sections = sheetSections,
+                visible = sheetKind != SheetKind.None,
+                sections = activeSections,
                 maxHeight = sheetMaxHeight,
-                onDismiss = { sheetVisible = false },
+                style = activeSheet,
+                onDismiss = { sheetKind = SheetKind.None },
                 onSelect = { option ->
-                    sheetVisible = false
+                    sheetKind = SheetKind.None
                     onSheetSelect(option)
                 },
             )
@@ -656,47 +672,63 @@ fun ChatInputBar(
                     // 左侧：更多 → 模型选择
                     ButtonGroup {
                         MoreButton(
-                            onClick = {
-                                sheetVisible = true
-                            },
+                            onClick = { sheetKind = SheetKind.More },
                             slot = slotForIndex(0, 2),
                         )
                         ModelChipButton(
                             label = modelChipLabel,
                             expanded = expandedLayout,
-                            onClick = onModelClick,
+                            onClick = {
+                                // 有模型候选时开面板，否则交回调用方处理
+                                if (modelSheetSections.isNotEmpty()) {
+                                    sheetKind = SheetKind.Model
+                                } else {
+                                    onModelClick()
+                                }
+                            },
                             slot = slotForIndex(1, 2),
                         )
                     }
                     // 右侧：快捷消息 → 插话 → 录音 → 发送
-                    // 发送禁用时会收起，可见数量随之变化，槽位必须重算，
+                    // 录音和发送都可能隐藏（ASR 未配置、输入为空），
+                    // 槽位必须按「当前真正可见的顺序」算，
                     // 否则组尾会漏出内小圆，破坏「外大圆内小圆」。
-                    val sendVisible = action != PrimaryAction.DISABLED
-                    val rightVisibleCount = if (sendVisible) 4 else 3
+                    val rightOrder = buildList {
+                        add(RightSlot.Quick)
+                        add(RightSlot.Interject)
+                        if (asrConfigured) add(RightSlot.Record)
+                        if (action != PrimaryAction.DISABLED) add(RightSlot.Send)
+                    }
+                    fun slotOf(target: RightSlot): ButtonSlot =
+                        slotForIndex(rightOrder.indexOf(target), rightOrder.size)
+
                     ButtonGroup {
                         QuickMessageButton(
                             onClick = {
                                 triggerMenuDismissed = true
                                 quickMenuExpanded = !quickMenuExpanded
                             },
-                            slot = slotForIndex(0, rightVisibleCount),
+                            slot = slotOf(RightSlot.Quick),
                             expanded = quickMenuExpanded,
                         )
                         InterjectButton(
                             onClick = onInterject,
-                            slot = slotForIndex(1, rightVisibleCount),
-                            enabled = true,
+                            slot = slotOf(RightSlot.Interject),
+                            // 插话只在助手运行中有意义
+                            enabled = running,
                         )
                         RecordButton(
-                            onClick = onRecord,
-                            slot = slotForIndex(2, rightVisibleCount),
+                            onStartRecording = onStartRecording,
+                            onStopRecording = onStopRecording,
+                            slot = slotOf(RightSlot.Record),
                             recording = recording,
+                            asrConfigured = asrConfigured,
                         )
                         SendButton(
                             action = action,
                             onClick = ::submit,
                             onLongClick = longSendAction,
-                            slot = slotForIndex(3, rightVisibleCount),
+                            slot = slotOf(RightSlot.Send),
                         )
                     }
                 }
