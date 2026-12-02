@@ -39,13 +39,14 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `button center sits 16dp from the card edge`() {
+    fun `button center sits 24dp from the card edge`() {
+        // 边距 8dp + 按钮半径 16dp
         val inset = buttonCenterInset(
             buttonSize = ChatInputMetrics.ButtonSize,
             edgePadding = ChatInputMetrics.EdgePadding,
         )
         assertEquals(ChatInputMetrics.ButtonCenterInset, inset)
-        assertEquals(16.dp, inset)
+        assertEquals(24.dp, inset)
     }
 
     @Test

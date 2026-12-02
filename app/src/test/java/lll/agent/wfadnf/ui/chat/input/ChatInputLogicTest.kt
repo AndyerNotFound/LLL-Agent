@@ -33,8 +33,8 @@ class ChatInputLogicTest {
     }
 
     @Test
-    fun sourceDefaultIsSingleLineSoCollapsedCardStays32dp() {
-        // 单行收起态 = 8 + 16 + 8 = 32dp，与 16dp 半径构成胶囊；双行会自然更高
+    fun sourceDefaultIsSingleLineSoCollapsedCardStays48dp() {
+        // 单行收起态 = 8 + 32 + 8 = 48dp，与 24dp 半径构成胶囊；双行会自然更高
         assertEquals(ChatInputLayout.SINGLE, ChatInputStyle().layout)
     }
 
