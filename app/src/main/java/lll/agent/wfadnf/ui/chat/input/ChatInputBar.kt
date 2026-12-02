@@ -1,5 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -40,7 +42,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -48,24 +49,6 @@ import lll.agent.wfadnf.R
 
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
-
-/**
- * 卡片在两种形态下的目标高度。
- *
- * 收起：8 + 32 + 8 = 48dp。
- * 展开：8（上边距）+ 输入框 + 8（与按钮行间距）+ 4（抬高）+ 32（按钮行）+ 8（下边距）。
- * 输入框高度由内容决定，这里用最小高度估算下界，实际高度由 animateDpAsState 追赶。
- */
-private fun cardHeightFor(expanded: Boolean): Dp =
-    if (expanded) {
-        ChatInputMetrics.EdgePadding * 2 +
-            ChatInputMetrics.ButtonSize +
-            ChatInputMetrics.FieldToActionsGap +
-            ChatInputMetrics.ExpandedFieldLift +
-            ChatInputMetrics.ButtonSize
-    } else {
-        ChatInputMetrics.CardHeight
-    }
 
 /**
  * 全屏按钮的独立占位。
@@ -261,15 +244,14 @@ fun ChatInputBar(
     val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph +
         ChatInputMetrics.ExpandedFieldLift * morph
 
-    // 卡片高度用显式动画驱动，不用 animateContentSize：
-    // 后者在测量期会裁切内容，卡片变矮时残留区域看起来像上方多了一块遮挡。
-    val cardHeight by animateDpAsState(
-        targetValue = cardHeightFor(expandedLayout),
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.HeightThrottleMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "chatInputCardHeight",
+    // 卡片高度不再写死：由内容撑开，再用贴底对齐让「长高」发生在顶边。
+    // 写死高度会让折行的输入框从底部溢出并被裁切，看起来是向下长高。
+    //
+    // 这里的 animateFloatAsState 只负责形态切换那一段的高度插值，
+    // 内容自身的长高由 wrapContentHeight 直接跟随。
+    val morphSpec = tween(
+        durationMillis = ChatInputMetrics.HeightThrottleMillis,
+        easing = ChatInputExpandEasing,
     )
 
     // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
@@ -306,14 +288,13 @@ fun ChatInputBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 贴底：卡片长高时顶边向上生长，按钮行屏幕坐标不动
-                    .height(cardHeight),
+                    // 关键：内容变高时向上生长，而不是向下溢出。
+                    // wrapContentHeight(Bottom) 把内容贴到底边，多出来的高度全部长在顶边。
+                    .wrapContentHeight(Alignment.Bottom),
             ) {
                 // ── 图层一：卡片 ──────────────────────────────────────────
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(cardHeight),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(style.cornerRadius),
                     tonalElevation = 0.dp,
                     border = BorderStroke(
@@ -322,7 +303,15 @@ fun ChatInputBar(
                     ),
                     color = containerColor,
                 ) {
-                    Column(modifier = Modifier.padding(style.edgePadding)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(style.edgePadding)
+                            // 形态切换时高度平滑过渡；内容长高时由 wrapContentHeight 跟随
+                            .animateContentSize(
+                                animationSpec = morphSpec,
+                                alignment = Alignment.BottomCenter,
+                            ),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -348,7 +337,7 @@ fun ChatInputBar(
                                     )
                                 },
                             )
-                            // 全屏按钮独立占位：它不参与输入框布局，宽度从 0 展开到 16dp，
+                            // 全屏按钮独立占位：它不参与输入框布局，宽度从 0 展开到 32dp，
                             // 因此出现/收起都不会挤压文字，也不会硬切。
                             FullscreenSlot(
                                 visible = fullscreenVisible,
