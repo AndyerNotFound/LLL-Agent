@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 import lll.agent.wfadnf.ui.chat.input.ChatInputBar
+import lll.agent.wfadnf.ui.chat.input.InputMenuItem
 import lll.agent.wfadnf.ui.chat.input.QuickMessage
 
 /**
@@ -48,6 +49,14 @@ fun AgentHomeScreen() {
         QuickMessage("写测试", "为刚才那段逻辑补充单元测试，覆盖边界情况。"),
         QuickMessage("解释代码", "逐行说明这段代码做了什么，以及为什么这么写。"),
         QuickMessage("起名字", "给这个函数起一个更准确的名字，并说明理由。"),
+    )
+
+    // @ / 唤起的候选：文件引用与快捷指令混在一起演示
+    val demoTriggerItems = listOf(
+        InputMenuItem("src/Main.kt", "入口文件，包含应用启动逻辑"),
+        InputMenuItem("ChatInputBar.kt", "输入栏主入口，负责容器变换"),
+        InputMenuItem("ChatInputModels.kt", "几何常量与纯逻辑函数"),
+        InputMenuItem("build.gradle.kts", "模块构建脚本"),
     )
 
     Surface(
@@ -114,7 +123,9 @@ fun AgentHomeScreen() {
                 editingMode = editingMode,
                 onEditingModeChange = { editingMode = it },
                 modelName = "Demo Model",
+                thinkingLabel = "深度思考",
                 quickMessages = quickMessages,
+                triggerItems = demoTriggerItems,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

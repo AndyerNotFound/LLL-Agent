@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -227,23 +226,68 @@ internal fun MoreButton(
     }
 }
 
+/**
+ * 模型选择按钮。
+ *
+ * 收起态只是一个圆；输入框展开时通过容器变换插值拉长成一条胶囊，
+ * 显示「思考强度 + 当前模型」。宽度上限按卡片最窄时测算，
+ * 屏幕变宽不会无限拉长，超长内容省略号截断。
+ */
 @Composable
-internal fun ModelButton(
-    modelName: String?,
+internal fun ModelChipButton(
+    label: String,
+    expanded: Boolean,
     onClick: () -> Unit,
-    slot: ButtonSlot = ButtonSlot.SINGLE,
-    toggled: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    ActionIconButton(
-        onClick = onClick,
-        modifier = Modifier.testTag(ChatInputTags.MODEL_BUTTON),
-        slot = slot,
-        toggled = toggled,
+    val maxWidth = modelChipMaxWidth()
+    // 收起时保留按钮直径，展开时插值到上限
+    val width by animateDpAsState(
+        targetValue = if (expanded) maxWidth else ChatInputMetrics.ButtonSize,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "modelChipWidth",
+    )
+    // 文字同步淡入，避免宽度还没起来就先露出半个字
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "modelChipAlpha",
+    )
+
+    Box(
+        modifier = modifier
+            .height(ChatInputMetrics.ButtonSize)
+            .widthIn(max = maxWidth)
+            .width(width)
+            .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
+            .background(standardButtonColor())
+            .clickable(onClick = onClick)
+            .testTag(ChatInputTags.MODEL_BUTTON),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Tune,
-            contentDescription = modelName ?: stringResource(R.string.model_list_select_model),
-        )
+        Box(
+            modifier = Modifier.padding(
+                horizontal = ChatInputMetrics.ModelChipHorizontalPadding,
+                vertical = ChatInputMetrics.ModelChipVerticalPadding,
+            ),
+        ) {
+            if (labelAlpha > 0f) {
+                Text(
+                    text = label,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

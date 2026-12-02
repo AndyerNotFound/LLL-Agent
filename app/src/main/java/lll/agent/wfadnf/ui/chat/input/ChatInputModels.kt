@@ -13,6 +13,49 @@ data class QuickMessage(
     val content: String,
 )
 
+/** 菜单选项；快捷消息、@ 引用、/ 指令都归一成这个结构。 */
+@Immutable
+data class InputMenuItem(
+    val title: String,
+    val subtitle: String,
+)
+
+/** 触发菜单的特殊符号。 */
+internal enum class MenuTrigger(val symbol: Char) {
+    /** @ 文件引用。 */
+    FILE('@'),
+
+    /** / 快捷指令。 */
+    COMMAND('/'),
+}
+
+/** 当前生效的菜单来源。三者互斥。 */
+internal enum class MenuState { None, Quick, Trigger }
+
+/**
+ * 把选中的候选项写回输入框。
+ *
+ * 触发符号连同它后面的临时词一起被替换掉：`帮我看 @src` 里选完 `src/Main.kt`
+ * 之后应当变成 `帮我看 src/Main.kt`，而不是把候选名追加到末尾。
+ */
+internal fun insertTriggerSelection(text: String, selection: String): String {
+    val tokenStart = text.indexOfLast { it.isWhitespace() } + 1
+    val head = text.substring(0, tokenStart)
+    return head + selection
+}
+
+/**
+ * 查看光标前的词是否由特殊符号触发。
+ *
+ * 只认「词首符号 + 其后没有空白」的情况，
+ * 这样正文里的 @ 或 / 不会误触，输入 @abc 时也不会一直闪菜单。
+ */
+internal fun menuTriggerFor(text: String): MenuTrigger? {
+    val token = text.takeLastWhile { !it.isWhitespace() }
+    if (token.isEmpty()) return null
+    return MenuTrigger.entries.firstOrNull { it.symbol == token.first() && token.length >= 1 }
+}
+
 /**
  * 输入栏的几何尺寸，按同心圆推导。
  *
@@ -134,6 +177,9 @@ internal object ChatInputMetrics {
     /** 快捷消息面板在卡片顶部之上最多露出的高度。 */
     val QuickPanelMaxHeight = 512.dp
 
+    /** 面板顶端与状态栏底部之间必须保留的距离。 */
+    val StatusBarGap = 8.dp
+
     /** 面板标题「快捷消息」的高度。 */
     val QuickPanelTitleHeight = 16.dp
 
@@ -166,6 +212,15 @@ internal object ChatInputMetrics {
 
     /** 副标题相对主标题铅垂线的右移距离。 */
     val QuickItemSubtitleIndent = 4.dp
+
+    /** 模型选择按钮的左右内边距。 */
+    val ModelChipHorizontalPadding = 2.dp
+
+    /** 模型选择按钮的上下内边距。 */
+    val ModelChipVerticalPadding = 1.dp
+
+    /** 模型选择按钮与右侧按钮组之间的间距；与按钮之间的边距一致。 */
+    val ModelChipGap: Dp = SegmentGap
 
     /**
      * 面板最窄时的宽度。
@@ -237,9 +292,29 @@ internal fun buttonCenterInset(buttonSize: Dp, edgePadding: Dp): Dp = buttonSize
  *
  * 面板底边与输入栏卡片底边对齐，卡片会盖住最下方 [cardHeight] 那一段，
  * 因此在卡片顶部之上露出的部分正好是 [ChatInputMetrics.QuickPanelMaxHeight]。
+ *
+ * [availableAboveCard] 是卡片顶部之上真正可用的空间（已扣掉状态栏与安全间距），
+ * 实际露出高度取它与 512dp 的较小值，避免面板顶到状态栏上。
  */
-internal fun quickPanelHeight(cardHeight: Dp): Dp =
-    ChatInputMetrics.QuickPanelMaxHeight + cardHeight
+internal fun quickPanelHeight(
+    cardHeight: Dp,
+    availableAboveCard: Dp = ChatInputMetrics.QuickPanelMaxHeight,
+): Dp = minOf(availableAboveCard, ChatInputMetrics.QuickPanelMaxHeight) + cardHeight
+
+/**
+ * 模型选择按钮的最大宽度。
+ *
+ * 以输入栏卡片最窄的情况测算：卡片最窄宽度扣掉两侧边距、
+ * 左右按钮组与自身的间距，剩下的空间就是它能占的上限。
+ * 这样屏幕变宽时按钮不会无限拉长，文字也不会跟着抖动。
+ */
+internal fun modelChipMaxWidth(): Dp {
+    val reserve = ChatInputMetrics.EdgePadding * 2 +
+        ChatInputMetrics.ButtonSize +                       // 左侧快捷消息按钮
+        ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.SegmentGap + // 右侧按钮组
+        ChatInputMetrics.ModelChipGap
+    return (ChatInputMetrics.QuickPanelMinWidth - reserve).coerceAtLeast(0.dp)
+}
 
 /** 滚动区上边缘：标题底部再留 [ChatInputMetrics.QuickPanelTitleGap]。 */
 internal fun quickPanelScrollTop(): Dp =

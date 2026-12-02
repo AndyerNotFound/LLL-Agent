@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -147,6 +148,10 @@ fun ChatInputBar(
     /** 编辑模式：展示「编辑中」面板，关闭时清空输入框。 */
     editingMode: Boolean = false,
     onEditingModeChange: (Boolean) -> Unit = {},
+    /** @ / 触发的菜单候选；由调用方提供。 */
+    triggerItems: List<InputMenuItem> = emptyList(),
+    /** 模型按钮上显示的思考强度，如「深度思考」。 */
+    thinkingLabel: String? = null,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -223,9 +228,41 @@ fun ChatInputBar(
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenEditing by remember { mutableStateOf(false) }
     // 快捷消息菜单的展开状态提到这里：
-    // 一是按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
+    // 一是菜单按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
     // 否则菜单一开、键盘一收，卡片会立刻切回收起形态。
     var quickMenuExpanded by remember { mutableStateOf(false) }
+
+    // @ / 触发式菜单：由输入内容里的符号唤起，选过或删掉符号后不再弹出
+    var triggerMenuDismissed by remember { mutableStateOf(false) }
+    val trigger = if (triggerMenuDismissed) null else menuTriggerFor(value)
+    val activeMenu = when {
+        quickMenuExpanded -> MenuState.Quick
+        trigger != null -> MenuState.Trigger
+        else -> MenuState.None
+    }
+    // 输入内容变了就允许重新触发
+    LaunchedEffect(value) { triggerMenuDismissed = false }
+
+    val menuItems = when (activeMenu) {
+        MenuState.Quick -> quickMessages.map { InputMenuItem(it.title, it.content) }
+        MenuState.Trigger -> triggerItems
+        MenuState.None -> emptyList()
+    }
+    val modelChipLabel = buildString {
+        thinkingLabel?.let { append(it).append(" · ") }
+        append(modelName.orEmpty())
+    }
+
+    // 面板可用高度：屏幕高度扣掉状态栏、8dp 安全间距与卡片底部让位，
+    // 再与 512dp 取小，避免面板顶到状态栏。
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val statusBarHeight = with(density) {
+        WindowInsets.statusBars.getTop(density).toDp()
+    }
+    val availableAboveCard = (
+        screenHeight - statusBarHeight - ChatInputMetrics.StatusBarGap -
+            bottomInset - ChatInputMetrics.CardHeight
+        ).coerceAtLeast(0.dp)
     // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
@@ -343,23 +380,24 @@ fun ChatInputBar(
                     // wrapContentHeight(Bottom) 把内容贴到底边，多出来的高度全部长在顶边。
                     .wrapContentHeight(Alignment.Bottom),
             ) {
-                // ── 图层零：快捷消息面板 ──────────────────────────────────
-                // 与卡片一起贴底对齐，Box 高度取两者较大值。
-                // 展开时 Box 向上生长、卡片位置不动；面板下部被卡片盖住，
-                // 露出的正好是 256dp。全程不需要任何位移。
-                QuickMessagePanel(
-                    expanded = quickMenuExpanded,
-                    quickMessages = quickMessages,
+                // ── 图层零：输入栏菜单 ────────────────────────────────────
+                // 快捷消息与 @ / 触发的菜单共用一套卡片；两者互斥，取当前生效的那个。
+                InputMenuPanel(
+                    visible = activeMenu != MenuState.None,
+                    items = menuItems,
                     cardHeight = cardHeightForPanel,
-                    onSelect = { quickMessage, replace ->
-                        onValueChange(
-                            if (replace) {
-                                quickMessage.content
-                            } else {
-                                appendQuickMessage(value, quickMessage.content)
-                            },
-                        )
+                    availableAboveCard = availableAboveCard,
+                    onSelect = { item, replace ->
+                        when (activeMenu) {
+                            MenuState.Quick -> onValueChange(
+                                if (replace) item.subtitle else appendQuickMessage(value, item.subtitle),
+                            )
+
+                            MenuState.Trigger -> onValueChange(insertTriggerSelection(value, item.title))
+                            MenuState.None -> Unit
+                        }
                         quickMenuExpanded = false
+                        triggerMenuDismissed = true
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -458,24 +496,30 @@ fun ChatInputBar(
                 ) {
                     ButtonGroup {
                         QuickMessageButton(
-                            onClick = { quickMenuExpanded = !quickMenuExpanded },
+                            onClick = {
+                                triggerMenuDismissed = true
+                                quickMenuExpanded = !quickMenuExpanded
+                            },
                             slot = ButtonSlot.START,
                             expanded = quickMenuExpanded,
                         )
-                        ModelButton(
-                            modelName = modelName,
-                            onClick = onModelClick,
-                            slot = ButtonSlot.END,
-                        )
+                        MoreButton(onClick = onMoreClick, slot = ButtonSlot.END)
                     }
-                    ButtonGroup {
-                        MoreButton(onClick = onMoreClick, slot = ButtonSlot.START)
-                        SendButton(
-                            action = action,
-                            onClick = ::submit,
-                            onLongClick = longSendAction,
-                            slot = ButtonSlot.END,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ModelChipButton(
+                            label = modelChipLabel,
+                            expanded = expandedLayout,
+                            onClick = onModelClick,
                         )
+                        Spacer(Modifier.width(ChatInputMetrics.ModelChipGap))
+                        ButtonGroup {
+                            SendButton(
+                                action = action,
+                                onClick = ::submit,
+                                onLongClick = longSendAction,
+                                slot = ButtonSlot.START,
+                            )
+                        }
                     }
                 }
             }

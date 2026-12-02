@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -256,6 +257,53 @@ class ChatInputGeometryTest {
         assertEquals(48.dp, ChatInputMetrics.CardHeight)
         // 高度恒定时圆角半径才能保持完整
         assertTrue(ChatInputMetrics.CardHeight / 2 >= ChatInputMetrics.CardRadius)
+    }
+
+    @Test
+    fun `panel respects the status bar while keeping the 512dp cap`() {
+        // 屏幕够高时用满 512dp
+        assertEquals(512.dp, quickPanelHeight(48.dp, availableAboveCard = 900.dp) - 48.dp)
+        // 空间不足时让位给状态栏，取可用高度而不是 512dp
+        assertEquals(200.dp, quickPanelHeight(48.dp, availableAboveCard = 200.dp) - 48.dp)
+        // 安全间距固定 8dp
+        assertEquals(8.dp, ChatInputMetrics.StatusBarGap)
+    }
+
+    @Test
+    fun `model chip width is pinned to the narrowest card`() {
+        // 上限 = 卡片最窄宽度 - 两侧边距 - 左侧按钮 - 右侧组 - 自身间距
+        val expected = ChatInputMetrics.QuickPanelMinWidth -
+            ChatInputMetrics.EdgePadding * 2 -
+            ChatInputMetrics.ButtonSize -
+            (ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.SegmentGap) -
+            ChatInputMetrics.ModelChipGap
+        assertEquals(expected, modelChipMaxWidth())
+        // 间距与按钮之间保持一致
+        assertEquals(ChatInputMetrics.SegmentGap, ChatInputMetrics.ModelChipGap)
+        // 内边距
+        assertEquals(2.dp, ChatInputMetrics.ModelChipHorizontalPadding)
+        assertEquals(1.dp, ChatInputMetrics.ModelChipVerticalPadding)
+    }
+
+    @Test
+    fun `special symbols raise the shared menu`() {
+        // @ 触发文件引用
+        assertEquals(MenuTrigger.FILE, menuTriggerFor("看看 @src"))
+        // / 触发快捷指令
+        assertEquals(MenuTrigger.COMMAND, menuTriggerFor("/sum"))
+        // 词中间或纯正文不触发
+        assertNull(menuTriggerFor("hello"))
+        assertNull(menuTriggerFor(""))
+        // 符号后接空格视为普通字符
+        assertNull(menuTriggerFor("@ src"))
+    }
+
+    @Test
+    fun `selecting a trigger item replaces the symbol token`() {
+        // 符号连同后面那个临时词一起被替换，而不是追加
+        assertEquals("看看 src/Main.kt", insertTriggerSelection("看看 @src", "src/Main.kt"))
+        assertEquals("/help", insertTriggerSelection("/su", "/help"))
+        assertEquals("src/Main.kt", insertTriggerSelection("@", "src/Main.kt"))
     }
 
     @Test
