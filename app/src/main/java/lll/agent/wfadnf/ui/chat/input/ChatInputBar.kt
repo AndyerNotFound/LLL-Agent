@@ -354,6 +354,16 @@ fun ChatInputBar(
     val containerDelay = if (expanding) 0 else ChatInputMetrics.ContentMorphMillis
     val contentDelay = if (expanding) ChatInputMetrics.ContainerMorphMillis else 0
 
+    // 全屏切换的瞬间要把两段式延迟清零：
+    // 否则高度先自己缩完、底边距再慢慢跟，看起来就是「先缩矮再移动」。
+    var fullscreenToggling by remember { mutableStateOf(false) }
+    LaunchedEffect(fullScreenMode) {
+        fullscreenToggling = true
+        delay((ChatInputMetrics.ContentMorphMillis * 2).toLong())
+        fullscreenToggling = false
+    }
+    val insetDelay = if (fullscreenToggling) 0 else containerDelay
+
     // 内部：输入框留白、按钮带、行间距
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
@@ -428,15 +438,6 @@ fun ChatInputBar(
     // 所以这里不再自己插值高度，只给一个确定的目标值。
     val fullscreenTargetHeight = fullscreenHeight - menuReserve
 
-    // 全屏切换的瞬间要把两段式延迟清零：
-    // 否则高度先自己缩完、底边距再慢慢跟，看起来就是「先缩矮再移动」。
-    var fullscreenToggling by remember { mutableStateOf(false) }
-    LaunchedEffect(fullScreenMode) {
-        fullscreenToggling = true
-        delay((ChatInputMetrics.ContentMorphMillis * 2).toLong())
-        fullscreenToggling = false
-    }
-    val insetDelay = if (fullscreenToggling) 0 else containerDelay
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
@@ -655,7 +656,7 @@ fun ChatInputBar(
                                 minHeight = ChatInputMetrics.ButtonSize,
                                 // 全屏态把输入框高度上限放开，让文字区吃满卡片
                                 maxHeight = if (fullScreenMode) {
-                                    cardHeight
+                                    fullscreenTargetHeight
                                 } else {
                                     ChatInputMetrics.FieldMaxHeight
                                 },
