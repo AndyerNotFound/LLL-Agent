@@ -121,16 +121,13 @@ class ChatInputBarUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         composeRule.waitForIdle()
-        // 临时诊断：把实际值放进断言消息，失败时 CI 日志里必然可见
         val panelCount = composeRule.onAllNodesWithTag(ChatInputTags.QUICK_PANEL)
             .fetchSemanticsNodes().size
         val itemCount = composeRule.onAllNodesWithTag(ChatInputTags.quickItem(0))
             .fetchSemanticsNodes().size
-        assertEquals(
-            "panel=$panelCount item=$itemCount",
-            "draft\nquick",
-            text,
-        )
+        // 临时诊断：强制失败并带上实际值
+        org.junit.Assert.fail("DIAG text=[$text] panel=$panelCount item=$itemCount")
+        assertEquals("draft\nquick", text)
 
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
         composeRule.mainClock.advanceTimeBy(800)
