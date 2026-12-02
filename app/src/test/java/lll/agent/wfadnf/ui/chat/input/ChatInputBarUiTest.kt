@@ -121,15 +121,16 @@ class ChatInputBarUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         composeRule.waitForIdle()
-        // 临时诊断：打到 stdout，CI 日志里能直接看到
-        println(
-            "QUICKDEBUG text=<" + text + ">" +
-                " panel=" + composeRule.onAllNodesWithTag(ChatInputTags.QUICK_PANEL)
-                    .fetchSemanticsNodes().size +
-                " item=" + composeRule.onAllNodesWithTag(ChatInputTags.quickItem(0))
-                    .fetchSemanticsNodes().size,
+        // 临时诊断：把实际值放进断言消息，失败时 CI 日志里必然可见
+        val panelCount = composeRule.onAllNodesWithTag(ChatInputTags.QUICK_PANEL)
+            .fetchSemanticsNodes().size
+        val itemCount = composeRule.onAllNodesWithTag(ChatInputTags.quickItem(0))
+            .fetchSemanticsNodes().size
+        assertEquals(
+            "panel=$panelCount item=$itemCount",
+            "draft\nquick",
+            text,
         )
-        assertEquals("draft\nquick", text)
 
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
         composeRule.mainClock.advanceTimeBy(800)
