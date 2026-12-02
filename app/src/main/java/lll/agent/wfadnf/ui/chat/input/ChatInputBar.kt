@@ -18,7 +18,11 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -37,10 +41,60 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import kotlinx.coroutines.delay
 import lll.agent.wfadnf.R
 
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
+
+/**
+ * 全屏按钮的独立占位。
+ *
+ * 宽度从 0 展开到 16dp（Container Transform），因此它出现或消失时
+ * 不会挤压输入框文字，也不会像插槽那样硬切。
+ * 按钮本体直径 32dp，但占位只占 16dp 宽，视觉上靠右贴边。
+ */
+@Composable
+private fun FullscreenSlot(
+    visible: Boolean,
+    onClick: () -> Unit,
+) {
+    val width by animateDpAsState(
+        targetValue = if (visible) ChatInputMetrics.FullscreenSlotWidth else 0.dp,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.FullscreenMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenSlotWidth",
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.FullscreenMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenSlotAlpha",
+    )
+
+    if (width > 0.dp) {
+        Box(
+            modifier = Modifier.width(width),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(modifier = Modifier.alpha(alpha)) {
+                ActionIconButton(
+                    onClick = onClick,
+                    modifier = Modifier.testTag(ChatInputTags.FULLSCREEN),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = stringResource(R.string.chat_input_fullscreen),
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * 从 L3Hub ChatInput 抽出的自包含输入栏。
@@ -183,6 +237,20 @@ fun ChatInputBar(
     val reservedButtonBand = ChatInputMetrics.ButtonSize * morph
     val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph
 
+    // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
+    // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
+    var fullscreenVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(expandedLayout) {
+        if (expandedLayout) {
+            // 等卡片形态过渡跑完
+            delay(ChatInputMetrics.MorphMillis.toLong())
+            fullscreenVisible = true
+        } else {
+            // 先收起按钮，再让卡片收
+            fullscreenVisible = false
+        }
+    }
+
     Surface(
         color = Color.Transparent,
         modifier = modifier.fillMaxWidth(),
@@ -223,26 +291,38 @@ fun ChatInputBar(
                     color = containerColor,
                 ) {
                     Column(modifier = Modifier.padding(style.edgePadding)) {
-                        ChatInputTextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            onSubmit = ::submit,
-                            sendOnEnter = style.sendOnEnter,
-                            onFocusChange = { fieldFocused = it },
-                            contentPadding = fieldContentPadding,
-                            placeholder = {
-                                MorphingPlaceholder(
-                                    target = if (expandedLayout) {
-                                        expandedPlaceholder
-                                    } else {
-                                        collapsedPlaceholder
-                                    },
-                                )
-                            },
-                            fullscreenWhenFocused = expandedLayout,
-                            showFullscreenAction = expandedLayout,
-                            onRequestFullscreen = { fullScreenEditing = true },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChatInputTextField(
+                                value = value,
+                                onValueChange = onValueChange,
+                                onSubmit = ::submit,
+                                sendOnEnter = style.sendOnEnter,
+                                onFocusChange = { fieldFocused = it },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = fieldContentPadding,
+                                // 收起时用按钮直径兜底，卡片才会正好 48dp，
+                                // 与按钮层的高度对齐，不会溢出 8dp。
+                                minHeight = ChatInputMetrics.ButtonSize,
+                                placeholder = {
+                                    MorphingPlaceholder(
+                                        target = if (expandedLayout) {
+                                            expandedPlaceholder
+                                        } else {
+                                            collapsedPlaceholder
+                                        },
+                                    )
+                                },
+                            )
+                            // 全屏按钮独立占位：它不参与输入框布局，宽度从 0 展开到 16dp，
+                            // 因此出现/收起都不会挤压文字，也不会硬切。
+                            FullscreenSlot(
+                                visible = fullscreenVisible,
+                                onClick = { fullScreenEditing = true },
+                            )
+                        }
                         // 展开时把按钮行的位置预留出来，收起时高度归零
                         if (fieldToBandGap > 0.dp) {
                             Spacer(Modifier.height(fieldToBandGap))

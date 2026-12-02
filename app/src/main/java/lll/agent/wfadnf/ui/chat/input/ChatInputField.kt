@@ -19,9 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -84,13 +82,10 @@ internal fun ChatInputTextField(
     placeholder: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
-    fullscreenWhenFocused: Boolean = false,
-    showFullscreenAction: Boolean = true,
-    onRequestFullscreen: () -> Unit = {},
+    /** 输入框的最小高度；收起态传按钮直径，让卡片正好落在 48dp。 */
+    minHeight: Dp = 0.dp,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val showFullscreen = showFullscreenAction &&
-        (value.isNotEmpty() || (fullscreenWhenFocused && focused))
     val fieldContentPadding = expansion?.let {
         val progress = it.progress.value
         PaddingValues(
@@ -115,7 +110,7 @@ internal fun ChatInputTextField(
         modifier = modifier
             .fillMaxWidth()
             .padding(fieldContentPadding)
-            .heightIn(max = ChatInputMetrics.FieldMaxHeight)
+            .heightIn(min = minHeight, max = ChatInputMetrics.FieldMaxHeight)
             .testTag(ChatInputTags.FIELD)
             .onFocusChanged {
                 focused = it.isFocused
@@ -152,20 +147,6 @@ internal fun ChatInputTextField(
                 if (trailingIcon != null) {
                     Spacer(Modifier.width(ChatInputMetrics.ContentGap))
                     trailingIcon()
-                }
-                if (showFullscreen) {
-                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
-                    // 用 32dp 的图标按钮，而不是 Material 的 IconButton：
-                    // 后者强制 48dp 触控尺寸，会把整行撑高，胶囊就变不回去了。
-                    ActionIconButton(
-                        onClick = onRequestFullscreen,
-                        modifier = Modifier.testTag(ChatInputTags.FULLSCREEN),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Fullscreen,
-                            contentDescription = stringResource(R.string.chat_input_fullscreen),
-                        )
-                    }
                 }
             }
         },

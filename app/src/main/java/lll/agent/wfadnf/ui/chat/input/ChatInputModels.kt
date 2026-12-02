@@ -81,6 +81,12 @@ internal object ChatInputMetrics {
     /** 形态过渡总时长：外边距、内边距、按钮行进出共用同一条曲线。 */
     const val MorphMillis = 260
 
+    /** 全屏按钮占位从 0 展开到 [FullscreenSlotWidth] 的时长。 */
+    const val FullscreenMorphMillis = 180
+
+    /** 全屏按钮占位的目标宽度。 */
+    val FullscreenSlotWidth = 16.dp
+
     /** 焦点切换时外边距过渡的时长。 */
     const val FocusTransitionMillis = MorphMillis
 

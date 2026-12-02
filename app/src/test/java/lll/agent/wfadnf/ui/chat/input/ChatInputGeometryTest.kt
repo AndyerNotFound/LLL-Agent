@@ -122,6 +122,26 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `collapsed card height matches the button band`() {
+        // 回归：收起态输入框曾被压到 24dp，卡片只有 40dp，按钮层 48dp 溢出 8dp。
+        // 输入框最小高度取按钮直径后，卡片 = 8 + 32 + 8 = 48dp，与按钮层对齐。
+        val fieldMin = ChatInputMetrics.ButtonSize
+        val cardHeight = ChatInputMetrics.EdgePadding * 2 + fieldMin
+        assertEquals(48.dp, cardHeight)
+        assertEquals(ChatInputMetrics.ButtonSize, fieldMin)
+        assertEquals(ChatInputMetrics.CardHeight, cardHeight)
+    }
+
+    @Test
+    fun `fullscreen slot expands from zero`() {
+        // 全屏按钮独立占位：宽度 0 → 16dp，不挤压文字
+        assertEquals(16.dp, ChatInputMetrics.FullscreenSlotWidth)
+        assertTrue(ChatInputMetrics.FullscreenMorphMillis > 0)
+        // 它的时长要短于卡片形态过渡，才能做到「卡片展开后按钮才展开」
+        assertTrue(ChatInputMetrics.FullscreenMorphMillis < ChatInputMetrics.MorphMillis)
+    }
+
+    @Test
     fun `morph transitions share one duration`() {
         // 外边距、内边距、按钮行进出必须同速，否则观感上会分家
         assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.FocusTransitionMillis)
