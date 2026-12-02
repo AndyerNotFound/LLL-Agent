@@ -51,7 +51,11 @@ internal object ChatInputMetrics {
 
 @Immutable
 data class ChatInputStyle(
-    val layout: ChatInputLayout = ChatInputLayout.DOUBLE,
+    /**
+     * 默认单行：卡片 8 + 16 + 8 = 32dp，16dp 按钮正好填满内容带，
+     * 与 16dp 圆角半径构成一条胶囊。双行会自然更高，按需显式选择。
+     */
+    val layout: ChatInputLayout = ChatInputLayout.SINGLE,
     /** 卡片圆角；默认 16dp，即 32dp 直径。 */
     val cornerRadius: Dp = ChatInputMetrics.CardRadius,
     /** 卡片内边距；默认 8dp，配合 16dp 按钮得到 16dp 的中心距。 */

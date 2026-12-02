@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -20,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +58,12 @@ internal fun inputTextStyle(): TextStyle = LocalTextStyle.current.copy(
     lineHeight = 16.sp,
 )
 
+/**
+ * 输入框本体。
+ *
+ * 用 [BasicTextField] 而不是 Material 的 TextField：后者自带 56dp 的最小高度和内部
+ * 装饰留白，会把这个 32dp 的胶囊顶开。这里所有尺寸都由调用方给定。
+ */
 @Composable
 internal fun ChatInputTextField(
     value: String,
@@ -85,6 +92,14 @@ internal fun ChatInputTextField(
         )
     } ?: contentPadding
     val textStyle = inputTextStyle()
+    val placeholderContent: @Composable () -> Unit = placeholder ?: {
+        Text(
+            text = stringResource(R.string.chat_input_placeholder),
+            style = textStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
 
     BasicTextField(
         value = value,
@@ -118,19 +133,19 @@ internal fun ChatInputTextField(
             ) {
                 if (leadingIcon != null) {
                     leadingIcon()
+                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (leadingIcon != null) ChatInputMetrics.ContentGap else 0.dp),
-                ) {
-                    if (value.isEmpty() && placeholder != null) {
-                        placeholder()
+                Box(modifier = Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        placeholderContent()
                     }
                     innerTextField()
                 }
                 if (showFullscreen) {
-                    IconButton(
+                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
+                    // 用 16dp 的图标按钮，而不是 Material 的 IconButton：
+                    // 后者强制 48dp 触控尺寸，会把整行撑到 48dp，胶囊就变不回去了。
+                    ActionIconButton(
                         onClick = { fullScreen = true },
                         modifier = Modifier.testTag(ChatInputTags.FULLSCREEN),
                     ) {

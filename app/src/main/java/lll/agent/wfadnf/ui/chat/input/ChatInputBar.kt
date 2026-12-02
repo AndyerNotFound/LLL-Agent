@@ -37,6 +37,7 @@ private val CollapsedContentHeight = 16.dp
  *
  * 几何按 32dp 直径的胶囊设计：圆角半径 16dp，图标按钮直径 16dp，
  * 按钮中心到卡片边缘恒为 16dp（8dp 半径 + 8dp 内边距）。
+ * 单行收起态即 8 + 16 + 8 = 32dp，16dp 按钮正好填满内容带。
  * [onSend] 收到原始文本，是否清空、排队或提交给引擎由调用方决定。
  */
 @Composable
@@ -175,9 +176,11 @@ private fun SingleLineContent(
     onLongSend: (() -> Unit)?,
 ) {
     // 文字与两组按钮同处一行，文字用权重占中间：无论收起还是折行展开，
-    // 按钮与卡片边缘的距离都不会变，不需要再靠内边距插值把文字顶上去。
+    // 按钮与卡片边缘的距离都不会变。行高由 16dp 按钮决定，收起时卡片正好 32dp。
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CollapsedContentHeight),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
