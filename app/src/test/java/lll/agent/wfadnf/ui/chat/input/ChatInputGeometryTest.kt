@@ -75,6 +75,27 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `screen inset shrinks when focused`() {
+        // 未聚焦 24dp，聚焦后展开到 8dp，差值形成容器变换
+        assertEquals(24.dp, ChatInputMetrics.RestingScreenInset)
+        assertEquals(8.dp, ChatInputMetrics.FocusedScreenInset)
+        assertTrue(ChatInputMetrics.FocusedScreenInset < ChatInputMetrics.RestingScreenInset)
+        assertEquals(16.dp, ChatInputMetrics.RestingScreenInset - ChatInputMetrics.FocusedScreenInset)
+    }
+
+    @Test
+    fun `focus transition is animated rather than instant`() {
+        assertTrue(ChatInputMetrics.FocusTransitionMillis > 0)
+    }
+
+    @Test
+    fun `focused corner stays positive after reduction`() {
+        val focused = ChatInputMetrics.CardRadius - ChatInputMetrics.FocusedCornerReduction
+        assertTrue(focused > 0.dp)
+        assertEquals(16.dp, focused)
+    }
+
+    @Test
     fun `style defaults follow the geometry contract`() {
         val style = ChatInputStyle()
         assertEquals(24.dp, style.cornerRadius)

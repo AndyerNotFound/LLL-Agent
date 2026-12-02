@@ -1,6 +1,7 @@
 package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -92,6 +93,28 @@ fun ChatInputBar(
         stringResource(R.string.chat_input_placeholder_expanded, it)
     } ?: collapsedPlaceholder
 
+    // 容器变换：未聚焦时离屏幕边缘 24dp，聚焦后展开到 8dp。
+    // 只动外边距，卡片内部的 8dp 内边距和同心圆几何都不参与，按钮到卡片边缘的距离始终不变。
+    val horizontalInset by animateDpAsState(
+        targetValue = if (fieldFocused) {
+            ChatInputMetrics.FocusedScreenInset
+        } else {
+            ChatInputMetrics.RestingScreenInset
+        },
+        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
+        label = "chatInputScreenInset",
+    )
+    // 圆角同步收缩，展开时不会因为半径大于半高而看起来像被压扁的胶囊
+    val cornerRadius by animateDpAsState(
+        targetValue = if (fieldFocused) {
+            (style.cornerRadius - ChatInputMetrics.FocusedCornerReduction).coerceAtLeast(0.dp)
+        } else {
+            style.cornerRadius
+        },
+        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
+        label = "chatInputCornerRadius",
+    )
+
     Surface(
         color = Color.Transparent,
         modifier = modifier.fillMaxWidth(),
@@ -106,14 +129,14 @@ fun ChatInputBar(
                         Modifier
                     },
                 )
-                .padding(horizontal = ChatInputMetrics.EdgePadding)
+                .padding(horizontal = horizontalInset)
                 .padding(bottom = ChatInputMetrics.EdgePadding),
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(tween(220)),
-                shape = RoundedCornerShape(style.cornerRadius),
+                shape = RoundedCornerShape(cornerRadius),
                 tonalElevation = 0.dp,
                 border = BorderStroke(
                     1.dp,
