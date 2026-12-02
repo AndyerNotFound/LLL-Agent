@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -176,11 +177,12 @@ private fun SingleLineContent(
     onLongSend: (() -> Unit)?,
 ) {
     // 文字与两组按钮同处一行，文字用权重占中间：无论收起还是折行展开，
-    // 按钮与卡片边缘的距离都不会变。行高由 16dp 按钮决定，收起时卡片正好 32dp。
+    // 按钮与卡片边缘的距离都不会变。行高至少 32dp（等于按钮直径），
+    // 折行时向下长高而不是被裁掉。
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(CollapsedContentHeight),
+            .heightIn(min = CollapsedContentHeight),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
