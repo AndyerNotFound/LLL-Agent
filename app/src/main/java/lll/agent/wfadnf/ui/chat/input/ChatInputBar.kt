@@ -183,6 +183,10 @@ fun ChatInputBar(
     running: Boolean = false,
     style: ChatInputStyle = ChatInputStyle(),
     applyWindowInsets: Boolean = true,
+    /** 「更多」面板内容，使用样式 B。 */
+    moreSheetSections: List<SheetSection> = emptyList(),
+    /** 「模型选择」面板内容，使用样式 C。 */
+    modelSheetSections: List<SheetSection> = emptyList(),
     /** 任意 sheet 里选中一项。 */
     onSheetSelect: (SheetOption) -> Unit = {},
     onModelClick: () -> Unit = {},
