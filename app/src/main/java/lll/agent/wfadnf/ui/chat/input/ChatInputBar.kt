@@ -153,6 +153,12 @@ fun ChatInputBar(
     triggerItems: List<InputMenuItem> = emptyList(),
     /** 模型按钮上显示的思考强度，如「深度思考」。 */
     thinkingLabel: String? = null,
+    /** 插话：运行中追加一句，不打断当前回合。 */
+    onInterject: () -> Unit = {},
+    /** 录音：语音输入入口。 */
+    onRecord: () -> Unit = {},
+    /** 录音进行中，按钮保持 Toggle 态。 */
+    recording: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -389,10 +395,10 @@ fun ChatInputBar(
                     items = menuItems,
                     cardHeight = cardHeightForPanel,
                     availableAboveCard = availableAboveCard,
-                    onSelect = { item, replace ->
+                    onSelect = { item ->
                         when (activeMenu) {
                             MenuState.Quick -> onValueChange(
-                                if (replace) item.subtitle else appendQuickMessage(value, item.subtitle),
+                                appendQuickMessage(value, item.subtitle),
                             )
 
                             MenuState.Trigger -> onValueChange(insertTriggerSelection(value, item.title))
@@ -496,32 +502,49 @@ fun ChatInputBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    // 左侧：更多 → 模型选择
+                    ButtonGroup {
+                        MoreButton(
+                            onClick = onMoreClick,
+                            slot = slotForIndex(0, 2),
+                        )
+                        ModelChipButton(
+                            label = modelChipLabel,
+                            expanded = expandedLayout,
+                            onClick = onModelClick,
+                            slot = slotForIndex(1, 2),
+                        )
+                    }
+                    // 右侧：快捷消息 → 插话 → 录音 → 发送
+                    // 发送禁用时会收起，可见数量随之变化，槽位必须重算，
+                    // 否则组尾会漏出内小圆，破坏「外大圆内小圆」。
+                    val sendVisible = action != PrimaryAction.DISABLED
+                    val rightVisibleCount = if (sendVisible) 4 else 3
                     ButtonGroup {
                         QuickMessageButton(
                             onClick = {
                                 triggerMenuDismissed = true
                                 quickMenuExpanded = !quickMenuExpanded
                             },
-                            slot = ButtonSlot.START,
+                            slot = slotForIndex(0, rightVisibleCount),
                             expanded = quickMenuExpanded,
                         )
-                        MoreButton(onClick = onMoreClick, slot = ButtonSlot.END)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ModelChipButton(
-                            label = modelChipLabel,
-                            expanded = expandedLayout,
-                            onClick = onModelClick,
+                        InterjectButton(
+                            onClick = onInterject,
+                            slot = slotForIndex(1, rightVisibleCount),
+                            enabled = true,
                         )
-                        Spacer(Modifier.width(ChatInputMetrics.ModelChipGap))
-                        ButtonGroup {
-                            SendButton(
-                                action = action,
-                                onClick = ::submit,
-                                onLongClick = longSendAction,
-                                slot = ButtonSlot.START,
-                            )
-                        }
+                        RecordButton(
+                            onClick = onRecord,
+                            slot = slotForIndex(2, rightVisibleCount),
+                            recording = recording,
+                        )
+                        SendButton(
+                            action = action,
+                            onClick = ::submit,
+                            onLongClick = longSendAction,
+                            slot = slotForIndex(3, rightVisibleCount),
+                        )
                     }
                 }
             }

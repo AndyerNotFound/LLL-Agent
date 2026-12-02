@@ -35,13 +35,17 @@ internal enum class MenuState { None, Quick, Trigger }
 /**
  * 把选中的候选项写回输入框。
  *
- * 触发符号连同它后面的临时词一起被替换掉：`帮我看 @src` 里选完 `src/Main.kt`
- * 之后应当变成 `帮我看 src/Main.kt`，而不是把候选名追加到末尾。
+ * 保留触发符号本身：`帮我看 @src` 里选完 `src/Main.kt` 之后
+ * 应当变成 `帮我看 @src/Main.kt`，而不是把 `@` 一起吃掉。
+ * 只替换掉符号后面那段临时词。
  */
 internal fun insertTriggerSelection(text: String, selection: String): String {
     val tokenStart = text.indexOfLast { it.isWhitespace() } + 1
     val head = text.substring(0, tokenStart)
-    return head + selection
+    val token = text.substring(tokenStart)
+    // token 形如 @src 或 /su，保留首字符（触发符号）
+    val symbol = token.firstOrNull()?.takeIf { ch -> MenuTrigger.entries.any { it.symbol == ch } }
+    return if (symbol == null) head + selection else head + symbol + selection
 }
 
 /**
@@ -376,6 +380,8 @@ internal object ChatInputTags {
     const val EDIT_CLOSE = "chat_edit_close"
     const val EDIT_PANEL = "chat_edit_panel"
     const val MODEL_BUTTON = "chat_model_button"
+    const val RECORD = "chat_record_button"
+    const val INTERJECT = "chat_interject_button"
     const val FULLSCREEN = "chat_fullscreen_button"
     const val FULLSCREEN_EDITOR = "chat_fullscreen_editor"
     const val FULLSCREEN_DONE = "chat_fullscreen_done"

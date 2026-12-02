@@ -2,9 +2,8 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,7 +46,7 @@ internal fun InputMenuPanel(
     items: List<InputMenuItem>,
     cardHeight: Dp,
     availableAboveCard: Dp,
-    onSelect: (InputMenuItem, Boolean) -> Unit,
+    onSelect: (InputMenuItem) -> Unit,
     modifier: Modifier = Modifier,
     tag: String = ChatInputTags.QUICK_PANEL,
 ) {
@@ -104,8 +103,7 @@ internal fun InputMenuPanel(
                     InputMenuItemButton(
                         index = index,
                         item = item,
-                        onClick = { onSelect(item, false) },
-                        onLongClick = { onSelect(item, true) },
+                        onClick = { onSelect(item) },
                     )
                 }
             }
@@ -122,13 +120,11 @@ internal fun InputMenuPanel(
  * - 右边距与下边距都等于主标题距边缘的距离，即 14dp；
  * - 高度 = 14 + 16 + 2 + 12 + 14 = 58dp。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InputMenuItemButton(
     index: Int,
     item: InputMenuItem,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(quickItemRadius())
     val inset = ChatInputMetrics.QuickItemTitleInset
@@ -139,7 +135,7 @@ private fun InputMenuItemButton(
             .testTag(ChatInputTags.quickItem(index))
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
             .padding(
                 start = inset,
                 top = inset,
@@ -152,6 +148,9 @@ private fun InputMenuItemButton(
             text = item.title,
             modifier = Modifier.widthIn(max = quickItemTextMaxWidth()),
             fontSize = ChatInputMetrics.QuickItemTitleSize,
+            // 行高必须显式压到字号：16sp 默认行高约 19dp，
+            // 两行加起来会超过 58dp 的按钮高度，副标题会被裁掉。
+            lineHeight = ChatInputMetrics.QuickItemTitleSize,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -163,6 +162,7 @@ private fun InputMenuItemButton(
                 .padding(start = ChatInputMetrics.QuickItemSubtitleIndent)
                 .widthIn(max = quickItemSubtitleMaxWidth()),
             fontSize = ChatInputMetrics.QuickItemSubtitleSize,
+            lineHeight = ChatInputMetrics.QuickItemSubtitleSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

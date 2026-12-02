@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
@@ -76,6 +79,9 @@ internal enum class ButtonSlot {
  * 拼接样式：外缘用 [ChatInputMetrics.ButtonRadius]，
  * 朝向相邻按钮的角收窄到 [ChatInputMetrics.SegmentInnerRadius]。
  *
+ * 这是「外大圆内小圆」：组内只有两端朝外的角是完整圆角，
+ * 中间所有相邻面都收窄，拼起来才像一整颗胶囊。
+ *
  * [pressProgress] 从 0 到 1 时，所有角一起插值到外圆角，
  * 按下时按钮会“弹圆”一点。
  */
@@ -99,6 +105,19 @@ internal fun segmentShape(slot: ButtonSlot, pressProgress: Float = 0f): Shape {
             bottomEnd = outer,
         )
     }
+}
+
+/**
+ * 按组内实际可见的按钮重算槽位。
+ *
+ * 发送按钮禁用时会收起，此时它不再是组尾，最后一个可见按钮
+ * 必须从 MIDDLE 变成 END，否则右侧会漏出一个内小圆，破坏外形。
+ */
+internal fun slotForIndex(index: Int, visibleCount: Int): ButtonSlot = when {
+    visibleCount <= 1 -> ButtonSlot.SINGLE
+    index <= 0 -> ButtonSlot.START
+    index >= visibleCount - 1 -> ButtonSlot.END
+    else -> ButtonSlot.MIDDLE
 }
 
 /**
@@ -236,9 +255,9 @@ internal fun MoreButton(
 /**
  * 模型选择按钮。
  *
- * 收起态只是一个圆；输入框展开时通过容器变换插值拉长成一条胶囊，
- * 显示「思考强度 + 当前模型」。宽度上限按卡片最窄时测算，
- * 屏幕变宽不会无限拉长，超长内容省略号截断。
+ * 收起态是一颗圆，只显示模型图标；展开时图标位置不动，
+ * 后面的文本以容器变换插值从图标右侧「滚」出来。
+ * 宽度上限按卡片最窄时测算，屏幕变宽不会无限拉长，超长内容省略号截断。
  */
 @Composable
 internal fun ModelChipButton(
@@ -246,9 +265,9 @@ internal fun ModelChipButton(
     expanded: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
 ) {
     val maxWidth = modelChipMaxWidth()
-    // 收起时保留按钮直径，展开时插值到上限
     val width by animateDpAsState(
         targetValue = if (expanded) maxWidth else ChatInputMetrics.ButtonSize,
         animationSpec = tween(
@@ -257,37 +276,57 @@ internal fun ModelChipButton(
         ),
         label = "modelChipWidth",
     )
-    // 文字同步淡入，避免宽度还没起来就先露出半个字
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
+    // 文本以裁剪方式滚出：容器变宽时才露出，避免提前压瘦图标
+    val labelWidth by animateDpAsState(
+        targetValue = if (expanded) maxWidth - ChatInputMetrics.ButtonSize else 0.dp,
         animationSpec = tween(
             durationMillis = ChatInputMetrics.MorphMillis,
             easing = ChatInputExpandEasing,
         ),
-        label = "modelChipAlpha",
+        label = "modelChipLabelWidth",
     )
 
-    Box(
+    Row(
         modifier = modifier
             .height(ChatInputMetrics.ButtonSize)
-            .widthIn(max = maxWidth)
             .width(width)
-            .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
+            .clip(segmentShape(slot))
             .background(standardButtonColor())
             .clickable(onClick = onClick)
             .testTag(ChatInputTags.MODEL_BUTTON),
-        contentAlignment = Alignment.CenterStart,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 图标固定占一颗圆的宽度，展开时位置不动
         Box(
-            modifier = Modifier.padding(
-                horizontal = ChatInputMetrics.ModelChipHorizontalPadding,
-                vertical = ChatInputMetrics.ModelChipVerticalPadding,
-            ),
+            modifier = Modifier.size(ChatInputMetrics.ButtonSize),
+            contentAlignment = Alignment.Center,
         ) {
-            if (labelAlpha > 0f) {
+            Box(
+                modifier = Modifier.size(ChatInputMetrics.IconSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = stringResource(R.string.model_list_select_model),
+                )
+            }
+        }
+        // 文本区随宽度展开，超出即被裁掉，形成滚动回显
+        Box(
+            modifier = Modifier
+                .widthIn(max = maxWidth - ChatInputMetrics.ButtonSize)
+                .width(labelWidth)
+                .clipToBounds(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (labelWidth > 0.dp) {
                 Text(
                     text = label,
-                    modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+                    modifier = Modifier.padding(
+                        end = ChatInputMetrics.ModelChipHorizontalPadding,
+                        top = ChatInputMetrics.ModelChipVerticalPadding,
+                        bottom = ChatInputMetrics.ModelChipVerticalPadding,
+                    ),
                     fontSize = MaterialTheme.typography.labelSmall.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -295,6 +334,56 @@ internal fun ModelChipButton(
                 )
             }
         }
+    }
+}
+
+/** 插话：在助手输出过程中追加一句，不打断当前回合。 */
+@Composable
+internal fun InterjectButton(
+    onClick: () -> Unit,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
+    enabled: Boolean = true,
+) {
+    ActionIconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(ChatInputTags.INTERJECT),
+        slot = slot,
+        enabled = enabled,
+        contentColor = if (enabled) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.ChatBubbleOutline,
+            contentDescription = stringResource(R.string.interject),
+        )
+    }
+}
+
+/** 录音：语音输入入口。 */
+@Composable
+internal fun RecordButton(
+    onClick: () -> Unit,
+    slot: ButtonSlot = ButtonSlot.SINGLE,
+    recording: Boolean = false,
+) {
+    ActionIconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(ChatInputTags.RECORD),
+        slot = slot,
+        toggled = recording,
+        contentColor = if (recording) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Mic,
+            contentDescription = stringResource(R.string.record),
+        )
     }
 }
 
@@ -363,21 +452,48 @@ internal fun SendButton(
         label = "sendPressIconScale",
     )
 
+    // 禁用态不是把自己压暗，而是从布局里收掉：
+    // 宽度归零，两侧按钮随之被推开/收拢，形成容器变换。
+    val visible = action != PrimaryAction.DISABLED
+    val width by animateDpAsState(
+        targetValue = if (visible) ChatInputMetrics.ButtonSize else 0.dp,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sendWidth",
+    )
+
+    if (width <= 0.dp) return
+
     Box(
         modifier = Modifier
-            .size(ChatInputMetrics.ButtonSize)
-            .testTag(ChatInputTags.SEND)
-            .clip(segmentShape(slot, cornerProgress))
-            .background(container)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = ripple(color = contentColor),
-                enabled = action != PrimaryAction.DISABLED,
-                onClick = onClick,
-                onLongClick = onLongClick.takeIf { action == PrimaryAction.SEND },
-            ),
+            .height(ChatInputMetrics.ButtonSize)
+            .width(width)
+            .clipToBounds()
+            .testTag(ChatInputTags.SEND),
         contentAlignment = Alignment.Center,
     ) {
+        Box(
+            modifier = Modifier
+                .size(ChatInputMetrics.ButtonSize)
+                .graphicsLayer {
+                    // 宽度还没长开时按比例缩，保持正圆不被压扁
+                    val fraction = (width / ChatInputMetrics.ButtonSize).coerceIn(0f, 1f)
+                    scaleX = fraction
+                    scaleY = fraction
+                }
+                .clip(segmentShape(slot, cornerProgress))
+                .background(container)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(color = contentColor),
+                    enabled = visible,
+                    onClick = onClick,
+                    onLongClick = onLongClick.takeIf { action == PrimaryAction.SEND },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
         Box(
             modifier = Modifier
                 .size(ChatInputMetrics.IconSize)
@@ -418,6 +534,7 @@ internal fun SendButton(
                     )
                 }
             }
+    }
         }
     }
 }

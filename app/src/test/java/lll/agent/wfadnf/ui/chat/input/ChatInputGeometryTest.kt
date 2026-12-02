@@ -299,11 +299,58 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `selecting a trigger item replaces the symbol token`() {
-        // 符号连同后面那个临时词一起被替换，而不是追加
-        assertEquals("看看 src/Main.kt", insertTriggerSelection("看看 @src", "src/Main.kt"))
+    fun `selecting a trigger item keeps the symbol`() {
+        // 回填时保留触发符号，只替换符号后面那段临时词
+        assertEquals("看看 @src/Main.kt", insertTriggerSelection("看看 @src", "src/Main.kt"))
         assertEquals("/help", insertTriggerSelection("/su", "/help"))
-        assertEquals("src/Main.kt", insertTriggerSelection("@", "src/Main.kt"))
+        assertEquals("@src/Main.kt", insertTriggerSelection("@", "src/Main.kt"))
+    }
+
+    @Test
+    fun `group slots recompute as visible buttons change`() {
+        // 四个按钮时：首尾是外圆，中间两个内圆
+        assertEquals(ButtonSlot.START, slotForIndex(0, 4))
+        assertEquals(ButtonSlot.MIDDLE, slotForIndex(1, 4))
+        assertEquals(ButtonSlot.MIDDLE, slotForIndex(2, 4))
+        assertEquals(ButtonSlot.END, slotForIndex(3, 4))
+        // 发送收起后只剩三个：录音必须补成组尾，否则右边会漏出内小圆
+        assertEquals(ButtonSlot.START, slotForIndex(0, 3))
+        assertEquals(ButtonSlot.MIDDLE, slotForIndex(1, 3))
+        assertEquals(ButtonSlot.END, slotForIndex(2, 3))
+        // 只剩一个时是完整圆
+        assertEquals(ButtonSlot.SINGLE, slotForIndex(0, 1))
+    }
+
+    @Test
+    fun `group outer corners are big and inner corners are small`() {
+        // 外大圆内小圆：组首左侧完整半径，右侧收窄；组尾相反
+        val start = RoundedCornerShape(
+            topStart = ChatInputMetrics.ButtonRadius,
+            bottomStart = ChatInputMetrics.ButtonRadius,
+            topEnd = ChatInputMetrics.SegmentInnerRadius,
+            bottomEnd = ChatInputMetrics.SegmentInnerRadius,
+        )
+        val end = RoundedCornerShape(
+            topStart = ChatInputMetrics.SegmentInnerRadius,
+            bottomStart = ChatInputMetrics.SegmentInnerRadius,
+            topEnd = ChatInputMetrics.ButtonRadius,
+            bottomEnd = ChatInputMetrics.ButtonRadius,
+        )
+        assertEquals(start, segmentShape(ButtonSlot.START))
+        assertEquals(end, segmentShape(ButtonSlot.END))
+        assertTrue(ChatInputMetrics.SegmentInnerRadius < ChatInputMetrics.ButtonRadius)
+    }
+
+    @Test
+    fun `menu items fit two lines without clipping`() {
+        // 行高必须显式压到字号，否则 16sp 默认行高会把副标题挤出 58dp
+        assertEquals(
+            ChatInputMetrics.QuickItemTitleInset * 2 +
+                ChatInputMetrics.QuickItemTitleSize.value +
+                ChatInputMetrics.QuickItemSubtitleGap.value +
+                ChatInputMetrics.QuickItemSubtitleSize.value,
+            ChatInputMetrics.QuickItemHeight.value,
+        )
     }
 
     @Test

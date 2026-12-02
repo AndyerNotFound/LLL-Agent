@@ -7,14 +7,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import lll.agent.wfadnf.ui.theme.LllAgentTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -101,7 +99,7 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun quickMessageShortClickAppendsAndLongClickReplaces() {
+    fun quickMessageClickAppends() {
         // 初始就带文字：卡片一开始处于展开态，点快捷消息不会因为
         // 「文本从空变非空」而改变输入栏布局，面板坐标保持稳定。
         var text by mutableStateOf("draft")
@@ -114,21 +112,14 @@ class ChatInputBarUiTest {
             )
         }
 
-        // 面板是卡片式展开：高度从 0 长到 256dp，动画没跑完时选项高度仍是 0，
+        // 面板是卡片式展开：高度从 0 长到 512dp，动画没跑完时选项高度仍是 0，
         // 点上去没有命中区域。这里先等动画播完再点。
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
-        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.mainClock.advanceTimeBy(900)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         composeRule.waitForIdle()
         assertEquals("draft\nquick", text)
-
-        composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
-        composeRule.mainClock.advanceTimeBy(800)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performTouchInput { longClick() }
-        composeRule.waitForIdle()
-        assertEquals("quick", text)
     }
 
     @Test
