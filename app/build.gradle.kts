@@ -57,6 +57,11 @@ android {
         unitTests {
             // Robolectric 需要读取合并后的资源，才能解析字符串和主题
             isIncludeAndroidResources = true
+            all {
+                it.testLogging {
+                    events("passed", "failed", "skipped")
+                }
+            }
         }
     }
 
