@@ -2,6 +2,7 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -159,13 +160,25 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `quick item radius is concentric but capped by its height`() {
-        // 同心圆给出 24 - 8 = 16dp，但按钮只有 24dp 高，半径不能超过一半
-        assertEquals(24.dp, ChatInputMetrics.QuickItemHeight)
-        assertEquals(12.dp, ChatInputMetrics.QuickItemHeight / 2)
-        assertEquals(12.dp, quickItemRadius())
-        // 必须小于等于高度一半，否则会被裁成半圆
+    fun `quick item height fits two lines and keeps concentric radius`() {
+        // 高度 = 上 14 + 标题 16 + 间距 2 + 副标题 12 + 下 14 = 58dp
+        assertEquals(58.dp, ChatInputMetrics.QuickItemHeight)
+        // 按钮高了以后高度不再是约束，同心圆半径 16dp 可以完整应用
+        assertEquals(16.dp, quickItemRadius())
         assertTrue(quickItemRadius() <= ChatInputMetrics.QuickItemHeight / 2)
+    }
+
+    @Test
+    fun `quick item text geometry follows the spec`() {
+        // 主标题：圆角圆心 16dp 再左上各 2dp
+        assertEquals(16.dp, quickItemRadius())
+        assertEquals(14.dp, ChatInputMetrics.QuickItemTitleInset)
+        // 字号
+        assertEquals(16.sp, ChatInputMetrics.QuickItemTitleSize)
+        assertEquals(12.sp, ChatInputMetrics.QuickItemSubtitleSize)
+        // 副标题相对主标题的间距与缩进
+        assertEquals(2.dp, ChatInputMetrics.QuickItemSubtitleGap)
+        assertEquals(4.dp, ChatInputMetrics.QuickItemSubtitleIndent)
     }
 
     @Test
@@ -180,7 +193,7 @@ class ChatInputGeometryTest {
         // 面板与输入栏卡片等宽，不再让出侧边距；
         // 圆角与卡片一致，才是同一块卡片的延续
         assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.CardRadius)
-        assertEquals(24.dp, ChatInputMetrics.QuickItemHeight)
+        assertEquals(58.dp, ChatInputMetrics.QuickItemHeight)
     }
 
     @Test

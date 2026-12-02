@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** 输入栏唯一需要知道的快捷消息结构；助手和引导业务不进入这一层。 */
 @Immutable
@@ -142,8 +143,23 @@ internal object ChatInputMetrics {
     /** 滚动列表的左右与底部外边距。 */
     val QuickPanelListPadding = 8.dp
 
-    /** 快捷选项按钮高度。 */
-    val QuickItemHeight = 24.dp
+    /** 快捷选项按钮高度；容纳 16sp 主标题与 12sp 副标题两行。 */
+    val QuickItemHeight = 58.dp
+
+    /** 主标题距按钮边缘的距离：圆角圆心再向左上 2dp。 */
+    val QuickItemTitleInset: Dp = CardRadius - QuickPanelListPadding - 2.dp
+
+    /** 主标题字号。 */
+    val QuickItemTitleSize = 16.sp
+
+    /** 副标题字号。 */
+    val QuickItemSubtitleSize = 12.sp
+
+    /** 副标题与主标题之间的上边距。 */
+    val QuickItemSubtitleGap = 2.dp
+
+    /** 副标题相对主标题铅垂线的右移距离。 */
+    val QuickItemSubtitleIndent = 4.dp
 
     /** 快捷选项按钮之间的间距。 */
     val QuickItemGap = 4.dp
@@ -214,8 +230,8 @@ internal fun quickPanelScrollTop(): Dp =
 /**
  * 快捷选项按钮的圆角：与面板同心圆，再按按钮高度收敛。
  *
- * 同心圆给出 24 − 8 = 16dp，但按钮只有 24dp 高，
- * 半径超过高度一半就会被裁成半圆，因此上限取 [ChatInputMetrics.QuickItemHeight] / 2。
+ * 同心圆给出 24 − 8 = 16dp；按钮高 58dp 时高度不再是约束，
+ * 因此实际半径就是 16dp。高度若降到 32dp 以下才会被高度截断。
  */
 internal fun quickItemRadius(): Dp = concentricInnerRadius(
     ChatInputMetrics.CardRadius,

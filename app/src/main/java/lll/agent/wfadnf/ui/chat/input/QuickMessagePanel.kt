@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
 /**
@@ -115,6 +115,8 @@ internal fun QuickMessagePanel(
                 itemsIndexed(quickMessages) { index, quickMessage ->
                     QuickMessageItem(
                         index = index,
+                        title = quickMessage.title,
+                        subtitle = quickMessage.content,
                         onClick = { onSelect(quickMessage, false) },
                         onLongClick = { onSelect(quickMessage, true) },
                     )
@@ -125,19 +127,26 @@ internal fun QuickMessagePanel(
 }
 
 /**
- * 快捷选项按钮：高度固定 [ChatInputMetrics.QuickItemHeight]，圆角按同心圆推导。
+ * 快捷选项按钮：主标题 16sp + 副标题 12sp 两行。
  *
- * 文案用占位符，避免真实内容把 24dp 的行高撑开。
+ * 几何全部由规格推导：
+ * - 主标题左上角对齐圆角圆心（半径 16dp）后再左上各偏移 2dp，即 14dp；
+ * - 副标题在主标题下方 2dp，左边缘相对主标题右移 4dp；
+ * - 右边距与下边距都等于主标题距边缘的距离，即 14dp；
+ * - 高度 = 14 + 16 + 2 + 12 + 14 = 58dp。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickMessageItem(
     index: Int,
+    title: String,
+    subtitle: String,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(quickItemRadius())
-    Box(
+    val inset = ChatInputMetrics.QuickItemTitleInset
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(ChatInputMetrics.QuickItemHeight)
@@ -145,12 +154,26 @@ private fun QuickMessageItem(
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.CenterStart,
+            .padding(
+                start = inset,
+                top = inset,
+                end = inset,
+                bottom = inset,
+            ),
+        verticalArrangement = Arrangement.Top,
     ) {
         Text(
-            text = stringResource(R.string.quick_message_item_placeholder, index + 1),
-            style = MaterialTheme.typography.labelMedium,
+            text = title,
+            fontSize = ChatInputMetrics.QuickItemTitleSize,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(ChatInputMetrics.QuickItemSubtitleGap))
+        Text(
+            text = subtitle,
+            modifier = Modifier.padding(start = ChatInputMetrics.QuickItemSubtitleIndent),
+            fontSize = ChatInputMetrics.QuickItemSubtitleSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

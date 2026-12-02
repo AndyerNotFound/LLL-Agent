@@ -37,9 +37,16 @@ fun AgentHomeScreen() {
     var running by rememberSaveable { mutableStateOf(false) }
     var lastSent by rememberSaveable { mutableStateOf("") }
 
+    // 演示数据：条数与长文案都要够，才能看到滚动区在标题下方被裁掉的效果
     val quickMessages = listOf(
         QuickMessage("总结", "帮我把上面的内容总结成三点。"),
         QuickMessage("翻译", "把这段翻译成英文。"),
+        QuickMessage("润色语气", "把这段话改得更正式一些，同时保留原来的意思。"),
+        QuickMessage("列待办", "从这段对话里提炼出可以执行的待办事项。"),
+        QuickMessage("找风险", "指出这个方案里可能出问题的地方。"),
+        QuickMessage("写测试", "为刚才那段逻辑补充单元测试，覆盖边界情况。"),
+        QuickMessage("解释代码", "逐行说明这段代码做了什么，以及为什么这么写。"),
+        QuickMessage("起名字", "给这个函数起一个更准确的名字，并说明理由。"),
     )
 
     Surface(
