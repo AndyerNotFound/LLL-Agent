@@ -356,6 +356,14 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `fullscreen card insets keep clear of the status bar`() {
+        // 四周 8dp；顶部还要额外让出状态栏
+        assertEquals(8.dp, ChatInputMetrics.FullscreenInset)
+        // 唤起选单时让出的空间上限
+        assertEquals(256.dp, ChatInputMetrics.FullscreenMenuReserve)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)

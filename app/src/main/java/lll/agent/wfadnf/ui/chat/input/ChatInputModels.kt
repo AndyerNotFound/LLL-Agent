@@ -159,6 +159,12 @@ internal object ChatInputMetrics {
     /** 全屏按钮占位的目标宽度：与按钮直径一致，保证圆形不被压扁。 */
     val FullscreenSlotWidth: Dp = ButtonSize
 
+    /** 全屏态下卡片四周的边距；顶部还要额外让出状态栏。 */
+    val FullscreenInset = 8.dp
+
+    /** 全屏态下为选单卡片让出的最大高度。 */
+    val FullscreenMenuReserve = 256.dp
+
     /**
      * 输入框在展开态额外抬高的距离。
      *
@@ -383,8 +389,6 @@ internal object ChatInputTags {
     const val RECORD = "chat_record_button"
     const val INTERJECT = "chat_interject_button"
     const val FULLSCREEN = "chat_fullscreen_button"
-    const val FULLSCREEN_EDITOR = "chat_fullscreen_editor"
-    const val FULLSCREEN_DONE = "chat_fullscreen_done"
 
     fun quickItem(index: Int): String = "chat_quick_message_$index"
 }

@@ -1,31 +1,20 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,8 +33,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import lll.agent.wfadnf.R
 
 /** 输入文字的排版：16sp / 24sp 行高，落在 32dp 的内容带里居中。 */
@@ -84,6 +70,8 @@ internal fun ChatInputTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
     /** 输入框的最小高度；收起态传按钮直径，让卡片正好落在 48dp。 */
     minHeight: Dp = 0.dp,
+    /** 输入框最大高度；全屏态需要放开这个上限。 */
+    maxHeight: Dp = ChatInputMetrics.FieldMaxHeight,
 ) {
     var focused by remember { mutableStateOf(false) }
     val fieldContentPadding = expansion?.let {
@@ -110,7 +98,7 @@ internal fun ChatInputTextField(
         modifier = modifier
             .fillMaxWidth()
             .padding(fieldContentPadding)
-            .heightIn(min = minHeight, max = ChatInputMetrics.FieldMaxHeight)
+            .heightIn(min = minHeight, max = maxHeight)
             .testTag(ChatInputTags.FIELD)
             .onFocusChanged {
                 focused = it.isFocused
@@ -151,84 +139,4 @@ internal fun ChatInputTextField(
             }
         },
     )
-}
-
-@Composable
-private fun inputFieldColors() = TextFieldDefaults.colors(
-    focusedIndicatorColor = Color.Transparent,
-    unfocusedIndicatorColor = Color.Transparent,
-    disabledIndicatorColor = Color.Transparent,
-    focusedContainerColor = Color.Transparent,
-    unfocusedContainerColor = Color.Transparent,
-    disabledContainerColor = Color.Transparent,
-)
-
-@Composable
-internal fun FullScreenEditor(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onDone: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDone,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .imePadding(),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 800.dp)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(
-                    topStart = ChatInputMetrics.CardRadius,
-                    topEnd = ChatInputMetrics.CardRadius,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = onDone,
-                            modifier = Modifier.testTag(ChatInputTags.FULLSCREEN_DONE),
-                        ) {
-                            Text(stringResource(R.string.chat_page_save))
-                        }
-                    }
-                    TextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(ChatInputTags.FULLSCREEN_EDITOR),
-                        placeholder = {
-                            Text(stringResource(R.string.chat_input_placeholder))
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
-                        minLines = 1,
-                        maxLines = Int.MAX_VALUE,
-                        shape = RoundedCornerShape(ChatInputMetrics.CardRadius),
-                        colors = inputFieldColors(),
-                    )
-                }
-            }
-        }
-    }
 }

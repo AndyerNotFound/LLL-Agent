@@ -123,26 +123,38 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun fullScreenEditorEditsTheSameText() {
+    fun fullscreenButtonTogglesTheSameCard() {
         var text by mutableStateOf("draft")
         composeRule.setContent {
             TestInput(text, { text = it }, {})
         }
 
-        // 全屏按钮的时序：卡片展开后延迟 MorphMillis 才出现，
-        // 因此这里要等它真正进入组合，而不是等一次 idle。
+        // 全屏态顶部让出状态栏、四周 8dp，卡片高度明显大于收起态
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag(ChatInputTags.FULLSCREEN)
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        val collapsedHeight = composeRule.onNodeWithTag(ChatInputTags.FIELD)
+            .fetchSemanticsNode().size.height
+
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN).performClick()
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).assertExists()
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).performTextClearance()
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).performTextInput("expanded")
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_DONE).performClick()
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(900)
         composeRule.waitForIdle()
-        assertEquals("expanded", text)
+
+        // 同一个输入框实例仍在，文字没有丢
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
+        assertEquals("draft", text)
+        // 卡片被拉高：输入框可获得的高度随之变大
+        val fullscreenHeight = composeRule.onNodeWithTag(ChatInputTags.FIELD)
+            .fetchSemanticsNode().size.height
+        assertTrue(fullscreenHeight >= collapsedHeight)
+
+        // 再点一次退出全屏，回到原形态
+        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN).performClick()
+        composeRule.mainClock.advanceTimeBy(900)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).assertExists()
+        assertEquals("draft", text)
     }
 
     @Test

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,15 +57,17 @@ import lll.agent.wfadnf.R
 /** 收起态内容带高度：等于按钮直径，卡片即 8 + 32 + 8 = 48dp。 */
 private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
 /**
- * 全屏按钮的独立占位。
+ * 全屏按钮。
  *
- * 占位宽度从 0 展开到 32dp（Container Transform），因此它出现或消失时
- * 不会挤压输入框文字。内部按钮固定 32dp，保持正圆，不被压缩。
+ * 图标在「进入全屏 / 退出全屏」之间纵向滚动切换，
+ * 与发送按钮的图标过渡保持同一套节奏。
  */
 @Composable
 private fun FullscreenSlot(
     visible: Boolean,
+    expanded: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val width by animateDpAsState(
         targetValue = if (visible) ChatInputMetrics.FullscreenSlotWidth else 0.dp,
@@ -85,7 +88,7 @@ private fun FullscreenSlot(
     if (width > 0.dp) {
         // 占位负责宽度动画，按钮自身尺寸固定，圆形不会被压扁
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .width(width)
                 .height(ChatInputMetrics.ButtonSize),
             contentAlignment = Alignment.CenterEnd,
@@ -95,15 +98,46 @@ private fun FullscreenSlot(
                     onClick = onClick,
                     modifier = Modifier.testTag(ChatInputTags.FULLSCREEN),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = stringResource(R.string.chat_input_fullscreen),
-                    )
+                    AnimatedContent(
+                        targetState = expanded,
+                        transitionSpec = {
+                            (slideInVertically(
+                                animationSpec = tween(
+                                    ChatInputMetrics.FullscreenMorphMillis,
+                                    easing = ChatInputExpandEasing,
+                                ),
+                                initialOffsetY = { it },
+                            ) + fadeIn()) togetherWith (slideOutVertically(
+                                animationSpec = tween(
+                                    ChatInputMetrics.FullscreenMorphMillis,
+                                    easing = ChatInputExpandEasing,
+                                ),
+                                targetOffsetY = { -it },
+                            ) + fadeOut())
+                        },
+                        label = "fullscreenIcon",
+                    ) { isExpanded ->
+                        Icon(
+                            imageVector = if (isExpanded) {
+                                Icons.Rounded.CloseFullscreen
+                            } else {
+                                Icons.Rounded.Fullscreen
+                            },
+                            contentDescription = stringResource(
+                                if (isExpanded) {
+                                    R.string.chat_input_exit_fullscreen
+                                } else {
+                                    R.string.chat_input_fullscreen
+                                },
+                            ),
+                        )
+                    }
                 }
             }
         }
     }
 }
+
 /**
  * 从 L3Hub ChatInput 抽出的自包含输入栏。
  *
@@ -233,7 +267,7 @@ fun ChatInputBar(
     val hasContent = value.isNotEmpty()
     val expandedLayout = keyboardVisible || hasContent || keyboardHoldExpanded
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
-    var fullScreenEditing by remember { mutableStateOf(false) }
+    var fullScreenMode by remember { mutableStateOf(false) }
     // 快捷消息菜单的展开状态提到这里：
     // 一是菜单按钮要在展开期间保持 Toggle 态，二是点击它不能收起键盘，
     // 否则菜单一开、键盘一收，卡片会立刻切回收起形态。
@@ -270,10 +304,11 @@ fun ChatInputBar(
         label = "chatInputMorph",
     )
     val horizontalInset by animateDpAsState(
-        targetValue = if (expandedLayout) {
-            ChatInputMetrics.FocusedScreenInset
-        } else {
-            ChatInputMetrics.RestingScreenInset
+        targetValue = when {
+            // 全屏态四周统一 8dp
+            fullScreenMode -> ChatInputMetrics.FullscreenInset
+            expandedLayout -> ChatInputMetrics.FocusedScreenInset
+            else -> ChatInputMetrics.RestingScreenInset
         },
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputScreenInset",
@@ -281,10 +316,10 @@ fun ChatInputBar(
     // 底边距只看键盘，不看是否展开：
     // 有内容但键盘收起时，卡片同样距屏幕底边 24dp，不会贴到底部。
     val bottomInset by animateDpAsState(
-        targetValue = if (keyboardVisible) {
-            ChatInputMetrics.FocusedBottomInset
-        } else {
-            ChatInputMetrics.RestingBottomInset
+        targetValue = when {
+            fullScreenMode -> ChatInputMetrics.FullscreenInset
+            keyboardVisible -> ChatInputMetrics.FocusedBottomInset
+            else -> ChatInputMetrics.RestingBottomInset
         },
         animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputBottomInset",
@@ -300,6 +335,27 @@ fun ChatInputBar(
         screenHeight - statusBarHeight - ChatInputMetrics.StatusBarGap -
             bottomInset - ChatInputMetrics.CardHeight
         ).coerceAtLeast(0.dp)
+
+    // 全屏态：卡片四周 8dp，顶部额外让出状态栏。
+    // 高度由屏幕高度推导，因此这一步是真正的容器变换，不是换一个页面。
+    val fullscreenTopInset = statusBarHeight + ChatInputMetrics.FullscreenInset
+    val fullscreenHeight = (
+        screenHeight - fullscreenTopInset - ChatInputMetrics.FullscreenInset
+        ).coerceAtLeast(ChatInputMetrics.CardHeight)
+    // 唤起选单卡片时让出空间，最多 256dp，与普通展开用同一套高度动画
+    val menuReserve = if (activeMenu != MenuState.None) {
+        minOf(ChatInputMetrics.FullscreenMenuReserve, fullscreenHeight / 2)
+    } else {
+        0.dp
+    }
+    val fullscreenCardHeight by animateDpAsState(
+        targetValue = fullscreenHeight - menuReserve,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenCardHeight",
+    )
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
     // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
@@ -331,8 +387,7 @@ fun ChatInputBar(
     // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
     var fullscreenVisible by remember { mutableStateOf(false) }
     LaunchedEffect(expandedLayout) {
-        if (expandedLayout) {
-            // 等卡片形态过渡跑完
+        if (expandedLayout) {            // 等卡片形态过渡跑完
             delay(ChatInputMetrics.MorphMillis.toLong())
             fullscreenVisible = true
         } else {
@@ -379,7 +434,15 @@ fun ChatInputBar(
                         },
                     )
                     .padding(horizontal = horizontalInset)
-                    .padding(bottom = bottomInset),
+                    .padding(bottom = bottomInset)
+                    // 全屏态顶部额外让出状态栏，卡片不会顶到状态栏下面
+                    .then(
+                        if (fullScreenMode) {
+                            Modifier.padding(top = fullscreenTopInset)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
             Box(
                 modifier = Modifier
@@ -428,10 +491,19 @@ fun ChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         // 与面板一起贴底：面板在上、卡片在下，
-                        // 卡片自然盖住面板下部，露出高度就是 256dp。
+                        // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
+                        // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
+                        // 不再是另一个界面。
+                        .then(
+                            if (fullScreenMode) {
+                                Modifier.height(fullscreenCardHeight)
+                            } else {
+                                Modifier
+                            },
+                        )
                         // 把卡片实际高度回写给面板：面板底边对齐卡片底边，
-                        // 减去这段高度后，露在卡片上方的那截才正好是 256dp。
+                        // 减去这段高度后，露在卡片上方的那截才正好是目标高度。
                         .onSizeChanged { cardHeightForPanel = with(density) { it.height.toDp() } },
                     shape = RoundedCornerShape(style.cornerRadius),
                     tonalElevation = 0.dp,
@@ -441,6 +513,7 @@ fun ChatInputBar(
                     ),
                     color = containerColor,
                 ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .padding(style.edgePadding)
@@ -465,6 +538,12 @@ fun ChatInputBar(
                                 // 收起时用按钮直径兜底，卡片才会正好 48dp，
                                 // 与按钮层的高度对齐，不会溢出 8dp。
                                 minHeight = ChatInputMetrics.ButtonSize,
+                                // 全屏态把输入框高度上限放开，让文字区吃满卡片
+                                maxHeight = if (fullScreenMode) {
+                                    fullscreenCardHeight
+                                } else {
+                                    ChatInputMetrics.FieldMaxHeight
+                                },
                                 placeholder = {
                                     MorphingPlaceholder(
                                         target = if (expandedLayout) {
@@ -475,20 +554,31 @@ fun ChatInputBar(
                                     )
                                 },
                             )
-                            // 全屏按钮独立占位：它不参与输入框布局，宽度从 0 展开到 32dp，
-                            // 因此出现/收起都不会挤压文字，也不会硬切。
-                            FullscreenSlot(
-                                visible = fullscreenVisible,
-                                onClick = { fullScreenEditing = true },
-                            )
                         }
                         // 展开时把按钮行的位置预留出来，收起时高度归零
                         if (fieldToBandGap > 0.dp) {
                             Spacer(Modifier.height(fieldToBandGap))
                         }
-                        Spacer(Modifier.height(reservedButtonBand))
+                        // 全屏态让底部按钮行也贴到卡片底部，因此剩余空间用 weight 吃掉
+                        if (fullScreenMode) {
+                            Spacer(Modifier.weight(1f))
+                        } else {
+                            Spacer(Modifier.height(reservedButtonBand))
+                        }
                     }
+                    }
+
+                    // 全屏按钮：贴在卡片顶部，边距与底部按钮到卡片的边距一致
+                    FullscreenSlot(
+                        visible = fullscreenVisible,
+                        expanded = fullScreenMode,
+                        onClick = { fullScreenMode = !fullScreenMode },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(style.edgePadding),
+                    )
                 }
+
                 // ── 图层二：按钮 ──────────────────────────────────────────
                 // 常驻图层，只跟随卡片下行。卡片展开/收起不会重建这些按钮，
                 // 因此它们在屏幕上的位置始终不变。
@@ -552,11 +642,4 @@ fun ChatInputBar(
         }
     }
 
-    if (fullScreenEditing) {
-        FullScreenEditor(
-            value = value,
-            onValueChange = onValueChange,
-            onDone = { fullScreenEditing = false },
-        )
-    }
 }
