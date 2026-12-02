@@ -210,6 +210,16 @@ internal object ChatInputMetrics {
     const val RecordRevealMillis = 260
 
     /**
+     * 形态切换拆成两段：容器先动，内部组件后展开。
+     * 收起时顺序反过来 —— 内部先合拢，容器再移动。
+     */
+    const val ContainerMorphMillis = 180
+    const val ContentMorphMillis = 180
+
+    /** sheet 拉起时，输入栏与 sheet 顶部之间保留的距离。 */
+    val SheetLiftGap = 8.dp
+
+    /**
      * 输入框在展开态额外抬高的距离。
      *
      * 输入框下边缘原本贴着按钮行顶部，视觉上偏挤；抬高 4dp 后呼吸感更好。

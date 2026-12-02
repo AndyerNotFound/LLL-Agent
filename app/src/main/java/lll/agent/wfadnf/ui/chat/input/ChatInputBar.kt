@@ -55,7 +55,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -287,6 +286,20 @@ fun ChatInputBar(
 
     // 当前打开的 sheet 来源；按来源挑不同样式
     var sheetKind by remember { mutableStateOf(SheetKind.None) }
+    // sheet 的实际高度由它自己回写；输入栏据此上移，两者不会互相挡
+    var sheetHeight by remember { mutableStateOf(0.dp) }
+    val sheetLift by animateDpAsState(
+        targetValue = if (sheetKind != SheetKind.None) {
+            sheetHeight + ChatInputMetrics.SheetLiftGap
+        } else {
+            0.dp
+        },
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.SheetMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "sheetLift",
+    )
 
     // 全屏态既没有内容、也失去了焦点 —— 说明用户已经不想再写了。
     // 这时自动退回收起形态，避免停在空白大卡片上。
@@ -325,11 +338,21 @@ fun ChatInputBar(
         append(modelName.orEmpty())
     }
 
-    // 卡片层的容器变换进度：0 = 收起胶囊，1 = 展开卡片
+    // 形态切换拆成两段，顺序是「容器先动、内部后展开」：
+    //   展开：先移动整条输入栏，再展开内部组件
+    //   收起：内部组件先合拢，整条输入栏再移动
+    // 两段同时跑的话，卡片缩小的过程中按钮还在原来的相对位置上，
+    // 会短暂跑到卡片外面去。
+    val expanding = expandedLayout
+    val containerDelay = if (expanding) 0 else ChatInputMetrics.ContentMorphMillis
+    val contentDelay = if (expanding) ChatInputMetrics.ContainerMorphMillis else 0
+
+    // 内部：输入框留白、按钮带、行间距
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
         animationSpec = tween(
-            durationMillis = ChatInputMetrics.MorphMillis,
+            durationMillis = ChatInputMetrics.ContentMorphMillis,
+            delayMillis = contentDelay,
             easing = ChatInputExpandEasing,
         ),
         label = "chatInputMorph",
@@ -341,7 +364,11 @@ fun ChatInputBar(
             expandedLayout -> ChatInputMetrics.FocusedScreenInset
             else -> ChatInputMetrics.RestingScreenInset
         },
-        animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.ContainerMorphMillis,
+            delayMillis = containerDelay,
+            easing = ChatInputExpandEasing,
+        ),
         label = "chatInputScreenInset",
     )
     // 底边距只看键盘，不看是否展开：
@@ -352,7 +379,11 @@ fun ChatInputBar(
             keyboardVisible -> ChatInputMetrics.FocusedBottomInset
             else -> ChatInputMetrics.RestingBottomInset
         },
-        animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.ContainerMorphMillis,
+            delayMillis = containerDelay,
+            easing = ChatInputExpandEasing,
+        ),
         label = "chatInputBottomInset",
     )
 
@@ -396,7 +427,7 @@ fun ChatInputBar(
     val fullscreenCardHeight by animateDpAsState(
         targetValue = fullscreenHeight - menuReserve,
         animationSpec = tween(
-            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+            durationMillis = ChatInputMetrics.ContainerMorphMillis,
             easing = ChatInputExpandEasing,
         ),
         label = "fullscreenCardHeight",
@@ -420,14 +451,6 @@ fun ChatInputBar(
     // 输入框下边缘以按钮行为基准，再抬高 4dp
     val fieldToBandGap = ChatInputMetrics.FieldToActionsGap * morph +
         ChatInputMetrics.ExpandedFieldLift * morph
-    // 卡片高度不再写死：由内容撑开，再用贴底对齐让「长高」发生在顶边。
-    // 写死高度会让折行的输入框从底部溢出并被裁切，看起来是向下长高。
-    //
-    // 形态切换时的高度平滑；内容自身的长高由 wrapContentHeight 直接跟随。
-    val morphSpec = tween<IntSize>(
-        durationMillis = ChatInputMetrics.HeightThrottleMillis,
-        easing = ChatInputExpandEasing,
-    )
     // 全屏按钮的时序：卡片完全展开后才出现，收起时先消失。
     // 用一个带延迟的独立状态，避免和卡片形态过渡同时发生而显得拥挤。
     var fullscreenVisible by remember { mutableStateOf(false) }
@@ -461,35 +484,6 @@ fun ChatInputBar(
             )
         }
 
-        // ── 通用样式 A ────────────────────────────────────────────────
-        // 盖在整条输入栏之上：点外部、点关闭按钮都能收起。
-        // 面板本身禁用滑动关闭，避免和输入栏的上下手势打架。
-        // 按来源挑样式：更多 → B，模型选择 → C，其余走 A。
-        // 样式只是几何规格，内容由各自的 sections 决定。
-        val activeSheet = when (sheetKind) {
-            SheetKind.More -> SheetStyleB
-            SheetKind.Model -> SheetStyleC
-            SheetKind.None -> SheetStyleA
-        }
-        val activeSections = when (sheetKind) {
-            SheetKind.More -> moreSheetSections
-            SheetKind.Model -> modelSheetSections
-            SheetKind.None -> emptyList()
-        }
-        if (activeSections.isNotEmpty()) {
-            SheetStyleA(
-                visible = sheetKind != SheetKind.None,
-                sections = activeSections,
-                maxHeight = sheetMaxHeight,
-                style = activeSheet,
-                onDismiss = { sheetKind = SheetKind.None },
-                onSelect = { option ->
-                    sheetKind = SheetKind.None
-                    onSheetSelect(option)
-                },
-            )
-        }
-
         Surface(
             color = Color.Transparent,
             modifier = Modifier
@@ -509,6 +503,8 @@ fun ChatInputBar(
                     )
                     .padding(horizontal = horizontalInset)
                     .padding(bottom = bottomInset)
+                    // sheet 拉起时整条输入栏上移到 sheet 上方 8dp
+                    .padding(bottom = sheetLift)
                     // 全屏态顶部额外让出状态栏。
                     // 必须走动画：否则切换瞬间整条输入栏会向下跳一下。
                     .padding(top = fullscreenTopPadding),
@@ -562,12 +558,10 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 高度动画统一放在卡片这一层：条件高度加进来时由它插值，
-                        // 内容始终贴顶，不会出现「内容先跳一下」。
-                        .animateContentSize(
-                            animationSpec = morphSpec,
-                            alignment = Alignment.TopCenter,
-                        )
+                        // 卡片高度不再单独做一套动画：
+                        // 内部留白与按钮带本身已经是插值结果，
+                        // 再叠一层 animateContentSize 会出现两套节奏，
+                        // 卡片外框与按钮的位置对不上，按钮像是被挤到卡片外。
                         // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
                         // 不再是另一个界面。
                         .then(
@@ -635,6 +629,13 @@ fun ChatInputBar(
                                     )
                                 },
                             )
+                            // 全屏按钮放在内容流里（输入行末尾），
+                            // 因此它天生贴在卡片顶部，卡片长高时一起走。
+                            FullscreenSlot(
+                                visible = fullscreenVisible,
+                                expanded = fullScreenMode,
+                                onClick = { fullScreenMode = !fullScreenMode },
+                            )
                         }
                         // 展开时把按钮行的位置预留出来，收起时高度归零
                         if (fieldToBandGap > 0.dp) {
@@ -649,15 +650,6 @@ fun ChatInputBar(
                     }
                     }
 
-                    // 全屏按钮：贴在卡片顶部，边距与底部按钮到卡片的边距一致
-                    FullscreenSlot(
-                        visible = fullscreenVisible,
-                        expanded = fullScreenMode,
-                        onClick = { fullScreenMode = !fullScreenMode },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(style.edgePadding),
-                    )
                 }
 
                 // ── 图层二：按钮 ──────────────────────────────────────────
@@ -739,6 +731,35 @@ fun ChatInputBar(
             }
             }
         }
-    }
 
+        // ── 通用样式 A ────────────────────────────────────────────────
+        // 盖在整条输入栏之上：点外部、点关闭按钮都能收起。
+        // 面板本身禁用滑动关闭，避免和输入栏的上下手势打架。
+        // 按来源挑样式：更多 → B，模型选择 → C，其余走 A。
+        // 样式只是几何规格，内容由各自的 sections 决定。
+        val activeSheet = when (sheetKind) {
+            SheetKind.More -> SheetStyleB
+            SheetKind.Model -> SheetStyleC
+            SheetKind.None -> SheetStyleA
+        }
+        val activeSections = when (sheetKind) {
+            SheetKind.More -> moreSheetSections
+            SheetKind.Model -> modelSheetSections
+            SheetKind.None -> emptyList()
+        }
+        if (activeSections.isNotEmpty()) {
+            SheetStyleA(
+                visible = sheetKind != SheetKind.None,
+                sections = activeSections,
+                maxHeight = sheetMaxHeight,
+                style = activeSheet,
+                onHeightChange = { sheetHeight = it },
+                onDismiss = { sheetKind = SheetKind.None },
+                onSelect = { option ->
+                    sheetKind = SheetKind.None
+                    onSheetSelect(option)
+                },
+            )
+        }
+    }
 }

@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -93,8 +95,11 @@ internal fun SheetStyleA(
     modifier: Modifier = Modifier,
     maxHeight: Dp = Dp.Unspecified,
     style: SheetSpec = SheetStyleA,
+    /** 把实际高度回写出去，输入栏据此让位。 */
+    onHeightChange: (Dp) -> Unit = {},
     tag: String = ChatInputTags.SHEET,
 ) {
+    val density = LocalDensity.current
     val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = tween(
@@ -127,6 +132,9 @@ internal fun SheetStyleA(
                 .graphicsLayer {
                     // 只做位移，不做缩放：位移更容易和输入栏的节奏对齐
                     translationY = (1f - progress) * size.height
+                }
+                .onSizeChanged {
+                    onHeightChange(with(density) { it.height.toDp() })
                 }
                 .testTag(tag),
             shape = RoundedCornerShape(style.radius),

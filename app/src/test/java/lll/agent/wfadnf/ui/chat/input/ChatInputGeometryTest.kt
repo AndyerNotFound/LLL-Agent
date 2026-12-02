@@ -418,6 +418,19 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `morph is staged container first then content`() {
+        // 两段等长：容器先动、内容后展开；收起时顺序自动反过来
+        assertEquals(180, ChatInputMetrics.ContainerMorphMillis)
+        assertEquals(180, ChatInputMetrics.ContentMorphMillis)
+    }
+
+    @Test
+    fun `sheet lifts the bar above itself`() {
+        // 输入栏上移的量 = sheet 高度 + 8dp，两者不重叠
+        assertEquals(8.dp, ChatInputMetrics.SheetLiftGap)
+    }
+
+    @Test
     fun `segments keep 2dp gap and 4dp inner corners`() {
         // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
         assertEquals(2.dp, ChatInputMetrics.SegmentGap)
