@@ -24,12 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
@@ -67,7 +64,6 @@ internal fun QuickMessagePanel(
     // 完整高度 = 卡片上方 256dp + 被卡片盖住的那一段
     val fullHeight = quickPanelHeight(cardHeight)
     val panelHeight = fullHeight * progress
-    val cardHeightPx = with(LocalDensity.current) { cardHeight.roundToPx() }
 
     // 宽度与输入框对齐：卡片内边距 + 展开态输入框内边距 + 侧边留白
     val sideInset = ChatInputMetrics.EdgePadding +
@@ -81,17 +77,7 @@ internal fun QuickMessagePanel(
             .padding(horizontal = sideInset)
             .height(panelHeight)
             .clipToBounds()
-            .testTag(ChatInputTags.QUICK_PANEL)
-            // 关键：上报 0 高度，让面板浮在卡片上方而不改变输入栏布局；
-            // 底边对齐卡片底边，于是多出来的部分全部长在卡片之上。
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(
-                    constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                )
-                layout(placeable.width, 0) {
-                    placeable.place(0, cardHeightPx - placeable.height)
-                }
-            },
+            .testTag(ChatInputTags.QUICK_PANEL),
         shape = RoundedCornerShape(ChatInputMetrics.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {

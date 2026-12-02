@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -318,7 +319,8 @@ fun ChatInputBar(
             ) {
                 // ── 图层零：快捷消息面板 ──────────────────────────────────
                 // 底边与卡片底边对齐，卡片盖住下面那一段，露出的正好是 256dp。
-                // 面板自己上报 0 高度，不会把输入栏撑高。
+                // 用 align(BottomCenter) + 负 offset 向上延伸：
+                // 面板不改变 Box 尺寸，卡片仍贴底，按钮位置不受影响。
                 QuickMessagePanel(
                     expanded = quickMenuExpanded,
                     quickMessages = quickMessages,
@@ -333,6 +335,10 @@ fun ChatInputBar(
                         )
                         quickMenuExpanded = false
                     },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        // 面板总高减去卡片高度 = 露在卡片上方的 256dp
+                        .offset(y = -(quickPanelHeight(cardHeightForPanel) - cardHeightForPanel)),
                 )
 
                 // ── 图层一：卡片 ──────────────────────────────────────────
