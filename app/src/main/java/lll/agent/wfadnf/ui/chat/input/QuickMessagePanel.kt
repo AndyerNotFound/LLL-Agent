@@ -8,7 +8,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -65,16 +64,10 @@ internal fun QuickMessagePanel(
     val fullHeight = quickPanelHeight(cardHeight)
     val panelHeight = fullHeight * progress
 
-    // 宽度与输入框对齐：卡片内边距 + 展开态输入框内边距 + 侧边留白
-    val sideInset = ChatInputMetrics.EdgePadding +
-        ChatInputMetrics.ExpandedFieldInset +
-        ChatInputMetrics.FieldSideInset
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            // 先让出左右边距，再限制高度，最后裁剪；顺序错了宽度会被吃掉
-            .padding(horizontal = sideInset)
+            // 与输入栏卡片等宽：不再让出侧边距
             .height(panelHeight)
             .clipToBounds()
             .testTag(ChatInputTags.QUICK_PANEL),
@@ -82,7 +75,7 @@ internal fun QuickMessagePanel(
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 标题：左上角落在卡片圆角的圆心上
+            // 标题：左上角先对齐卡片圆角圆心，再向左上各偏移 2dp
             Box(
                 modifier = Modifier
                     .padding(
@@ -122,7 +115,6 @@ internal fun QuickMessagePanel(
                 itemsIndexed(quickMessages) { index, quickMessage ->
                     QuickMessageItem(
                         index = index,
-                        quickMessage = quickMessage,
                         onClick = { onSelect(quickMessage, false) },
                         onLongClick = { onSelect(quickMessage, true) },
                     )
@@ -133,47 +125,35 @@ internal fun QuickMessagePanel(
 }
 
 /**
- * 快捷选项按钮：主标题 + 副标题。
+ * 快捷选项按钮：高度固定 [ChatInputMetrics.QuickItemHeight]，圆角按同心圆推导。
  *
- * 高度固定 24dp，圆角按同心圆推导后再被高度收敛，
- * 避免半径超过一半被裁成半圆。
+ * 文案用占位符，避免真实内容把 24dp 的行高撑开。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickMessageItem(
     index: Int,
-    quickMessage: QuickMessage,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(quickItemRadius())
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(ChatInputMetrics.QuickItemHeight)
             .testTag(ChatInputTags.quickItem(index))
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        verticalAlignment = Alignment.CenterVertically,
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = quickMessage.title,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = quickMessage.content,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = stringResource(R.string.quick_message_item_placeholder, index + 1),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

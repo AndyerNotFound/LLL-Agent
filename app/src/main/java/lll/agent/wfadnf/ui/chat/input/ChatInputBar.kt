@@ -5,6 +5,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -291,24 +294,43 @@ fun ChatInputBar(
     // 面板需要知道卡片当前的实际高度：它的底边和卡片底边对齐，
     // 只有减去卡片高度，露在卡片上方的那段才正好是 256dp。
     var cardHeightForPanel by remember { mutableStateOf(ChatInputMetrics.CardHeight) }
-    Surface(
-        color = Color.Transparent,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(
+
+    // 根容器撑满可用空间：面板展开时才能在其余区域铺一层遮罩，
+    // 点空白处关闭面板。收起时这层 Box 透明且不接收事件，不影响布局。
+    Box(modifier = modifier.fillMaxSize()) {
+        if (quickMenuExpanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 不显示涟漪，只负责接住点击
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { quickMenuExpanded = false }
+                    .testTag(ChatInputTags.QUICK_PANEL_SCRIM),
+            )
+        }
+
+        Surface(
+            color = Color.Transparent,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (applyWindowInsets) {
-                        // 用动画后的高度代替 imePadding()，键盘收起也走同一段过渡
-                        Modifier.padding(bottom = windowBottomInset)
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(horizontal = horizontalInset)
-                .padding(bottom = bottomInset),
+                .align(Alignment.BottomCenter),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (applyWindowInsets) {
+                            // 用动画后的高度代替 imePadding()，键盘收起也走同一段过渡
+                            Modifier.padding(bottom = windowBottomInset)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = horizontalInset)
+                    .padding(bottom = bottomInset),
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -439,8 +461,10 @@ fun ChatInputBar(
                     }
                 }
             }
+            }
         }
     }
+
     if (fullScreenEditing) {
         FullScreenEditor(
             value = value,

@@ -133,8 +133,8 @@ internal object ChatInputMetrics {
     /** 面板标题「快捷消息」的高度。 */
     val QuickPanelTitleHeight = 16.dp
 
-    /** 标题左上角距面板左上角的偏移：落在卡片圆角的圆心上。 */
-    val QuickPanelTitleInset: Dp = CardRadius
+    /** 标题左上角距面板左上角的偏移：落在卡片圆角圆心后再左上各 2dp。 */
+    val QuickPanelTitleInset: Dp = CardRadius - 2.dp
 
     /** 标题下边缘到滚动区上边缘的间距。 */
     val QuickPanelTitleGap = 8.dp
@@ -228,6 +228,7 @@ internal object ChatInputTags {
     const val MORE = "chat_more_button"
     const val QUICK = "chat_quick_message_button"
     const val QUICK_PANEL = "chat_quick_message_panel"
+    const val QUICK_PANEL_SCRIM = "chat_quick_message_scrim"
     const val MODEL_BUTTON = "chat_model_button"
     const val FULLSCREEN = "chat_fullscreen_button"
     const val FULLSCREEN_EDITOR = "chat_fullscreen_editor"

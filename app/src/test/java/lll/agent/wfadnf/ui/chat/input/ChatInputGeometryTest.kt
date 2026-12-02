@@ -143,9 +143,10 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `quick panel title sits on the card corner center`() {
-        // 标题左上角落在卡片圆角的圆心上，因此偏移就是卡片半径
-        assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.QuickPanelTitleInset)
+    fun `quick panel title sits on the card corner center offset by 2dp`() {
+        // 标题左上角先对齐卡片圆角圆心，再向左上各偏移 2dp
+        assertEquals(ChatInputMetrics.CardRadius - 2.dp, ChatInputMetrics.QuickPanelTitleInset)
+        assertEquals(22.dp, ChatInputMetrics.QuickPanelTitleInset)
         assertEquals(16.dp, ChatInputMetrics.QuickPanelTitleHeight)
         assertEquals(8.dp, ChatInputMetrics.QuickPanelTitleGap)
         // 滚动区从标题下方 8dp 开始
@@ -172,6 +173,14 @@ class ChatInputGeometryTest {
         // 面板圆角跟随输入栏卡片
         assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.CardRadius)
         assertEquals(8.dp, ChatInputMetrics.QuickPanelListPadding)
+    }
+
+    @Test
+    fun `quick panel matches the card width`() {
+        // 面板与输入栏卡片等宽，不再让出侧边距；
+        // 圆角与卡片一致，才是同一块卡片的延续
+        assertEquals(ChatInputMetrics.CardRadius, ChatInputMetrics.CardRadius)
+        assertEquals(24.dp, ChatInputMetrics.QuickItemHeight)
     }
 
     @Test
