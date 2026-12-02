@@ -76,10 +76,10 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `segments keep 8dp gap and 2dp inner corners`() {
-        // 拼接样式：每个按钮独立铺底，之间留 8dp；朝内的角收窄到 2dp
-        assertEquals(8.dp, ChatInputMetrics.SegmentGap)
-        assertEquals(2.dp, ChatInputMetrics.SegmentInnerRadius)
+    fun `segments keep 2dp gap and 4dp inner corners`() {
+        // 拼接样式：每个按钮独立铺底，之间留 2dp；朝内的角收窄到 4dp
+        assertEquals(2.dp, ChatInputMetrics.SegmentGap)
+        assertEquals(4.dp, ChatInputMetrics.SegmentInnerRadius)
         assertTrue(ChatInputMetrics.SegmentInnerRadius < ChatInputMetrics.ButtonRadius)
     }
 

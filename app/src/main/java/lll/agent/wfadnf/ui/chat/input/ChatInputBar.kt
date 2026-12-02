@@ -231,7 +231,9 @@ fun ChatInputBar(
 
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
-    val buttonBandWidth = ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.ContentGap
+    // 收起态要给两侧按钮让出宽度：两个按钮 + 组内间距（不是 ContentGap，
+    // 否则按 8dp 算会多留 6dp 空白）
+    val buttonBandWidth = ChatInputMetrics.ButtonSize * 2 + ChatInputMetrics.SegmentGap
     val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph)
     val fieldTopPadding = ChatInputMetrics.ExpandedFieldInset * morph
     val fieldContentPadding = PaddingValues(
