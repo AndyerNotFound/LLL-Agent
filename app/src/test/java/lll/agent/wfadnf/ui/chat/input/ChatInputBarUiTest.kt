@@ -127,6 +127,10 @@ class ChatInputBarUiTest {
             TestInput(text, { text = it }, {})
         }
 
+        // 全屏按钮只在展开态且输入框有焦点时出现；Robolectric 里键盘不会真的弹起，
+        // 所以这里显式请求焦点，而不是等 IME。
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN).performClick()
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).assertExists()
         composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN_EDITOR).performTextClearance()
