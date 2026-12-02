@@ -24,3 +24,11 @@ jobs:
 
       - name: Run unit and Compose UI tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Show test failure details
+        if: failure()
+        run: |
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            echo "=== $f ==="
+            sed -n '/<failure/,/<\/failure>/p' "$f" | head -40
+          done
