@@ -403,18 +403,26 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `right slots follow the visible order`() {
-        // 全部可见：收发各就各位
-        val all = listOf(RightSlot.Quick, RightSlot.Interject, RightSlot.Record, RightSlot.Send)
-        assertEquals(ButtonSlot.START, slotForIndex(all.indexOf(RightSlot.Quick), all.size))
-        assertEquals(ButtonSlot.END, slotForIndex(all.indexOf(RightSlot.Send), all.size))
-        // 录音隐藏后，发送仍应是组尾，插话变成中间
-        val noRecord = listOf(RightSlot.Quick, RightSlot.Interject, RightSlot.Send)
-        assertEquals(ButtonSlot.MIDDLE, slotForIndex(noRecord.indexOf(RightSlot.Interject), noRecord.size))
-        assertEquals(ButtonSlot.END, slotForIndex(noRecord.indexOf(RightSlot.Send), noRecord.size))
-        // 只剩快捷消息与插话时，插话补成组尾
-        val onlyTwo = listOf(RightSlot.Quick, RightSlot.Interject)
-        assertEquals(ButtonSlot.END, slotForIndex(onlyTwo.indexOf(RightSlot.Interject), onlyTwo.size))
+    fun `right group corners follow visible progress`() {
+        // 四个都可见：首尾是外缘，中间两个不是
+        val all = listOf(1f, 1f, 1f, 1f)
+        assertEquals(1f to 0f, cornersAt(all, 0))
+        assertEquals(0f to 0f, cornersAt(all, 1))
+        assertEquals(0f to 0f, cornersAt(all, 2))
+        assertEquals(0f to 1f, cornersAt(all, 3))
+
+        // 录音收起：插话的右侧仍未到外缘（发送还在）
+        val noRecord = listOf(1f, 1f, 0f, 1f)
+        assertEquals(0f to 0f, cornersAt(noRecord, 1))
+
+        // 录音与发送都收起：插话才成为组尾
+        val onlyTwo = listOf(1f, 1f, 0f, 0f)
+        assertEquals(0f to 1f, cornersAt(onlyTwo, 1))
+
+        // 收起途中系数是连续值，不会一步跳到 1
+        val mid = listOf(1f, 1f, 0f, 0.5f)
+        val (_, end) = cornersAt(mid, 1)
+        assertTrue(end > 0f && end < 1f)
     }
 
     @Test
@@ -568,4 +576,11 @@ class ChatInputGeometryTest {
         assertEquals(24.dp, style.cornerRadius)
         assertEquals(8.dp, style.edgePadding)
     }
+
+    /** 按可见进度算出组内某个位置两端的外缘系数。 */
+    private fun cornersAt(progress: List<Float>, index: Int): Pair<Float, Float> =
+        outerEdgeFactors(
+            before = progress.take(index),
+            after = progress.drop(index + 1),
+        )
 }

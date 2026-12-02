@@ -454,9 +454,6 @@ internal object ChatInputTags {
 /** 当前打开的 sheet 来源。多套样式按用途区分，同一时刻只开一个。 */
 internal enum class SheetKind { None, More, Model }
 
-/** 右侧按钮组的成员，用于按可见顺序分配槽位。 */
-internal enum class RightSlot { Quick, Interject, Record, Send }
-
 /**
  * 一套 sheet 的几何规格。
  *

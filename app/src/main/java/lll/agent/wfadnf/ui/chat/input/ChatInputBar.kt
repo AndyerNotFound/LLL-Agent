@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -558,10 +559,17 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 卡片高度不再单独做一套动画：
-                        // 内部留白与按钮带本身已经是插值结果，
-                        // 再叠一层 animateContentSize 会出现两套节奏，
-                        // 卡片外框与按钮的位置对不上，按钮像是被挤到卡片外。
+                        // 卡片的容器变换：高度变化走插值，而不是瞬间跳到位。
+                        // 时长与延迟必须和内部 morph 完全一致，
+                        // 否则外框和按钮会错拍，按钮看起来被挤出卡片。
+                        .animateContentSize(
+                            animationSpec = tween<IntSize>(
+                                durationMillis = ChatInputMetrics.ContentMorphMillis,
+                                delayMillis = contentDelay,
+                                easing = ChatInputExpandEasing,
+                            ),
+                            alignment = Alignment.TopCenter,
+                        )
                         // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
                         // 不再是另一个界面。
                         .then(
@@ -686,45 +694,56 @@ fun ChatInputBar(
                         )
                     }
                     // 右侧：快捷消息 → 插话 → 录音 → 发送
-                    // 录音和发送都可能隐藏（ASR 未配置、输入为空），
-                    // 槽位必须按「当前真正可见的顺序」算，
-                    // 否则组尾会漏出内小圆，破坏「外大圆内小圆」。
-                    val rightOrder = buildList {
-                        add(RightSlot.Quick)
-                        add(RightSlot.Interject)
-                        if (asrConfigured) add(RightSlot.Record)
-                        if (action != PrimaryAction.DISABLED) add(RightSlot.Send)
-                    }
-                    fun slotOf(target: RightSlot): ButtonSlot =
-                        slotForIndex(rightOrder.indexOf(target), rightOrder.size)
+                    // 录音和发送都可能隐藏（ASR 未配置、输入为空）。
+                    // 不能按「谁可见」直接切槽位，那样组尾转移的一瞬间
+                    // 圆角会从内圆角硬跳成外圆角。
+                    // 这里改成按可见**进度**连续计算外缘系数：
+                    // 某一侧全部收起时系数才到 1，收起过程中是插值。
+                    val sendProgress = if (action != PrimaryAction.DISABLED) 1f else 0f
+                    val recordProgress = if (asrConfigured) 1f else 0f
+                    // 每个位置左侧 / 右侧的兄弟可见进度
+                    val progressAt = listOf(1f, 1f, recordProgress, sendProgress)
+
+                    fun cornersOf(index: Int): Pair<Float, Float> = outerEdgeFactors(
+                        before = progressAt.take(index),
+                        after = progressAt.drop(index + 1),
+                    )
 
                     ButtonGroup {
+                        val quickCorners = cornersOf(0)
                         QuickMessageButton(
                             onClick = {
                                 triggerMenuDismissed = true
                                 quickMenuExpanded = !quickMenuExpanded
                             },
-                            slot = slotOf(RightSlot.Quick),
+                            outerStart = quickCorners.first,
+                            outerEnd = quickCorners.second,
                             expanded = quickMenuExpanded,
                         )
+                        val interjectCorners = cornersOf(1)
                         InterjectButton(
                             onClick = onInterject,
-                            slot = slotOf(RightSlot.Interject),
+                            outerStart = interjectCorners.first,
+                            outerEnd = interjectCorners.second,
                             // 插话只在助手运行中有意义
                             enabled = running,
                         )
+                        val recordCorners = cornersOf(2)
                         RecordButton(
                             onStartRecording = onStartRecording,
                             onStopRecording = onStopRecording,
-                            slot = slotOf(RightSlot.Record),
+                            outerStart = recordCorners.first,
+                            outerEnd = recordCorners.second,
                             recording = recording,
                             asrConfigured = asrConfigured,
                         )
+                        val sendCorners = cornersOf(3)
                         SendButton(
                             action = action,
                             onClick = ::submit,
                             onLongClick = longSendAction,
-                            slot = slotOf(RightSlot.Send),
+                            outerStart = sendCorners.first,
+                            outerEnd = sendCorners.second,
                         )
                     }
                 }

@@ -77,6 +77,40 @@ internal enum class ButtonSlot {
     END,
 }
 
+/** 组内每个位置对应的外侧圆角系数：1 = 外圆角，0 = 内圆角。 */
+internal fun ButtonSlot.outerStart(): Float = when (this) {
+    ButtonSlot.SINGLE, ButtonSlot.START -> 1f
+    else -> 0f
+}
+
+internal fun ButtonSlot.outerEnd(): Float = when (this) {
+    ButtonSlot.SINGLE, ButtonSlot.END -> 1f
+    else -> 0f
+}
+
+/**
+ * 连续版拼接形状。
+ *
+ * 两个系数分别表示「左端 / 右端是不是组的外缘」。
+ * 用系数而不是 [ButtonSlot] 枚举，是为了让组尾转移时圆角能插值，
+ * 而不是在某一帧突然从内圆角跳成外圆角。
+ */
+internal fun segmentShape(
+    outerStart: Float,
+    outerEnd: Float,
+    pressProgress: Float = 0f,
+): Shape {
+    val outer = ChatInputMetrics.ButtonRadius
+    val inner = lerp(ChatInputMetrics.SegmentInnerRadius, outer, pressProgress)
+    fun corner(outerness: Float) = lerp(inner, outer, outerness.coerceIn(0f, 1f))
+    return RoundedCornerShape(
+        topStart = corner(outerStart),
+        bottomStart = corner(outerStart),
+        topEnd = corner(outerEnd),
+        bottomEnd = corner(outerEnd),
+    )
+}
+
 /**
  * 拼接样式：外缘用 [ChatInputMetrics.ButtonRadius]，
  * 朝向相邻按钮的角收窄到 [ChatInputMetrics.SegmentInnerRadius]。
@@ -87,26 +121,23 @@ internal enum class ButtonSlot {
  * [pressProgress] 从 0 到 1 时，所有角一起插值到外圆角，
  * 按下时按钮会“弹圆”一点。
  */
-internal fun segmentShape(slot: ButtonSlot, pressProgress: Float = 0f): Shape {
-    val outer = ChatInputMetrics.ButtonRadius
-    val inner = lerp(ChatInputMetrics.SegmentInnerRadius, outer, pressProgress)
-    return when (slot) {
-        ButtonSlot.SINGLE -> RoundedCornerShape(outer)
-        ButtonSlot.START -> RoundedCornerShape(
-            topStart = outer,
-            bottomStart = outer,
-            topEnd = inner,
-            bottomEnd = inner,
-        )
+internal fun segmentShape(slot: ButtonSlot, pressProgress: Float = 0f): Shape =
+    segmentShape(slot.outerStart(), slot.outerEnd(), pressProgress)
 
-        ButtonSlot.MIDDLE -> RoundedCornerShape(inner)
-        ButtonSlot.END -> RoundedCornerShape(
-            topStart = inner,
-            bottomStart = inner,
-            topEnd = outer,
-            bottomEnd = outer,
-        )
-    }
+/**
+ * 按组内兄弟按钮的可见进度，算出某个按钮两端的外缘系数。
+ *
+ * [before] / [after] 是左右两侧每个兄弟按钮的可见进度（1 = 完全可见，0 = 已收起）。
+ * 当某一侧全部收起时，这一侧才成为组的外缘；收起过程中系数连续变化，
+ * 因此组尾转移时圆角是平滑长开的，不会硬切。
+ */
+internal fun outerEdgeFactors(
+    before: List<Float>,
+    after: List<Float>,
+): Pair<Float, Float> {
+    fun product(list: List<Float>) =
+        list.fold(1f) { acc, progress -> acc * (1f - progress.coerceIn(0f, 1f)) }
+    return product(before) to product(after)
 }
 
 /**
@@ -138,6 +169,9 @@ internal fun ActionIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    // 连续的外缘系数；给了就用它，否则退回 slot 的枚举值
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
     toggled: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     containerColor: Color = standardButtonColor(),
@@ -190,7 +224,7 @@ internal fun ActionIconButton(
     Box(
         modifier = modifier
             .size(ChatInputMetrics.ButtonSize)
-            .clip(segmentShape(slot, cornerProgress))
+            .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(resolvedContainer)
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -242,12 +276,16 @@ internal fun ButtonGroup(
 internal fun MoreButton(
     onClick: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
     toggled: Boolean = false,
 ) {
     ActionIconButton(
         onClick = onClick,
         modifier = Modifier.testTag(ChatInputTags.MORE),
         slot = slot,
+        outerStart = outerStart,
+        outerEnd = outerEnd,
         toggled = toggled,
     ) {
         Icon(
@@ -271,6 +309,8 @@ internal fun ModelChipButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
 ) {
     val maxWidth = modelChipMaxWidth()
     val width by animateDpAsState(
@@ -315,7 +355,7 @@ internal fun ModelChipButton(
         modifier = modifier
             .height(ChatInputMetrics.ButtonSize)
             .width(width)
-            .clip(segmentShape(slot, cornerProgress))
+            .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(standardButtonColor())
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag(ChatInputTags.MODEL_BUTTON),
@@ -372,12 +412,16 @@ internal fun ModelChipButton(
 internal fun InterjectButton(
     onClick: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
     enabled: Boolean = true,
 ) {
     ActionIconButton(
         onClick = onClick,
         modifier = Modifier.testTag(ChatInputTags.INTERJECT),
         slot = slot,
+        outerStart = outerStart,
+        outerEnd = outerEnd,
         enabled = enabled,
         contentColor = if (enabled) {
             MaterialTheme.colorScheme.onSurfaceVariant
@@ -406,6 +450,8 @@ internal fun RecordButton(
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
     recording: Boolean = false,
     /** ASR 是否已配置；false 时按钮不出现。 */
     asrConfigured: Boolean = false,
@@ -448,6 +494,8 @@ internal fun RecordButton(
                     if (recording) onStopRecording() else onStartRecording()
                 },
                 slot = slot,
+                outerStart = outerStart,
+                outerEnd = outerEnd,
                 toggled = recording,
                 contentColor = if (recording) {
                     MaterialTheme.colorScheme.primary
@@ -471,6 +519,8 @@ internal fun SendButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
 ) {
     val showStop = action == PrimaryAction.STOP
     val visual = sendVisualFor(action)
@@ -560,7 +610,7 @@ internal fun SendButton(
                     scaleX = fraction
                     scaleY = fraction
                 }
-                .clip(segmentShape(slot, cornerProgress))
+                .clip(segmentShape(outerStart, outerEnd, cornerProgress))
                 .background(container)
                 .combinedClickable(
                     interactionSource = interactionSource,
@@ -611,15 +661,17 @@ internal fun SendButton(
                     )
                 }
             }
-    }
         }
     }
+}
 }
 
 @Composable
 internal fun QuickMessageButton(
     onClick: () -> Unit,
     slot: ButtonSlot = ButtonSlot.SINGLE,
+    outerStart: Float = slot.outerStart(),
+    outerEnd: Float = slot.outerEnd(),
     /** 面板是否展开；展开期间按钮保持 Toggle 态。 */
     expanded: Boolean,
 ) {
@@ -666,7 +718,7 @@ internal fun QuickMessageButton(
     Box(
         modifier = Modifier
             .size(ChatInputMetrics.ButtonSize)
-            .clip(segmentShape(slot, cornerProgress))
+            .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(container)
             .testTag(ChatInputTags.QUICK)
             .clickable(
