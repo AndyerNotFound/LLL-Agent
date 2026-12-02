@@ -1,9 +1,9 @@
 name: Canary APK
 
-# 每次 main 上有改动就打一个 canary 包，发布成固定 tag 的 prerelease，方便手机上直接下载安装。
+# main 打正式 canary；layout/** 分支打输入栏 Demo 包，发布到独立 tag，互不覆盖。
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'layout/**']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -165,17 +165,18 @@ jobs:
           retention-days: 14
 
       # 固定 tag 覆盖式发布：手机上收藏一次 release 链接，以后每次都是最新 canary
+      # layout/** 分支发到独立 tag，避免 Demo 包覆盖主线的 canary
       - name: Publish canary prerelease
         if: steps.signing.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: canary
-          name: Canary Build
+          tag_name: ${{ startsWith(github.ref_name, 'layout/') && 'inputbar-demo' || 'canary' }}
+          name: ${{ startsWith(github.ref_name, 'layout/') && 'Input Bar Demo' || 'Canary Build' }}
           prerelease: true
           body: |
-            LLL-Agent canary 构建，commit `${{ github.sha }}`（run #${{ github.run_number }}）
+            构建 commit `${{ github.sha }}`（run #${{ github.run_number }}），分支 `${{ github.ref_name }}`
 
-            - 当前内容：L3Hub 风格 Compose 聊天输入栏（Agent 主循环尚未接入）
+            - 当前内容：L3Hub 风格 Compose 聊天输入栏（纯 UI Demo，不含 Agent Loop）
             - APK：`${{ steps.apk.outputs.name }}`
 
             > ⚠️ 开发版本，可能不稳定，仅供测试。
