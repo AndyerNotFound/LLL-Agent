@@ -1,6 +1,5 @@
 package lll.agent.wfadnf.ui.chat.input
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,7 +54,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -433,11 +431,20 @@ fun ChatInputBar(
     } else {
         0.dp
     }
-    // 逻辑层与外观层分工：
-    //   逻辑层只管算出「目标高度」，它是离散的、按 HeightThrottleMillis 节流；
-    //   外观层一律交给 animateContentSize 平滑，绝不把跳变直接暴露出去。
-    // 所以这里不再自己插值高度，只给一个确定的目标值。
+    // 卡片高度只能有一个来源。
+    // 之前把 animateContentSize 挂在卡片上、内部 morph 又驱动按钮带，
+    // 等于两套高度动画叠在一起：卡片被裁剪成动画值那么大，
+    // 内容却按另一条时钟长高，看起来就是卡片上盖了一层东西。
+    // 现在高度只由这一条 Dp 动画决定。
     val fullscreenTargetHeight = fullscreenHeight - menuReserve
+    val fullscreenCardHeight by animateDpAsState(
+        targetValue = fullscreenTargetHeight,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.ContainerMorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenCardHeight",
+    )
 
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
@@ -587,28 +594,13 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 卡片的容器变换：高度变化走插值，而不是瞬间跳到位。
-                        // 时长与延迟必须和内部 morph 完全一致，
-                        // 否则外框和按钮会错拍，按钮看起来被挤出卡片。
-                        .animateContentSize(
-                            animationSpec = tween<IntSize>(
-                                durationMillis = ChatInputMetrics.ContentMorphMillis,
-                                // 全屏切换时用 insetDelay（已清零），与底边距同步；
-                                // 普通展开/收起仍走两段式
-                                delayMillis = insetDelay,
-                                easing = ChatInputExpandEasing,
-                            ),
-                            // 高度变化固定底边：卡片向下生长/收缩，
-                            // 用 TopCenter 的话内容会跟着顶边跑，看着像整体在挪
-                            alignment = Alignment.BottomCenter,
-                        )
-                        // 全屏是同一个卡片的容器变换：高度换成屏幕高度推导值，
-                        // 不再是另一个界面。
-                        // 目标高度是离散的；平滑交给上面的 animateContentSize。
-                        // 这里只决定「要多少」，不负责「怎么变过去」。
+                        // 卡片高度完全由内容自然撑开（内部 morph 驱动），
+                        // 这里只在全屏时额外压一个动画高度。
+                        // 不再叠 animateContentSize：那是第二套高度动画，
+                        // 会和内部 morph 错拍并裁剪内容，看着像盖了一层遮罩。
                         .then(
                             if (fullScreenMode) {
-                                Modifier.height(fullscreenTargetHeight)
+                                Modifier.height(fullscreenCardHeight)
                             } else {
                                 Modifier
                             },
@@ -755,8 +747,11 @@ fun ChatInputBar(
                         ),
                         label = "recordReveal",
                     )
-                    // 每个位置左侧 / 右侧的兄弟可见进度
-                    val progressAt = listOf(1f, 1f, recordProgress, sendProgress)
+                    // 每个位置左侧 / 右侧的兄弟可见进度。
+                    // 必须用**动画后的** sendReveal / recordReveal，
+                    // 不能用 sendProgress / recordProgress 的 0-1 离散值 ——
+                    // 那样圆角只在切换的那一帧跳变，正是硬切的来源。
+                    val progressAt = listOf(1f, 1f, recordReveal, sendReveal)
 
                     fun cornersOf(index: Int): Pair<Float, Float> = outerEdgeFactors(
                         before = progressAt.take(index),
