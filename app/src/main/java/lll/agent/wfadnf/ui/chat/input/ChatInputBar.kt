@@ -289,6 +289,17 @@ fun ChatInputBar(
     val expandedLayout = keyboardVisible || hasContent || keyboardHoldExpanded
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenMode by remember { mutableStateOf(false) }
+    // 退出全屏时要把卡片高度钉住，等它缩回自然高度再放开。
+    // 这个标记必须在**切换的那一帧**同步置位：放到 LaunchedEffect 里会晚一帧，
+    // 那一帧高度已经跳完了，看起来就是上方闪一下。
+    var cardHeightPinned by remember { mutableStateOf(false) }
+    // 未接管高度时实测到的自然高度：进入全屏的起点，也是退出全屏的终点。
+    var restingCardHeight by remember { mutableStateOf(ChatInputMetrics.CardHeight) }
+    fun setFullScreen(target: Boolean) {
+        if (target == fullScreenMode) return
+        if (!target) cardHeightPinned = true
+        fullScreenMode = target
+    }
 
     // 当前打开的 sheet 来源；按来源挑不同样式
     var sheetKind by remember { mutableStateOf(SheetKind.None) }
@@ -314,7 +325,7 @@ fun ChatInputBar(
         if (fullScreenMode && value.isBlank() && !fieldFocused) {
             delay(ChatInputMetrics.FullscreenAutoExitMillis.toLong())
             if (value.isBlank() && !fieldFocused) {
-                fullScreenMode = false
+                setFullScreen(false)
             }
         }
     }
@@ -345,13 +356,12 @@ fun ChatInputBar(
     }
 
     // 形态切换拆成两段，两个方向顺序相反：
-    //   展开：容器先到位，内部组件再展开；
+    //   展开：容器先到位，内部组件同步展开；
     //   收起：内部组件先收，容器再动。
-    // 两个方向都用同一个顺序是不对的 —— 展开时先合拢会显得卡片在等按钮，
-    // 收起时先动容器会让按钮悬在半空。
+    // 展开时不能再让内部等一段 —— 之前那 180ms 的等待正是「卡片先不动、
+    // 隔一拍才长高」的来源，看起来就是一格一格跳。
     val expanding = expandedLayout
     val containerDelay = if (expanding) 0 else ChatInputMetrics.ContentMorphMillis
-    val contentDelay = if (expanding) ChatInputMetrics.ContainerMorphMillis else 0
 
     // 全屏切换的瞬间要把两段式延迟清零：
     // 否则高度先自己缩完、底边距再慢慢跟，看起来就是「先缩矮再移动」。
@@ -363,12 +373,13 @@ fun ChatInputBar(
     }
     val insetDelay = if (fullscreenToggling) 0 else containerDelay
 
-    // 内部：输入框留白、按钮带、行间距
+    // 内部：输入框留白、按钮带、行间距。
+    // 这一条是卡片高度的唯一驱动，节流到 256ms：动画在跑时新的目标会被合并，
+    // 打字时行数频繁变化也不会让输入栏逐帧抖动。
     val morph by animateFloatAsState(
         targetValue = if (expandedLayout) 1f else 0f,
         animationSpec = tween(
-            durationMillis = ChatInputMetrics.ContentMorphMillis,
-            delayMillis = contentDelay,
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
             easing = ChatInputExpandEasing,
         ),
         label = "chatInputMorph",
@@ -425,37 +436,64 @@ fun ChatInputBar(
     val fullscreenHeight = (
         screenHeight - fullscreenTopInset - ChatInputMetrics.FullscreenInset
         ).coerceAtLeast(ChatInputMetrics.CardHeight)
-    // 唤起选单卡片时让出空间，最多 256dp，与普通展开用同一套高度动画
-    val menuReserve = if (activeMenu != MenuState.None) {
+    // 唤起选单卡片时让出空间，最多 256dp。
+    // 这一截也要跟着动画走：目标高度如果突变，下面的高度动画会直接跳过去。
+    val menuReserveTarget = if (activeMenu != MenuState.None) {
         minOf(ChatInputMetrics.FullscreenMenuReserve, fullscreenHeight / 2)
     } else {
         0.dp
     }
-    // 卡片高度只能有一个来源。
-    // 之前把 animateContentSize 挂在卡片上、内部 morph 又驱动按钮带，
-    // 等于两套高度动画叠在一起：卡片被裁剪成动画值那么大，
-    // 内容却按另一条时钟长高，看起来就是卡片上盖了一层东西。
-    // 现在高度只由这一条 Dp 动画决定。
+    val menuReserve by animateDpAsState(
+        targetValue = menuReserveTarget,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "fullscreenMenuReserve",
+    )
+    // 全屏态的目标高度：屏幕高度扣掉状态栏与四周 8dp，
+    // 再让出打开选单时要保留的那一截。
     val fullscreenTargetHeight = fullscreenHeight - menuReserve
-    val fullscreenCardHeight by animateDpAsState(
-        targetValue = fullscreenTargetHeight,
-        animationSpec = tween(
-            durationMillis = ChatInputMetrics.ContainerMorphMillis,
-            easing = ChatInputExpandEasing,
-        ),
-        label = "fullscreenCardHeight",
-    )
 
-    // 卡片内容自然高度：先让内容自由撑开，再把实测高度拿来做容器变换
-    var naturalCardHeight by remember { mutableStateOf(ChatInputMetrics.CardHeight) }
-    val cardHeightForMorph by animateDpAsState(
-        targetValue = naturalCardHeight,
+    // 卡片高度的唯一来源。
+    //
+    // 平时不接管高度：卡片贴着内容自然撑开，而内容本身由同一条 morph 连续驱动，
+    // 所以外轮廓也是一条连续曲线，不存在「两套高度动画互相裁剪」的遮挡。
+    //
+    // 只在进出全屏时接管：那一帧如果直接把 height() 换掉，高度就会瞬跳，
+    // 视觉上是上方凭空盖上一层东西。这里让目标值随全屏状态切换，
+    // 动画从当前高度插到新高度，256ms，结束才把控制权还给内容。
+    // 退出全屏要缩到哪：收起态高度是定值，展开态按进入全屏前实测的高度。
+    // 不能一律用实测值 —— 收起态下那个值可能还是展开时的旧高度，
+    // 缩过去会停在半空，解锁那一帧再掉下去。
+    val cardHeightTarget = when {
+        fullScreenMode -> fullscreenTargetHeight
+        expandedLayout -> restingCardHeight
+        else -> ChatInputMetrics.CardHeight
+    }
+    val animatedCardHeight by animateDpAsState(
+        targetValue = cardHeightTarget,
         animationSpec = tween(
-            durationMillis = ChatInputMetrics.HeightMorphMillis,
+            durationMillis = ChatInputMetrics.HeightThrottleMillis,
             easing = ChatInputExpandEasing,
         ),
-        label = "cardHeightMorph",
+        label = "animatedCardHeight",
+        // 缩回自然高度的那段跑完才放开约束；放开那一帧两者相等，不会回弹
+        finishedListener = { _, _ -> cardHeightPinned = false },
     )
+    // 全屏态与「正在缩回去」的这一段才由动画值说了算。
+    // 注意别用「动画值 != 目标值」来判断：平时打字也会让目标值变化，
+    // 一旦因此钉住高度，量到的自然高度就永远是钉住的那个值，卡片再也长不开。
+    val cardHeightLocked = fullScreenMode || cardHeightPinned
+
+    // 兜底：万一目标值和当前值刚好相等，animateDpAsState 不会跑动画、
+    // finishedListener 也就不会回调，高度会被永久钉住。这里按同样的节流时间强拆。
+    LaunchedEffect(cardHeightPinned) {
+        if (cardHeightPinned) {
+            delay(ChatInputMetrics.HeightThrottleMillis.toLong() + 64)
+            cardHeightPinned = false
+        }
+    }
 
     // 输入框的 View 级变换：收起时让出左右两组按钮的宽度，展开时收回到 8dp。
     // 用 lerp 而不是布尔切换，位置连续变化。
@@ -466,11 +504,6 @@ fun ChatInputBar(
     val fieldHorizontalPadding = lerp(buttonBandWidth, ChatInputMetrics.ExpandedFieldInset, morph) +
         ChatInputMetrics.FieldSideInset
     val fieldTopPadding = ChatInputMetrics.ExpandedFieldInset * morph
-    val fieldContentPadding = PaddingValues(
-        start = fieldHorizontalPadding,
-        end = fieldHorizontalPadding,
-        top = fieldTopPadding,
-    )
     // 收起时输入框独占那一行；展开时下方才让出按钮行的高度
     val reservedButtonBand = ChatInputMetrics.ButtonSize * morph
     // 输入框下边缘以按钮行为基准，再抬高 4dp
@@ -489,6 +522,14 @@ fun ChatInputBar(
             fullscreenVisible = false
         }
     }
+    // 全屏按钮压在卡片右上角，文字要给它让位，否则长文本会一路钻到按钮底下。
+    // 让位量跟着 morph 走，而不是等按钮出现时再补 32dp ——
+    // 那样文字会在 260ms 后突然重排一次，又是一处离散。
+    val fieldContentPadding = PaddingValues(
+        start = fieldHorizontalPadding,
+        end = fieldHorizontalPadding + ChatInputMetrics.FullscreenSlotWidth * morph,
+        top = fieldTopPadding,
+    )
 
     // 面板需要知道卡片当前的实际高度：它的底边和卡片底边对齐，
     // 只有减去卡片高度，露在卡片上方的那段才正好是 256dp。
@@ -606,21 +647,22 @@ fun ChatInputBar(
                         // 与面板一起贴底：面板在上、卡片在下，
                         // 卡片自然盖住面板下部。
                         .align(Alignment.BottomCenter)
-                        // 把卡片实际高度回写给面板和容器变换：
-                        // 面板底边对齐卡片底边，减去这段高度后露在上方的那截才正好是目标高度；
-                        // 容器变换从实测值插值，避免动画中途对不上。
+                        // 把卡片实际高度回写给面板与附属区：
+                        // 它们的底边对齐卡片底边，减去这段高度后露在上方的那截才正好是目标高度。
+                        // 锁高度期间不再回写自然高度 —— 那时量到的是被约束后的值，
+                        // 写回去就成了「量到多少就锁到多少」的死循环，卡片永远长不开。
                         .onSizeChanged {
                             val h = with(density) { it.height.toDp() }
                             cardHeightForPanel = h
-                            naturalCardHeight = h
+                            if (!cardHeightLocked) restingCardHeight = h
                         }
-                        // 卡片高度容器变换：非全屏时用 height() 插值自然高度，节流到 256ms；
-                        // 全屏时只用显式的 fullscreenCardHeight 动画。
-                        .height(
-                            if (fullScreenMode) {
-                                fullscreenCardHeight
+                        // 平时不写死高度：卡片贴着内容自然撑开，外形由 morph 连续驱动。
+                        // 只有进出全屏时临时接管，用 256ms 的容器变换长到目标高度。
+                        .then(
+                            if (cardHeightLocked) {
+                                Modifier.height(animatedCardHeight)
                             } else {
-                                cardHeightForMorph
+                                Modifier
                             },
                         ),
                     shape = RoundedCornerShape(style.cornerRadius),
@@ -632,16 +674,21 @@ fun ChatInputBar(
                     color = containerColor,
                 ) {
                     Box(
-                        modifier = if (fullScreenMode) {
+                        // 锁高度期间撑满卡片，否则 Surface 会把较矮的内容贴到顶上，
+                        // 贴底对齐就失效了。未锁高度时卡片本来就裹着内容，不能撑满。
+                        modifier = if (cardHeightLocked) {
                             Modifier.fillMaxSize()
                         } else {
                             Modifier.fillMaxWidth()
                         },
+                        // 退出全屏时内容已经回到自然高度、卡片还在往下缩：
+                        // 内容贴底，视觉上就是卡片从上方合下来盖住它。
+                        // 若贴顶，内容会先跳到顶上再被压回来。
+                        contentAlignment = Alignment.BottomCenter,
                     ) {
                         Column(
-                            // 高度动画已经提到卡片层，这里不再重复动画，
-                            // 否则两层动画叠加会让文字位置抖一下
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .padding(style.edgePadding)
                                 .then(
                                     if (fullScreenMode) Modifier.fillMaxHeight() else Modifier,
@@ -689,19 +736,6 @@ fun ChatInputBar(
                             } else {
                                 Spacer(Modifier.height(reservedButtonBand))
                             }
-                        }
-
-                        // 全屏按钮：层叠在卡片右上角，跟随卡片顶边
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(style.edgePadding),
-                        ) {
-                            FullscreenSlot(
-                                visible = fullscreenVisible,
-                                expanded = fullScreenMode,
-                                onClick = { fullScreenMode = !fullScreenMode },
-                            )
                         }
                     }
                 }
@@ -820,6 +854,27 @@ fun ChatInputBar(
                             reveal = sendReveal,
                         )
                     }
+                }
+
+                // ── 图层三：全屏按钮 ──────────────────────────────────────
+                // 单独一层，位置由卡片的实际高度算出来：
+                // 底边距 = 卡片高度 − 8dp 边距 − 按钮直径，所以它永远坐在卡片顶边内侧。
+                // 之前把它放在输入行里，全屏时输入框长得比按钮高得多，
+                // 按钮就被居中带到了卡片中间，看起来完全没有跟着顶边走。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = style.edgePadding,
+                            bottom = (cardHeightForPanel - style.edgePadding -
+                                ChatInputMetrics.ButtonSize).coerceAtLeast(0.dp),
+                        ),
+                ) {
+                    FullscreenSlot(
+                        visible = fullscreenVisible,
+                        expanded = fullScreenMode,
+                        onClick = { setFullScreen(!fullScreenMode) },
+                    )
                 }
             }
             }

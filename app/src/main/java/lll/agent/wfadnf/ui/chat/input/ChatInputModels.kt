@@ -156,9 +156,6 @@ internal object ChatInputMetrics {
     /** 形态过渡总时长：外边距、内边距、按钮行进出共用同一条曲线。 */
     const val MorphMillis = 260
 
-    /** 卡片高度容器变换节流时长：用 graphicsLayer 插值高度。 */
-    const val HeightMorphMillis = 256
-
     /** 全屏按钮占位从 0 展开到 [FullscreenSlotWidth] 的时长。 */
     const val FullscreenMorphMillis = 180
 
