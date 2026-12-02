@@ -343,12 +343,16 @@ class ChatInputGeometryTest {
 
     @Test
     fun `menu items fit two lines without clipping`() {
-        // 行高必须显式压到字号，否则 16sp 默认行高会把副标题挤出 58dp
+        // 行高必须显式压到字号，否则 16sp 默认行高会把副标题挤出 58dp。
+        // 按 1sp = 1dp 计：14 + 16 + 2 + 12 + 14 = 58dp
         val expected = ChatInputMetrics.QuickItemTitleInset * 2 +
-            ChatInputMetrics.QuickItemTitleSize.dp +
+            16.dp +
             ChatInputMetrics.QuickItemSubtitleGap +
-            ChatInputMetrics.QuickItemSubtitleSize.dp
+            12.dp
         assertEquals(ChatInputMetrics.QuickItemHeight, expected)
+        // 字号与占位高度一致
+        assertEquals(16f, ChatInputMetrics.QuickItemTitleSize.value)
+        assertEquals(12f, ChatInputMetrics.QuickItemSubtitleSize.value)
     }
 
     @Test
