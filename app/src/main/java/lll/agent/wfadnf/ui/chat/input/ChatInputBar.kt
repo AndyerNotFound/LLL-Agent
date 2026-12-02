@@ -29,15 +29,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
-/** 收起态内容带高度：卡片 32dp 减去上下各 8dp 内边距。 */
-private val CollapsedContentHeight = 16.dp
+/** 收起态内容带高度：卡片 48dp 减去上下各 8dp 边距，等于按钮直径。 */
+private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
 
 /**
  * 从 L3Hub ChatInput 抽出的自包含输入栏。
  *
- * 几何按 32dp 直径的胶囊设计：圆角半径 16dp，图标按钮直径 16dp，
- * 按钮中心到卡片边缘恒为 16dp（8dp 半径 + 8dp 内边距）。
- * 单行收起态即 8 + 16 + 8 = 32dp，16dp 按钮正好填满内容带。
+ * 几何按 48dp 直径的胶囊设计，内圆角由同心圆推导：
+ * 外半径 24dp、边距 8dp，于是内半径 16dp、按钮直径 32dp。
+ * 单行收起态即 8 + 32 + 8 = 48dp，按钮正好填满内容带，也正好是推荐触控尺寸。
  * [onSend] 收到原始文本，是否清空、排队或提交给引擎由调用方决定。
  */
 @Composable

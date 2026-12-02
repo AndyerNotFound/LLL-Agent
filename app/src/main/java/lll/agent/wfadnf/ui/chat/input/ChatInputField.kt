@@ -51,11 +51,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import lll.agent.wfadnf.R
 
-/** 输入文字的排版：16sp / 16sp 行高，正好落在 16dp 的内容带里。 */
+/** 输入文字的排版：16sp / 24sp 行高，落在 32dp 的内容带里居中。 */
 @Composable
 internal fun inputTextStyle(): TextStyle = LocalTextStyle.current.copy(
     fontSize = 16.sp,
-    lineHeight = 16.sp,
+    lineHeight = 24.sp,
 )
 
 /**

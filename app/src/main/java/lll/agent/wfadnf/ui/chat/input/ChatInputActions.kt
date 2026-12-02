@@ -47,10 +47,9 @@ import lll.agent.wfadnf.R
 internal fun standardButtonColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
 
 /**
- * 直径 16dp 的图标按钮。
+ * 直径 32dp 的图标按钮（半径由同心圆得出：24 − 8 = 16dp）。
  *
- * 视觉尺寸就是 16dp：它决定了按钮中心到卡片边缘恰好 16dp（8dp 半径 + 8dp 内边距）。
- * 低于 48dp 的推荐点击尺寸是有意的取舍，需要更大命中区时由外层包一层透明手势区。
+ * 视觉尺寸就是 [ChatInputMetrics.ButtonSize]，它决定了按钮中心到卡片边缘为 16dp。
  */
 @Composable
 internal fun ActionIconButton(
@@ -93,7 +92,8 @@ internal fun ButtonGroup(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(ChatInputMetrics.ButtonSize / 2))
+            // 组的外圆角也用同心圆半径，而不是直径的一半
+            .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
             .background(standardButtonColor()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(0.dp),
@@ -188,7 +188,7 @@ internal fun SendButton(
             modifier = Modifier
                 .size(ChatInputMetrics.ButtonSize)
                 .testTag(ChatInputTags.SEND)
-                .clip(RoundedCornerShape(ChatInputMetrics.ButtonSize / 2))
+                .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
                 .combinedClickable(
                     enabled = action != PrimaryAction.DISABLED,
                     onClick = onClick,
@@ -241,7 +241,7 @@ internal fun QuickMessageButton(
             Box(
                 modifier = Modifier
                     .size(ChatInputMetrics.ButtonSize)
-                    .clip(RoundedCornerShape(ChatInputMetrics.ButtonSize / 2))
+                    .clip(RoundedCornerShape(ChatInputMetrics.ButtonRadius))
                     .testTag(ChatInputTags.QUICK)
                     .combinedClickable(onClick = { expanded = !expanded }),
                 contentAlignment = Alignment.Center,

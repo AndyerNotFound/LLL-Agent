@@ -16,49 +16,61 @@ enum class ChatInputLayout {
     /** 单行胶囊：文字夹在左右两组按钮之间，随内容折行长高。 */
     SINGLE,
 
-    /** L3Hub 当前默认布局：文字行在上，动作行固定在下。 */
+    /** 文字行在上，动作行在下；比胶囊高一档，按需显式选择。 */
     DOUBLE,
 }
 
 /**
- * 输入栏的几何尺寸。
+ * 输入栏的几何尺寸，按同心圆推导。
  *
- * 这组数字是一条闭环：按钮半径 8dp + 内边距 8dp = 按钮中心距卡片边缘 16dp；
- * 收起态内容带 16dp + 上下各 8dp = 卡片 32dp，正好等于圆角直径，所以收起时是一条胶囊。
+ * 外圆角半径 24dp（直径 48dp），按钮到卡片边缘 8dp，
+ * 于是内圆角半径 = 24 − 8 = 16dp，按钮直径 32dp。
+ * 卡片高度 = 8 + 32 + 8 = 48dp，正好等于圆角直径，收起时是一条胶囊，
+ * 同时 48dp 也是 Android 推荐的触控尺寸。
+ *
+ * 这些值都是 dp，已经随屏幕密度换算过，不需要再按 DPI 缩放。
  */
 internal object ChatInputMetrics {
-    /** 卡片圆角半径：直径 32dp 的一半。 */
-    val CardRadius = 16.dp
+    /** 卡片圆角半径：直径 48dp 的一半。 */
+    val CardRadius = 24.dp
 
-    /** 图标按钮直径。 */
-    val ButtonSize = 16.dp
-
-    /** 按钮内图标边长；留出余量，避免图标顶满圆形。 */
-    val IconSize = 10.dp
-
-    /** 卡片内边距：按钮中心到卡片边缘 = ButtonSize / 2 + EdgePadding。 */
+    /** 按钮到卡片边缘的距离。 */
     val EdgePadding = 8.dp
 
-    /** 按钮中心到卡片边缘的固定距离。 */
-    val ButtonCenterInset = 16.dp
+    /**
+     * 按钮圆角半径，由同心圆得出：外半径减去两者的间距。
+     * 24 − 8 = 16dp，因此按钮直径 32dp。
+     */
+    val ButtonRadius: Dp = CardRadius - EdgePadding
+
+    /** 图标按钮直径。 */
+    val ButtonSize: Dp = ButtonRadius * 2
+
+    /** 按钮内图标边长；留出余量，避免图标顶满圆形。 */
+    val IconSize = 18.dp
+
+    /** 按钮中心到卡片边缘：8dp 边距 + 16dp 半径。 */
+    val ButtonCenterInset: Dp = EdgePadding + ButtonRadius
 
     /** 文字与按钮之间的横向间隔。 */
     val ContentGap = 8.dp
 
     /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */
     val GroupGapThreshold = 2.dp
+
+    /** 收起态卡片高度：上下边距加内容带。 */
+    val CardHeight: Dp = EdgePadding * 2 + ButtonSize
 }
 
 @Immutable
 data class ChatInputStyle(
     /**
-     * 默认单行：卡片 8 + 16 + 8 = 32dp，16dp 按钮正好填满内容带，
-     * 与 16dp 圆角半径构成一条胶囊。双行会自然更高，按需显式选择。
+     * 默认单行：卡片 8 + 32 + 8 = 48dp，与 24dp 圆角半径构成胶囊。
      */
     val layout: ChatInputLayout = ChatInputLayout.SINGLE,
-    /** 卡片圆角；默认 16dp，即 32dp 直径。 */
+    /** 卡片圆角；默认 24dp，即 48dp 直径。 */
     val cornerRadius: Dp = ChatInputMetrics.CardRadius,
-    /** 卡片内边距；默认 8dp，配合 16dp 按钮得到 16dp 的中心距。 */
+    /** 卡片内边距；默认 8dp，与按钮半径一起决定内圆角。 */
     val edgePadding: Dp = ChatInputMetrics.EdgePadding,
     val sendOnEnter: Boolean = false,
     /** Unspecified 时取 MaterialTheme.colorScheme.surfaceContainerLow。 */
@@ -89,7 +101,13 @@ internal fun primaryActionFor(running: Boolean, text: String): PrimaryAction = w
 internal fun shouldExpandSingleLine(focused: Boolean, text: String): Boolean =
     focused || text.isNotEmpty()
 
-/** 按钮中心到卡片边缘的实际距离，用来守住 16dp 这条线。 */
+/**
+ * 同心圆内半径：外半径减去间距。间距大于半径时退化为 0（直角）。
+ */
+internal fun concentricInnerRadius(outerRadius: Dp, gap: Dp): Dp =
+    (outerRadius - gap).coerceAtLeast(0.dp)
+
+/** 按钮中心到卡片边缘的实际距离。 */
 internal fun buttonCenterInset(buttonSize: Dp, edgePadding: Dp): Dp = buttonSize / 2 + edgePadding
 
 internal object ChatInputTags {
