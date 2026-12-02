@@ -104,6 +104,13 @@ tasks.withType<KotlinCompile>().configureEach {
     compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
 }
 
+// 测试结果必须来自这次真实的执行：命中构建缓存或判定 UP-TO-DATE 时，
+// 日志里只会有一句 BUILD SUCCESSFUL，看不出用例到底跑没跑。
+tasks.withType<Test>().configureEach {
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
 
