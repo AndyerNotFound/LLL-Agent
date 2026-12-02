@@ -341,6 +341,9 @@ fun ChatInputBar(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // 与面板一起贴底：面板在上、卡片在下，
+                        // 卡片自然盖住面板下部，露出高度就是 256dp。
+                        .align(Alignment.BottomCenter)
                         // 把卡片实际高度回写给面板：面板底边对齐卡片底边，
                         // 减去这段高度后，露在卡片上方的那截才正好是 256dp。
                         .onSizeChanged { cardHeightForPanel = with(density) { it.height.toDp() } },
