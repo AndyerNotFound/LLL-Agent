@@ -122,6 +122,15 @@ class ChatInputGeometryTest {
     }
 
     @Test
+    fun `morph transitions share one duration`() {
+        // 外边距、内边距、按钮行进出必须同速，否则观感上会分家
+        assertEquals(ChatInputMetrics.MorphMillis, ChatInputMetrics.FocusTransitionMillis)
+        assertTrue(ChatInputMetrics.MorphMillis > 0)
+        // 高度动画比形态过渡短，打字时才跟手
+        assertTrue(ChatInputMetrics.HeightThrottleMillis < ChatInputMetrics.MorphMillis)
+    }
+
+    @Test
     fun `focus transition is animated rather than instant`() {
         assertTrue(ChatInputMetrics.FocusTransitionMillis > 0)
     }

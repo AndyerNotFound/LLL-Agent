@@ -72,22 +72,20 @@ internal object ChatInputMetrics {
      */
     val ExpandedFieldInset = 8.dp
 
+    /** 形态过渡总时长：外边距、内边距、按钮行进出共用同一条曲线。 */
+    const val MorphMillis = 260
+
     /** 焦点切换时外边距过渡的时长。 */
-    const val FocusTransitionMillis = 260
+    const val FocusTransitionMillis = MorphMillis
 
     /**
-     * 容器高度跟随输入内容变化的节流时长。
+     * 高度变化的动画时长。
      *
-     * 打字时行数会频繁变化，直接跟随会让整条输入栏每帧抖动；
+     * 打字时行数会频繁变化，直接跟随会让整条输入栏逐帧抖动；
      * 用一段短动画吸收这些变化，观感上是连续长高而不是跳变。
+     * 这里既做平滑，也起到节流作用：动画在跑时新目标会被合并。
      */
     const val HeightThrottleMillis = 128
-
-    /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */
-    val GroupGapThreshold = 2.dp
-
-    /** 收起态卡片高度：上下边距加内容带。 */
-    val CardHeight: Dp = EdgePadding * 2 + ButtonSize
 }
 
 @Immutable

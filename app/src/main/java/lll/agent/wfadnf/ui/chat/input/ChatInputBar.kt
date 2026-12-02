@@ -1,10 +1,17 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -45,8 +53,11 @@ private val CollapsedContentHeight = ChatInputMetrics.ButtonSize
  * 外半径 24dp、边距 8dp，于是内半径 16dp、按钮直径 32dp。
  *
  * 形态有两种：
- * - 收起：单行胶囊，文字夹在左右两组按钮之间，距屏幕边缘 24dp。
+ * - 收起：单行胶囊，文字夹在左右两组按钮之间，距屏幕边缘与底部各 24dp。
  * - 展开（键盘弹起或有内容）：输入框移到上行、按钮行在下，距屏幕边缘与底部各 8dp。
+ *
+ * 所有过渡共用同一条曲线（[ChatInputExpandEasing]）与同一个时长
+ * （[ChatInputMetrics.MorphMillis]），因此外边距、内边距、按钮行进出是同步的。
  *
  * **输入框在整个生命周期里只被组合一次。** 收起与展开的差异全部通过
  * 内边距和装饰内容表达，绝不切换成两个不同的 Composable 分支——
@@ -123,13 +134,23 @@ fun ChatInputBar(
     // 全屏编辑器提到输入栏层级：挂在输入框内部会随实例重建而消失
     var fullScreenEditing by remember { mutableStateOf(false) }
 
+    // 形态进度：0 = 收起，1 = 展开。位置与尺寸都从它派生，保证同步过渡。
+    val morph by animateFloatAsState(
+        targetValue = if (expandedLayout) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = ChatInputMetrics.MorphMillis,
+            easing = ChatInputExpandEasing,
+        ),
+        label = "chatInputMorph",
+    )
+
     val horizontalInset by animateDpAsState(
         targetValue = if (expandedLayout) {
             ChatInputMetrics.FocusedScreenInset
         } else {
             ChatInputMetrics.RestingScreenInset
         },
-        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
+        animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputScreenInset",
     )
     val bottomInset by animateDpAsState(
@@ -138,8 +159,15 @@ fun ChatInputBar(
         } else {
             ChatInputMetrics.RestingBottomInset
         },
-        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
+        animationSpec = tween(ChatInputMetrics.MorphMillis, easing = ChatInputExpandEasing),
         label = "chatInputBottomInset",
+    )
+    // 输入框内边距随进度连续插值，而不是瞬间切换
+    val fieldInset = ChatInputMetrics.ExpandedFieldInset * morph
+    val fieldContentPadding = PaddingValues(
+        start = fieldInset,
+        end = fieldInset,
+        top = fieldInset,
     )
 
     Surface(
@@ -162,13 +190,15 @@ fun ChatInputBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 高度跟随输入内容，节流 128ms：打字时行数频繁变化，
-                    // 直接跟随会逐帧抖动，用短动画吸收成连续长高。
+                    // 关键：alignment = BottomCenter。
+                    // 默认是 TopStart，卡片长高时顶边钉住、底边向下推，下方内容被顶开重绘；
+                    // 贴底对齐后顶边向上生长，按钮行的屏幕位置保持不动。
                     .animateContentSize(
                         animationSpec = tween(
                             durationMillis = ChatInputMetrics.HeightThrottleMillis,
                             easing = ChatInputExpandEasing,
                         ),
+                        alignment = Alignment.BottomCenter,
                     ),
                 shape = RoundedCornerShape(style.cornerRadius),
                 tonalElevation = 0.dp,
@@ -181,11 +211,7 @@ fun ChatInputBar(
                 Column(
                     modifier = Modifier.padding(style.edgePadding),
                     verticalArrangement = Arrangement.spacedBy(
-                        if (expandedLayout) {
-                            ChatInputMetrics.FieldToActionsGap
-                        } else {
-                            0.dp
-                        },
+                        ChatInputMetrics.FieldToActionsGap * morph,
                     ),
                 ) {
                     ChatInputTextField(
@@ -194,39 +220,32 @@ fun ChatInputBar(
                         onSubmit = ::submit,
                         sendOnEnter = style.sendOnEnter,
                         onFocusChange = { fieldFocused = it },
-                        // 展开时输入框距卡片边缘 16dp（卡片自身 8dp + 这里 8dp）；
-                        // 收起时不留额外内边距，文字直接夹在两侧按钮之间。
-                        contentPadding = if (expandedLayout) {
-                            PaddingValues(
-                                start = ChatInputMetrics.ExpandedFieldInset,
-                                end = ChatInputMetrics.ExpandedFieldInset,
-                                top = ChatInputMetrics.ExpandedFieldInset,
-                            )
-                        } else {
-                            PaddingValues(0.dp)
-                        },
+                        contentPadding = fieldContentPadding,
                         placeholder = {
                             MorphingPlaceholder(
                                 target = if (expandedLayout) expandedPlaceholder else collapsedPlaceholder,
                             )
                         },
-                        // 收起态：两侧按钮画在输入框的装饰层里，输入框实例不变
+                        // 收起态：两侧按钮画在输入框装饰层里，输入框实例不变。
+                        // 用 alpha 随形态进度淡出，避免硬切造成的跳变。
                         leadingContent = if (expandedLayout) {
                             null
                         } else {
                             {
-                                ButtonGroup {
-                                    QuickMessageButton(
-                                        quickMessages = quickMessages,
-                                        value = value,
-                                        onValueChange = onValueChange,
-                                        grouped = true,
-                                    )
-                                    ModelButton(
-                                        modelName = modelName,
-                                        onClick = onModelClick,
-                                        grouped = true,
-                                    )
+                                Box(modifier = Modifier.alpha(1f - morph)) {
+                                    ButtonGroup {
+                                        QuickMessageButton(
+                                            quickMessages = quickMessages,
+                                            value = value,
+                                            onValueChange = onValueChange,
+                                            grouped = true,
+                                        )
+                                        ModelButton(
+                                            modelName = modelName,
+                                            onClick = onModelClick,
+                                            grouped = true,
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -234,14 +253,16 @@ fun ChatInputBar(
                             null
                         } else {
                             {
-                                ButtonGroup {
-                                    MoreButton(onClick = onMoreClick, grouped = true)
-                                    SendButton(
-                                        action = action,
-                                        onClick = ::submit,
-                                        onLongClick = longSendAction,
-                                        grouped = true,
-                                    )
+                                Box(modifier = Modifier.alpha(1f - morph)) {
+                                    ButtonGroup {
+                                        MoreButton(onClick = onMoreClick, grouped = true)
+                                        SendButton(
+                                            action = action,
+                                            onClick = ::submit,
+                                            onLongClick = longSendAction,
+                                            grouped = true,
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -250,8 +271,22 @@ fun ChatInputBar(
                         onRequestFullscreen = { fullScreenEditing = true },
                     )
 
-                    if (expandedLayout) {
-                        // 展开态：按钮行独占一行，与输入框相距 8dp
+                    // 展开态按钮行：从下方滑入并淡入，与内边距同步
+                    AnimatedVisibility(
+                        visible = expandedLayout,
+                        enter = fadeIn(tween(ChatInputMetrics.MorphMillis)) + slideInVertically(
+                            animationSpec = tween(
+                                ChatInputMetrics.MorphMillis,
+                                easing = ChatInputExpandEasing,
+                            ),
+                        ) { height -> height / 2 },
+                        exit = fadeOut(tween(ChatInputMetrics.MorphMillis)) + slideOutVertically(
+                            animationSpec = tween(
+                                ChatInputMetrics.MorphMillis,
+                                easing = ChatInputExpandEasing,
+                            ),
+                        ) { height -> height / 2 },
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
