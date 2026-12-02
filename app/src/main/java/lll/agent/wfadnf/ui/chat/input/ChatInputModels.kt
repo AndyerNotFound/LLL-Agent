@@ -61,10 +61,7 @@ internal object ChatInputMetrics {
     /** 聚焦时收拢到屏幕边缘的距离；比 [RestingScreenInset] 小，形成容器变换。 */
     val FocusedScreenInset = 8.dp
 
-    /** 聚焦时卡片圆角的收缩量，配合横向展开形成形态过渡。 */
-    val FocusedCornerReduction = 8.dp
-
-    /** 焦点切换时外边距与形态过渡的时长。 */
+    /** 焦点切换时外边距过渡的时长。 */
     const val FocusTransitionMillis = 260
 
     /** 小于这个间距的按钮并成一组，共用一块 Standard 背景。 */

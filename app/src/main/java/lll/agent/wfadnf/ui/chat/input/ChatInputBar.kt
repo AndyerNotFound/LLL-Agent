@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -18,13 +20,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -93,26 +98,31 @@ fun ChatInputBar(
         stringResource(R.string.chat_input_placeholder_expanded, it)
     } ?: collapsedPlaceholder
 
-    // 容器变换：未聚焦时离屏幕边缘 24dp，聚焦后展开到 8dp。
-    // 只动外边距，卡片内部的 8dp 内边距和同心圆几何都不参与，按钮到卡片边缘的距离始终不变。
+    // 容器变换的判据是输入法是否唤起，而不是焦点本身：
+    // 键盘弹起就展开到 8dp，键盘收起就退回 24dp。
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    var keyboardVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(imeInsets, density) {
+        snapshotFlow { imeInsets.getBottom(density) > 0 }
+            .collect { visible ->
+                keyboardVisible = visible
+                // 键盘收起时主动退出焦点，避免收起后仍停在展开态
+                if (!visible && fieldFocused) {
+                    focusManager.clearFocus()
+                }
+            }
+    }
+
+    // 只动外边距：卡片内部的 8dp 内边距、圆角和同心圆几何都不参与。
     val horizontalInset by animateDpAsState(
-        targetValue = if (fieldFocused) {
+        targetValue = if (keyboardVisible) {
             ChatInputMetrics.FocusedScreenInset
         } else {
             ChatInputMetrics.RestingScreenInset
         },
         animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
         label = "chatInputScreenInset",
-    )
-    // 圆角同步收缩，展开时不会因为半径大于半高而看起来像被压扁的胶囊
-    val cornerRadius by animateDpAsState(
-        targetValue = if (fieldFocused) {
-            (style.cornerRadius - ChatInputMetrics.FocusedCornerReduction).coerceAtLeast(0.dp)
-        } else {
-            style.cornerRadius
-        },
-        animationSpec = tween(ChatInputMetrics.FocusTransitionMillis, easing = ChatInputExpandEasing),
-        label = "chatInputCornerRadius",
     )
 
     Surface(
@@ -136,7 +146,7 @@ fun ChatInputBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(tween(220)),
-                shape = RoundedCornerShape(cornerRadius),
+                shape = RoundedCornerShape(style.cornerRadius),
                 tonalElevation = 0.dp,
                 border = BorderStroke(
                     1.dp,

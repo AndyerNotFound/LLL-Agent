@@ -89,10 +89,10 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `focused corner stays positive after reduction`() {
-        val focused = ChatInputMetrics.CardRadius - ChatInputMetrics.FocusedCornerReduction
-        assertTrue(focused > 0.dp)
-        assertEquals(16.dp, focused)
+    fun `corner radius does not change with focus`() {
+        // 容器变换只动外边距，圆角始终等于卡片半径
+        assertEquals(24.dp, ChatInputStyle().cornerRadius)
+        assertEquals(ChatInputMetrics.CardRadius, ChatInputStyle().cornerRadius)
     }
 
     @Test
