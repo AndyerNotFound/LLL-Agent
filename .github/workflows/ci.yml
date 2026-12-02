@@ -22,6 +22,22 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric 的 android-all 是 140MB 级的大包，测试启动时自己下载会撞
+      # Maven Central 的 429 限流，整批 Compose UI 测试就挂在环境初始化上。
+      # 这里先用 Gradle 把它当普通依赖拉下来（失败重试几次），
+      # 之后的 test 任务只读本地目录，不再联网。
+      - name: Prefetch Robolectric android-all jars
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :app:prefetchRobolectricDeps; then
+              exit 0
+            fi
+            echo "::warning::Robolectric jar 预取第 $attempt 次失败，退避后重试"
+            sleep $((attempt * 15))
+          done
+          echo "::error::Robolectric android-all jar 预取失败，检查仓库连通性"
+          exit 1
+
       - name: Run unit and Compose UI tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 

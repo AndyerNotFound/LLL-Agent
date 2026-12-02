@@ -104,11 +104,55 @@ tasks.withType<KotlinCompile>().configureEach {
     compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
 }
 
+// ---------------------------------------------------------------------------
+// Robolectric 运行时需要 android-all 这颗 140MB 级的 jar，默认是测试启动时自己
+// 去 Maven Central 裸连下载。CI 上这条路会撞 429（Server returned HTTP response
+// code: 429），一撞就是整批 Compose UI 测试挂在环境初始化阶段，看起来像代码坏了。
+//
+// 这里改成让 Gradle 提前把它当普通依赖解析下来（走镜像仓库 + 本地缓存），
+// 复制到一个扁平目录，再用 robolectric.dependency.dir 指过去，
+// 测试阶段就完全不碰网络了。
+//
+// 两颗 jar 都要：
+//   sdk 34 —— 测试里 @Config(sdk = [34]) 的运行时 jar
+//   sdk 35 —— compileSdk，AndroidTestEnvironment 会额外读它做资源校验
+// 升级 robolectric 时，这里的两串版本号要跟着对应版本的 DefaultSdkProvider 走。
+// ---------------------------------------------------------------------------
+val robolectricSdkJars = mapOf(
+    34 to "14-robolectric-10818077-i7",
+    35 to "15-robolectric-12650502-i7",
+)
+
+val robolectricDeps = configurations.create("robolectricDeps") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+dependencies {
+    // 文件名必须保持 Maven 原样（android-all-instrumented-<version>.jar），
+    // Robolectric 的 LocalDependencyResolver 是按 artifactId-version.type 拼路径找的。
+    robolectricSdkJars.values.forEach { version ->
+        add(robolectricDeps.name, "org.robolectric:android-all-instrumented:$version")
+    }
+}
+
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+
+val prefetchRobolectricDeps = tasks.register<Copy>("prefetchRobolectricDeps") {
+    group = "verification"
+    description = "把 Robolectric 的 android-all jar 提前解析到本地，测试阶段不再联网下载"
+    from(robolectricDeps)
+    into(robolectricDepsDir)
+}
+
 // 测试结果必须来自这次真实的执行：命中构建缓存或判定 UP-TO-DATE 时，
 // 日志里只会有一句 BUILD SUCCESSFUL，看不出用例到底跑没跑。
 tasks.withType<Test>().configureEach {
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }
+    dependsOn(prefetchRobolectricDeps)
+    systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
 }
 
 dependencies {
