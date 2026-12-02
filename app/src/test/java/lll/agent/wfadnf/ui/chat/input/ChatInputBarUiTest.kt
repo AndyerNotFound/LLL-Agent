@@ -112,11 +112,17 @@ class ChatInputBarUiTest {
             )
         }
 
+        // 面板是卡片式展开：高度从 0 长到 256dp，动画没跑完时选项高度仍是 0，
+        // 点上去没有命中区域。这里先等动画播完再点。
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         assertEquals("draft\nquick", text)
 
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performTouchInput { longClick() }
         assertEquals("quick", text)
     }
