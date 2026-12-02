@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -247,9 +248,8 @@ fun ChatInputBar(
     // 卡片高度不再写死：由内容撑开，再用贴底对齐让「长高」发生在顶边。
     // 写死高度会让折行的输入框从底部溢出并被裁切，看起来是向下长高。
     //
-    // 这里的 animateFloatAsState 只负责形态切换那一段的高度插值，
-    // 内容自身的长高由 wrapContentHeight 直接跟随。
-    val morphSpec = tween(
+    // 形态切换时的高度平滑；内容自身的长高由 wrapContentHeight 直接跟随。
+    val morphSpec = tween<IntSize>(
         durationMillis = ChatInputMetrics.HeightThrottleMillis,
         easing = ChatInputExpandEasing,
     )
