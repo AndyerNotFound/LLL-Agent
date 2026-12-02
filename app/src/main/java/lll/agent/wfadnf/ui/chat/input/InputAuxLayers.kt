@@ -1,5 +1,8 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -196,13 +199,30 @@ internal fun InputAuxBlock(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (state.moreTools.visible) {
-                    Spacer(Modifier.width(state.moreTools.gapToQueue))
-                    MoreToolsFab(
-                        spec = state.moreTools,
-                        alpha = contentAlpha,
-                        onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
-                    )
+                // FAB 用淡入淡出显隐，不做尺寸动画
+                AnimatedVisibility(
+                    visible = state.moreTools.visible && !collapsed,
+                    enter = fadeIn(
+                        animationSpec = tween(
+                            durationMillis = ChatInputMetrics.WarningMorphMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                    ),
+                    exit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = ChatInputMetrics.WarningMorphMillis,
+                            easing = ChatInputExpandEasing,
+                        ),
+                    ),
+                ) {
+                    Row {
+                        Spacer(Modifier.width(state.moreTools.gapToQueue))
+                        MoreToolsFab(
+                            spec = state.moreTools,
+                            alpha = 1f,
+                            onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(state.queueSpec.gapToWarning))
