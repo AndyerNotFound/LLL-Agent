@@ -121,7 +121,7 @@ class ChatInputBarUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ChatInputTags.quickItem(0)).performClick()
         composeRule.waitForIdle()
-        assertEquals("draft\nquick", text)
+        assertEquals("actual=<" + text + ">", "draft\nquick", text)
 
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
         composeRule.mainClock.advanceTimeBy(800)
