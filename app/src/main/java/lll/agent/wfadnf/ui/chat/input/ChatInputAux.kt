@@ -170,7 +170,7 @@ internal fun ContextWarningRow(
     )
     val amplitude by animateFloatAsState(
         targetValue = if (running) 1f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
         label = "warningAmplitude",
     )
     val tint = warningTint(spec)
@@ -362,6 +362,18 @@ internal fun InputAuxBlock(
     // 被浮窗吸收时**立即隐藏**，不做淡出。
     // 淡出会让它和浮窗同时可见一段时间，看起来就是两层叠着。
     val queueAbsorb = if (queueAbsorbed) 0f else 1f
+    // zIndex 跟随展开进度：动画期间保持上层，收起完成后才落回，
+    // 避免收起瞬间 FAB 突然跳到浮窗上面
+    val toolsExpandProgress by animateFloatAsState(
+        targetValue = if (toolsExpanded) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "toolsExpandProgress",
+    )
+    val queueExpandProgress by animateFloatAsState(
+        targetValue = if (queueExpanded) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "queueExpandProgress",
+    )
     val warningReveal by animateFloatAsState(
         targetValue = if (state.warning.visible && !collapsed) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
@@ -434,7 +446,7 @@ internal fun InputAuxBlock(
                     onClick = { onEvent(InputAuxEvent.QueueClick) },
                     modifier = Modifier
                         // 展开时宽度与 FAB 重叠，提到上层避免被 FAB 压住
-                        .zIndex(if (queueAbsorbed) 1f else 0f)
+                        .zIndex(if (queueExpandProgress > 0f) 1f else 0f)
                         .align(Alignment.BottomStart),
                 )
                 MoreToolsFab(
@@ -448,7 +460,7 @@ internal fun InputAuxBlock(
                     onSelect = { onEvent(InputAuxEvent.ToolSelected(it)) },
                     onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
                     modifier = Modifier
-                        .zIndex(if (fabAbsorbed) 1f else 0f)
+                        .zIndex(if (toolsExpandProgress > 0f) 1f else 0f)
                         .align(Alignment.BottomEnd),
                 )
             }
@@ -746,8 +758,8 @@ private fun QueueTab(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -974,14 +986,15 @@ internal fun InputMenuTab(
         animationSpec = chatInputTween(ChatInputTime.COLOR),
         label = "menuTabTint",
     )
+    // 浮窗选项按钮：背景半透明一档，圆角基础值 16dp
     val container = lerp(
-        MaterialTheme.colorScheme.surfaceContainerHigh,
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
         MaterialTheme.colorScheme.primary,
         tint,
     )
     val radius = dpLerp(
-        ChatInputGeometry.DrawerTabRadius,
-        ChatInputGeometry.DrawerTabRadius / 2,
+        16.dp,
+        16.dp / 2,
         press,
     )
 
