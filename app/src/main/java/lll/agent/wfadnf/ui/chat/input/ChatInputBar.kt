@@ -196,7 +196,15 @@ fun ChatInputBar(
     val drawerProgress by rememberContainerProgress(
         target = if (drawerOpen) 1f else 0f,
     )
-    val drawerItems = when (resolvedDrawer) {
+    // 粘性抽屉类型：收起动画期间（progress > 0）保持最后显示的内容。
+    // 否则关闭编辑中时 editing 先变 false、抽屉内容瞬跳成空快捷消息列表
+    // （"No Quick Message"），然后才收起。
+    var lastDrawer by remember { mutableStateOf(DrawerSource.None) }
+    if (resolvedDrawer != DrawerSource.None) {
+        lastDrawer = resolvedDrawer
+    }
+    val displayDrawer = if (drawerProgress > 0f) lastDrawer else resolvedDrawer
+    val drawerItems = when (displayDrawer) {
         DrawerSource.Quick -> state.quickMessages.map { InputMenuItem(it.title, it.content) }
         DrawerSource.Trigger -> state.triggerItems
         else -> emptyList()
@@ -264,7 +272,7 @@ fun ChatInputBar(
     // - 普通抽屉（列表）才给 FullscreenDrawerReserve。
     //
     // drawerReserve 跟随 drawerProgress（同一个动画源），保证与抽屉高度同步。
-    val drawerRevealFixed = when (resolvedDrawer) {
+    val drawerRevealFixed = when (displayDrawer) {
         DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
         DrawerSource.Quick, DrawerSource.Trigger -> FullscreenDrawerReserve
         DrawerSource.None -> 0.dp
@@ -339,7 +347,7 @@ fun ChatInputBar(
     // 之前非全屏时它退化成 minOf(availableAboveCard, DrawerMaxReveal)，
     // 和普通抽屉一样占 256/327dp，所以编辑中也「占位很高」。
     // 普通抽屉：全屏用固定值（与 drawerReserve 一致），非全屏受可用空间限制。
-    val drawerReveal = when (resolvedDrawer) {
+    val drawerReveal = when (displayDrawer) {
         DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
         else -> if (fullscreen) {
             FullscreenDrawerReserve
@@ -440,7 +448,7 @@ fun ChatInputBar(
                     items = drawerItems,
                     cardWidth = cardWidth,
                     cardHeight = cardHeight,
-                    editing = state.editing,
+                    editing = displayDrawer == DrawerSource.Editing,
                     onDismiss = { closeDrawer() },
                     onSelect = { item ->
                         when (resolvedDrawer) {
