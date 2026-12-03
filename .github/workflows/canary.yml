@@ -166,8 +166,16 @@ jobs:
 
       # 固定 tag 覆盖式发布：手机上收藏一次 release 链接，以后每次都是最新 canary
       # layout/** 分支发到独立 tag，避免 Demo 包覆盖主线的 canary
+      #
+      # 只允许 main / master / layout/inputbar 发布：其它 layout/** 分支（重构 WIP、
+      # 实验分支）会命中同一个 inputbar-demo tag，把手机上正在用的 Demo 包换成半成品。
+      # 这些分支照常构建 + 上传 artifact，只是不动 prerelease。
       - name: Publish canary prerelease
-        if: steps.signing.outputs.signed == 'true'
+        if: >-
+          steps.signing.outputs.signed == 'true' &&
+          (github.ref == 'refs/heads/main' ||
+           github.ref == 'refs/heads/master' ||
+           github.ref == 'refs/heads/layout/inputbar')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref_name, 'layout/') && 'inputbar-demo' || 'canary' }}

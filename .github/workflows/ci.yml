@@ -10,6 +10,12 @@ jobs:
   android-unit-test:
     name: Android unit + Compose UI tests (Robolectric)
     runs-on: ubuntu-latest
+    # 这个 job 会编译并执行分支上的代码，token 只给读权限
+    permissions:
+      contents: read
+    # Robolectric 万一卡在等 idle（例如无限动画），30 分钟足够暴露问题，
+    # 不必吃掉 runner 默认的 6 小时额度
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
