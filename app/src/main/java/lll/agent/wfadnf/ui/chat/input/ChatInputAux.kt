@@ -1,5 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -498,10 +499,19 @@ private fun QueueChip(
         ),
         tonalElevation = 0.dp,
     ) {
-        if (expanded) {
+        // 内容交接用 Fade，与容器变换一致
+        Crossfade(
+            targetState = expanded,
+            animationSpec = chatInputTween(ChatInputTime.COLOR),
+            label = "queueContent",
+        ) { isExpanded ->
+        if (isExpanded) {
             // 展开态：全量列表
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 浮窗内边距 8dp
+                    .padding(ChatInputGeometry.QueueCardPadding),
                 verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
             ) {
                 itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
@@ -543,6 +553,7 @@ private fun QueueChip(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
         }
     }
 }
@@ -607,27 +618,37 @@ private fun MoreToolsFab(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (expanded) {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
-            ) {
-                itemsIndexed(items) { index, item ->
-                    InputMenuTab(
-                        item = item,
-                        cardWidth = cardWidth,
-                        onClick = { onSelect(item) },
-                        tag = ChatInputTags.drawerTab(index),
-                    )
+        // 容器变换的内容交接是 Fade：起点内容淡出、终点内容淡入
+        Crossfade(
+            targetState = expanded,
+            animationSpec = chatInputTween(ChatInputTime.COLOR),
+            label = "moreToolsContent",
+        ) { isExpanded ->
+            if (isExpanded) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 浮窗内边距 8dp
+                        .padding(ChatInputGeometry.QueueCardPadding),
+                    verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
+                ) {
+                    itemsIndexed(items) { index, item ->
+                        InputMenuTab(
+                            item = item,
+                            cardWidth = cardWidth,
+                            onClick = { onSelect(item) },
+                            tag = ChatInputTags.drawerTab(index),
+                        )
+                    }
                 }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Handyman,
+                    contentDescription = stringResource(R.string.more_tools),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(iconSize),
+                )
             }
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.Handyman,
-                contentDescription = stringResource(R.string.more_tools),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(iconSize),
-            )
         }
     }
 }
