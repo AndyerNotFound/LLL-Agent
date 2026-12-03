@@ -10,6 +10,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.height
 import lll.agent.wfadnf.ui.theme.LllAgentTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
