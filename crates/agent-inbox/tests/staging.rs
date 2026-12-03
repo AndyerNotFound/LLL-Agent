@@ -192,19 +192,22 @@ fn failed_tool_spill_keeps_its_reservation_and_can_be_retried() {
 }
 
 #[cfg(target_os = "linux")]
+fn spill_descriptors(directory: &std::path::Path) -> impl Iterator<Item = std::path::PathBuf> {
+    fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter_map(move |entry| {
+            let descriptor = entry.path();
+            fs::read_link(&descriptor)
+                .ok()?
+                .starts_with(directory)
+                .then_some(descriptor)
+        })
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn committing_and_closing_release_anonymous_spill_files() {
-    use std::path::Path;
-
-    fn open_spills(directory: &Path) -> usize {
-        fs::read_dir("/proc/self/fd")
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter_map(|entry| fs::read_link(entry.path()).ok())
-            .filter(|path| path.starts_with(directory))
-            .count()
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let spill_dir = dir.path().join("spill");
     fs::create_dir(&spill_dir).unwrap();
@@ -223,7 +226,7 @@ fn committing_and_closing_release_anonymous_spill_files() {
     for payload in ["commit", "claim then defer", "still queued"] {
         sender.send_input(payload).unwrap();
     }
-    assert_eq!(open_spills(&spill_dir), 3);
+    assert_eq!(spill_descriptors(&spill_dir).count(), 3);
     assert!(fs::read_dir(&spill_dir).unwrap().next().is_none());
     inbox
         .try_receive()
@@ -231,10 +234,69 @@ fn committing_and_closing_release_anonymous_spill_files() {
         .unwrap()
         .commit(&mut history)
         .unwrap();
-    assert_eq!(open_spills(&spill_dir), 2);
+    assert_eq!(spill_descriptors(&spill_dir).count(), 2);
     drop(inbox.try_receive().unwrap().unwrap());
-    assert_eq!(open_spills(&spill_dir), 2);
+    assert_eq!(spill_descriptors(&spill_dir).count(), 2);
     inbox.close();
-    assert_eq!(open_spills(&spill_dir), 0);
+    assert_eq!(spill_descriptors(&spill_dir).count(), 0);
     assert_eq!(sender.send_input("closed"), Err(InboxError::Closed));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_spill_read_failure_pauses_until_the_same_payload_can_be_read() {
+    use std::io::Write;
+
+    use agent_inbox::DeliveryFailureStage;
+
+    let dir = tempfile::tempdir().unwrap();
+    let spill_dir = dir.path().join("spill");
+    fs::create_dir(&spill_dir).unwrap();
+    let spill_dir = spill_dir.canonicalize().unwrap();
+    let address = address();
+    let mut history = SqliteHistory::open(dir.path().join("history.sqlite")).unwrap();
+    let mut inbox = AgentInbox::new_in(
+        address.clone(),
+        InboxConfig {
+            max_messages: 1,
+            max_in_memory_bytes: 0,
+            history_retry_delay: Duration::from_millis(1),
+            ..InboxConfig::default()
+        },
+        &spill_dir,
+    )
+    .unwrap();
+    let sender = inbox.sender();
+    let payload = "水面🌊";
+    let id = sender.send_input(payload).unwrap();
+
+    // Reopen the anonymous test file so a short read can be induced and repaired.
+    let descriptor = spill_descriptors(&spill_dir).next().unwrap();
+    let mut file = fs::OpenOptions::new().write(true).open(descriptor).unwrap();
+    file.set_len(0).unwrap();
+    for _ in 0..4 {
+        assert!(matches!(
+            inbox.receive(),
+            Err(InboxError::SpillRead(ErrorKind::UnexpectedEof))
+        ));
+    }
+    assert!(matches!(inbox.try_receive(), Err(InboxError::DeliveryPaused)));
+    let failure = inbox.failed_delivery().unwrap();
+    assert_eq!(failure.stage, DeliveryFailureStage::SpillRead);
+    assert_eq!(failure.message_ids.as_ref(), &[id]);
+    assert_eq!(sender.send_input(""), Err(InboxError::Full));
+    assert!(history.read_after(&address, 0, 10).unwrap().is_empty());
+
+    file.write_all(payload.as_bytes()).unwrap();
+    drop(file);
+    assert_eq!(inbox.retry_failed_delivery(), Ok(true));
+    let delivery = inbox.try_receive().unwrap().unwrap();
+    assert_eq!(delivery.messages()[0].id, id);
+    assert_eq!(delivery.messages()[0].payload.as_ref(), payload);
+    let committed = delivery.commit(&mut history).unwrap();
+    assert_eq!(
+        history.read_after(&address, 0, 10).unwrap()[0].message,
+        committed[0]
+    );
+    assert_eq!(spill_descriptors(&spill_dir).count(), 0);
 }

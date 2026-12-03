@@ -53,6 +53,8 @@ pub struct InboxConfig {
     /// Valid range: 1 byte–16 MiB.
     pub max_tool_output_bytes: usize,
     pub promote_background_after: Duration,
+    /// Base retry delay (200 ms by default). An unread delivery gets three retries
+    /// at one, two, and four times this delay before pausing for manual recovery.
     pub history_retry_delay: Duration,
 }
 
@@ -75,6 +77,25 @@ pub enum AgentPhase {
     Generating,
     Dispatching,
     Closed,
+}
+
+/// The last failed attempt of a delivery paused for manual recovery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryFailureStage {
+    /// The receiver could not load a staged payload.
+    SpillRead,
+    /// The history store did not acknowledge the commit.
+    HistoryCommit,
+    /// The receiver dropped the delivery without committing to history.
+    Uncommitted,
+}
+
+/// Metadata for an unread selection whose retry budget is exhausted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeliveryFailure {
+    pub stage: DeliveryFailureStage,
+    /// Original IDs in delivery order, including all replies in a provider batch.
+    pub message_ids: Box<[Uuid]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -175,6 +196,8 @@ pub enum InboxError {
     WrongPhase,
     #[error("a tool batch or history commit is pending")]
     PendingDelivery,
+    #[error("inbox delivery is paused after exhausting its retries")]
+    DeliveryPaused,
     #[error("inbox has no capacity for this input")]
     Full,
     #[error("tool payload exceeds its reserved byte limit")]

@@ -7,10 +7,11 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    AgentAddress, AgentPhase, HistoryMessage, HistoryStore, InboxConfig, InboxError, ToolCallId,
-    ToolOutcome, ToolRequest,
+    AgentAddress, AgentPhase, DeliveryFailure, DeliveryFailureStage, HistoryMessage, HistoryStore,
+    InboxConfig, InboxError, ToolCallId, ToolOutcome, ToolRequest,
     model::{MAX_MESSAGES, MAX_PAYLOAD_BYTES},
-    queue::{Batch, Queue},
+    pending::PendingDelivery,
+    queue::Queue,
     staging::{SpillFile, Submission},
 };
 
@@ -32,18 +33,6 @@ impl Shared {
             .take();
         self.changed.notify_one();
         drop(queue);
-    }
-}
-
-struct PendingDelivery {
-    batch: Batch,
-    attempted_at: Option<Instant>,
-}
-
-impl PendingDelivery {
-    fn defer(&mut self) {
-        self.batch.unload_spills();
-        self.attempted_at = Some(Instant::now());
     }
 }
 
@@ -114,6 +103,27 @@ impl AgentInbox {
         self.phase
     }
 
+    /// Returns the failure stage and ordered message IDs of a paused delivery.
+    pub fn failed_delivery(&self) -> Option<&DeliveryFailure> {
+        if self.shared.lock().is_none() {
+            return None;
+        }
+        self.pending.as_ref()?.failure()
+    }
+
+    /// Makes a paused selection immediately eligible with a fresh retry budget.
+    /// Returns `false` if delivery is not paused. The original IDs and queue
+    /// order are preserved, and the history store is used on the next delivery.
+    pub fn retry_failed_delivery(&mut self) -> Result<bool, InboxError> {
+        let state = self.shared.lock();
+        if state.is_none() {
+            drop(state);
+            self.pending = None;
+            return Err(InboxError::Closed);
+        }
+        Ok(self.pending.as_mut().is_some_and(PendingDelivery::retry_failed))
+    }
+
     /// A new model request can start once any previous provider batch and its
     /// history write have resolved.
     pub fn begin_generation(&mut self) -> Result<(), InboxError> {
@@ -173,11 +183,13 @@ impl AgentInbox {
 
     /// Claims the next eligible delivery without waiting for input or retry time.
     /// A selected payload may require a synchronous read from the spill directory.
+    /// Returns [`InboxError::DeliveryPaused`] if a selection needs manual recovery.
     pub fn try_receive(&mut self) -> Result<Option<Delivery<'_>>, InboxError> {
         self.claim_delivery(false)
     }
 
     /// Waits for a ready message, a complete provider batch, or a retry deadline.
+    /// Returns [`InboxError::DeliveryPaused`] immediately if retries are exhausted.
     pub fn receive(&mut self) -> Result<Delivery<'_>, InboxError> {
         Ok(self.claim_delivery(true)?.expect("blocking delivery"))
     }
@@ -194,10 +206,19 @@ impl AgentInbox {
         }
         let pending = self.pending.as_mut().expect("selected delivery");
         if let Err(error) = pending.batch.load_spills() {
-            pending.defer();
+            self.record_delivery_failure(DeliveryFailureStage::SpillRead);
             return Err(error);
         }
-        Ok(Some(Delivery { owner: self }))
+        Ok(Some(Delivery {
+            owner: self,
+            failure_stage: DeliveryFailureStage::Uncommitted,
+        }))
+    }
+
+    fn record_delivery_failure(&mut self, stage: DeliveryFailureStage) {
+        if let Some(pending) = &mut self.pending {
+            pending.record_failure(stage, self.retry_delay, Instant::now());
+        }
     }
 
     fn prepare_delivery(&mut self, wait: bool) -> Result<bool, InboxError> {
@@ -213,20 +234,14 @@ impl AgentInbox {
             }
             let now = Instant::now();
             let wait_for = if let Some(pending) = &self.pending {
-                let remaining = pending.attempted_at.map_or(Duration::ZERO, |at| {
-                    self.retry_delay
-                        .saturating_sub(now.saturating_duration_since(at))
-                });
+                let remaining = pending.retry_in(now)?;
                 if remaining.is_zero() {
                     return Ok(true);
                 }
                 Some(remaining)
             } else {
                 if let Some(batch) = queue.take_next(now) {
-                    self.pending = Some(PendingDelivery {
-                        batch,
-                        attempted_at: None,
-                    });
+                    self.pending = Some(PendingDelivery::new(batch));
                     return Ok(true);
                 }
                 queue.next_wait(now)
@@ -365,11 +380,12 @@ fn submit<'a, T>(
     result
 }
 
-/// A selection in delivery. A dropping or failed delivery becomes unread again
-/// with the same message IDs after the retry delay.
+/// A claimed selection. A failed or dropped delivery remains unread with its
+/// original message IDs and consumes one attempt of the selection's retry budget.
 #[must_use]
 pub struct Delivery<'a> {
     owner: &'a mut AgentInbox,
+    failure_stage: DeliveryFailureStage,
 }
 
 impl Delivery<'_> {
@@ -385,9 +401,13 @@ impl Delivery<'_> {
 
     /// Acknowledges delivery only after the history transaction commits. Returns
     /// the acknowledged events for the caller to use in its next model request.
-    /// A commit error is returned to the loop, which can retry delivery or pause
-    /// to resolve a storage error. The inbox does not retry writes on its own.
-    pub fn commit<S: HistoryStore>(self, history: &mut S) -> Result<Vec<HistoryMessage>, S::Error> {
+    /// Returns the original store error on failure. The caller drives each
+    /// retry through receive and commit.
+    pub fn commit<S: HistoryStore>(
+        mut self,
+        history: &mut S,
+    ) -> Result<Vec<HistoryMessage>, S::Error> {
+        self.failure_stage = DeliveryFailureStage::HistoryCommit;
         history.commit(&self.owner.address, self.messages())?;
         let batch = self.owner.pending.take().expect("claimed delivery").batch;
         let (messages, charge) = batch.into_parts();
@@ -400,8 +420,6 @@ impl Delivery<'_> {
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
-        if let Some(pending) = &mut self.owner.pending {
-            pending.defer();
-        }
+        self.owner.record_delivery_failure(self.failure_stage);
     }
 }
