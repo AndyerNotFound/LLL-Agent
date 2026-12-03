@@ -8,14 +8,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -24,7 +20,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
@@ -34,25 +29,27 @@ import androidx.compose.ui.unit.LayoutDirection
 /**
  * 容器变换的形变蒙版。
  *
- * 这是整件事的核心：**浮窗不是「自己放大」，而是蒙版从起点容器的形状长出来**。
+ * 核心：蒙版的位置、尺寸、圆角**从起点容器一路插值到浮窗**。
+ * p=0 时蒙版就是起点容器（FAB / 队列卡片），p=1 时是浮窗。
  *
- * - [progress] = 0：蒙版的位置、尺寸、圆角**完全等于起点容器**（FAB / 队列卡片）；
- * - [progress] = 1：蒙版等于浮窗自身；
- * - 中间连续插值。
+ * ## 关键：尺寸不依赖外部回填
  *
- * 因为蒙版起点与起点容器严丝合缝，视觉上就是「那颗按钮本身长成了浮窗」。
- * 这正是 Material `MaterialContainerTransform` 的观感，也是之前
- * 「原容器没有任何动作」的根因：那时蒙版一直是浮窗大小，只是整体缩放了。
+ * 之前我从外面传 panelWidth / panelHeight 进来算起点矩形，
+ * 但这两个值在第一次组合时是 0，蒙版会算出无效矩形。
  *
- * 坐标在浮窗自身的局部空间里，起点容器相对浮窗左上角的矩形由 [originLocal] 给出。
+ * 其实没必要：[createOutline] 的 [size] 参数就是浮窗的真实尺寸，
+ * 起点矩形直接在函数内部按「贴在哪个角」算出来即可。
+ * 这样第一次组合就正确，不存在尺寸未回填的窗口期。
  */
 internal data class ContainerTransformShape(
     /** 0 = 起点容器形状，1 = 浮窗形状。 */
     val progress: Float,
-    /** 起点容器在浮窗局部坐标系里的矩形。 */
-    val originLocal: Rect,
+    /** 起点容器的边长（FAB / 队列卡片的高度）。 */
+    val originSizePx: Float,
     val originRadiusPx: Float,
     val targetRadiusPx: Float,
+    /** true = 起点贴右下角（菜单），false = 贴左下角（队列）。 */
+    val anchorEnd: Boolean,
 ) : Shape {
 
     override fun createOutline(
@@ -61,14 +58,25 @@ internal data class ContainerTransformShape(
         density: Density,
     ): Outline {
         val p = progress.coerceIn(0f, 1f)
-        // 终点矩形就是浮窗自己：(0, 0, width, height)
-        val left = lerp(originLocal.left, 0f, p)
-        val top = lerp(originLocal.top, 0f, p)
-        val right = lerp(originLocal.right, size.width, p)
-        val bottom = lerp(originLocal.bottom, size.height, p)
+        val w = size.width
+        val h = size.height
+
+        // 起点矩形：起点容器贴在浮窗的某个角上
+        val originLeft = if (anchorEnd) w - originSizePx else 0f
+        val originTop = h - originSizePx
+        val originRight = originLeft + originSizePx
+        val originBottom = h
+
+        // 终点矩形就是浮窗自己
+        val left = lerp(originLeft, 0f, p)
+        val top = lerp(originTop, 0f, p)
+        val right = lerp(originRight, w, p)
+        val bottom = lerp(originBottom, h, p)
+
         // 圆角同步插值，且不超过当前短边的一半，避免小尺寸时被压成畸形
         val half = minOf(right - left, bottom - top) / 2f
         val radius = lerp(originRadiusPx, targetRadiusPx, p).coerceIn(0f, half.coerceAtLeast(0f))
+
         return Outline.Rounded(
             RoundRect(
                 left = left,
@@ -105,24 +113,22 @@ private fun Modifier.morphingStroke(shape: Shape, color: Color, width: Dp): Modi
 /**
  * 容器变换浮窗。
  *
- * ## 起点矩形为什么要在布局阶段算
+ * ## 蒙版裁剪 + 背景填充
  *
- * 起点容器（FAB / 队列卡片）贴在浮窗的某个角上：
- * - 菜单：贴右下 → `Rect(w − fab, h − fab, w, h)`
- * - 队列：贴左下 → `Rect(0, h − fab, fab, h)`
- *
- * 而浮窗高度贴合内容，只有布局完成后才知道。所以这里先按最终尺寸布局，
- * 用 [onSizeChanged] 量到尺寸后再算起点矩形。
- *
- * ## 布局尺寸恒定
- *
- * 宽固定、高贴合内容（上限 [maxHeight]）。动画**只改蒙版**，不改布局，
- * 因此动画期间不触发重新测量，也不会抖动。
+ * 关键修饰符顺序：
+ * ```
+ * .clip(shape)              // 蒙版：裁剪后续所有绘制
+ * .background(color)        // 背景：只在蒙版内填充
+ * .morphingStroke(shape)    // 描边：沿蒙版轮廓
+ * ```
+ * 背景必须在 clip **之后**，否则背景会铺满整个组件边界，
+ * 形变过程中就会看到「蒙版一层 + 背景一层」两个形状叠着。
  *
  * ## 内容锚定
  *
- * 内容按最终尺寸排版，用位移跟着蒙版锚点走：p=0 时内容整体平移到那一角，
- * p=1 时归零。看起来就是「内容从按钮那一角展开」，而不是被裁掉一角。
+ * 内容按最终尺寸排版，用位移跟着蒙版锚点走：
+ * p=0 时内容整体平移到蒙版那一角，p=1 时归零。
+ * 看起来就是「内容从按钮那一角展开」，而不是被裁掉一角。
  */
 @Composable
 internal fun ContainerTransformPanel(
@@ -131,15 +137,15 @@ internal fun ContainerTransformPanel(
     width: Dp,
     /** 内容高度上限（你的 384dp）。 */
     maxHeight: Dp,
-    /** 起点容器在浮窗局部坐标里的矩形；参数是浮窗当前尺寸。 */
-    originLocal: (panelWidth: Float, panelHeight: Float) -> Rect,
+    /** 起点容器的边长（FAB 尺寸）。 */
+    originSize: Dp,
     /** 起点容器圆角。 */
     originRadius: Dp,
     /** 浮窗圆角。 */
     targetRadius: Dp,
     containerColor: Color,
     borderColor: Color,
-    /** true = 贴右下（菜单），false = 贴左下（队列）。 */
+    /** true = 起点贴右下（菜单），false = 贴左下（队列）。 */
     anchorEnd: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -153,45 +159,23 @@ internal fun ContainerTransformPanel(
     if (p <= 0f) return
 
     val density = LocalDensity.current
+    val originSizePx = with(density) { originSize.toPx() }
     val originRadiusPx = with(density) { originRadius.toPx() }
     val targetRadiusPx = with(density) { targetRadius.toPx() }
 
-    // 浮窗最终尺寸，布局阶段回填；蒙版据此算起点矩形
-    var panelWidth by remember { mutableFloatStateOf(0f) }
-    var panelHeight by remember { mutableFloatStateOf(0f) }
-
-    val origin = originLocal(panelWidth, panelHeight)
-    // 布局第一帧尺寸未知，此时用终点形状，避免起点矩形算出负坐标
-    val shape = if (panelWidth <= 0f || panelHeight <= 0f) {
-        ContainerTransformShape(
-            progress = 1f,
-            originLocal = Rect.Zero,
-            originRadiusPx = targetRadiusPx,
-            targetRadiusPx = targetRadiusPx,
-        )
-    } else {
-        ContainerTransformShape(
-            progress = p,
-            originLocal = origin,
-            originRadiusPx = originRadiusPx,
-            targetRadiusPx = targetRadiusPx,
-        )
-    }
-
-    // 内容位移：p=0 时贴住蒙版锚点那一角，p=1 时归零
-    val shiftX = if (anchorEnd) origin.right - panelWidth else origin.left
-    val shiftY = origin.bottom - panelHeight
+    val shape = ContainerTransformShape(
+        progress = p,
+        originSizePx = originSizePx,
+        originRadiusPx = originRadiusPx,
+        targetRadiusPx = targetRadiusPx,
+        anchorEnd = anchorEnd,
+    )
 
     Box(
         modifier = modifier
             .width(width)
             .heightIn(max = maxHeight)
-            .onSizeChanged {
-                val w = it.width.toFloat()
-                val h = it.height.toFloat()
-                if (w != panelWidth) panelWidth = w
-                if (h != panelHeight) panelHeight = h
-            }
+            // 顺序：蒙版 → 背景 → 描边。背景在蒙版之后，否则两层叠着
             .clip(shape)
             .background(containerColor)
             .morphingStroke(
@@ -201,16 +185,6 @@ internal fun ContainerTransformPanel(
             )
             .testTag(ChatInputTags.FLOATING_CARD),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    translationX = if (p < 1f) shiftX * (1f - p) else 0f
-                    translationY = if (p < 1f) shiftY * (1f - p) else 0f
-                    alpha = p
-                },
-        ) {
-            content()
-        }
+        content()
     }
 }

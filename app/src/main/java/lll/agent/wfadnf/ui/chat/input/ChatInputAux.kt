@@ -51,7 +51,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -60,7 +59,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -581,22 +579,13 @@ internal fun MoreToolsFloatingCard(
     modifier: Modifier = Modifier,
     fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
-    val density = LocalDensity.current
     ContainerTransformPanel(
         visible = visible,
         width = width,
         // 你的 384dp 上限在这里生效
         maxHeight = ChatInputGeometry.FloatingCardMaxHeight,
-        // 起点 = FAB 本身：贴右下角，宽高都等于 fabSize
-        originLocal = { panelWidth, panelHeight ->
-            val fab = with(density) { fabSize.toPx() }
-            Rect(
-                left = panelWidth - fab,
-                top = panelHeight - fab,
-                right = panelWidth,
-                bottom = panelHeight,
-            )
-        },
+        // 起点 = FAB 本身：贴右下角，边长就是 fabSize
+        originSize = fabSize,
         originRadius = ChatInputGeometry.FabRadius,
         targetRadius = ChatInputGeometry.QueueCardRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -640,22 +629,12 @@ internal fun QueueFloatingCard(
     modifier: Modifier = Modifier,
     fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
-    val density = LocalDensity.current
     ContainerTransformPanel(
         visible = visible,
         width = width,
         maxHeight = ChatInputGeometry.FloatingCardMaxHeight,
-        // 起点 = 队列卡片本身：贴左下角，宽 = 浮窗宽 − FAB − 间距，高 = fabSize
-        originLocal = { panelWidth, panelHeight ->
-            val fab = with(density) { fabSize.toPx() }
-            val gap = with(density) { ChatInputGeometry.QueueCardGapToFab.toPx() }
-            Rect(
-                left = 0f,
-                top = panelHeight - fab,
-                right = (panelWidth - fab - gap).coerceAtLeast(0f),
-                bottom = panelHeight,
-            )
-        },
+        // 起点 = 队列卡片本身：贴左下角，边长 = fabSize
+        originSize = fabSize,
         originRadius = ChatInputGeometry.QueueCardRadius,
         targetRadius = ChatInputGeometry.QueueCardRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
