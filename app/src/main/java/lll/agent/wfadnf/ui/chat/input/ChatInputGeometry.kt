@@ -171,7 +171,8 @@ internal object ChatInputGeometry {
     val DrawerMaxReveal: Dp = 512.dp * Scale
 
     /** 浮动卡片（FAB / 队列）最大高度。 */
-    val FloatingCardMaxHeight: Dp = 384.dp * Scale
+    val FloatingCardMaxHeight: Dp = 384.dp
+
 
     // ── 编辑中 ────────────────────────────────────────────────────
 
@@ -191,26 +192,26 @@ internal object ChatInputGeometry {
     /** 「编辑中」抽屉在卡片上方露出的高度。 */
     val EditDrawerReveal: Dp = EditHeaderInset + EditHeaderHeight + EditHeaderGapToCard
 
-    // ── 上下文预警 ────────────────────────────────────────────────
+    // ── 上下文预警（附属区，不随输入栏缩放）──────────────────────
 
     /** 预警条与卡片顶边之间的距离。 */
-    val WarningGapToCard: Dp = 8.dp * Scale
+    val WarningGapToCard: Dp = 8.dp
 
     /** 预警条内边距。 */
-    val WarningPadding: Dp = 4.dp * Scale
+    val WarningPadding: Dp = 4.dp
 
     /** 轨道厚度。 */
-    val WarningTrackThickness: Dp = 4.dp * Scale
+    val WarningTrackThickness: Dp = 4.dp
 
     /** 进度条与右侧文字之间的边距。 */
-    val WarningTextGap: Dp = 8.dp * Scale
+    val WarningTextGap: Dp = 8.dp
 
     /** 文字字号与高度。 */
-    val WarningTextSize: TextUnit = 10.sp
-    val WarningTextHeight: Dp = 10.dp
+    val WarningTextSize: TextUnit = 12.sp
+    val WarningTextHeight: Dp = 12.dp
 
     /** 文字部分最大宽度，超出省略。 */
-    val WarningTextMaxWidth: Dp = 128.dp * Scale
+    val WarningTextMaxWidth: Dp = 128.dp
 
     /** 整条预警行的高度：文字 + 上下内边距。 */
     val WarningRowHeight: Dp = WarningTextHeight + WarningPadding * 2
@@ -221,12 +222,12 @@ internal object ChatInputGeometry {
     /** 占用超过这个比例换成错误色。 */
     const val WarningCriticalThreshold = 0.9f
 
-    // ── 队列消息卡片 ──────────────────────────────────────────────
+    // ── 队列消息卡片（附属区，不随输入栏缩放）────────────────────
 
-    /** 内边距：按你的指定固定 8dp，不跟随缩放。 */
+    /** 内边距。 */
     val QueueCardPadding = 8.dp
 
-    /** 圆角：按你的指定固定 8dp，不跟随缩放。 */
+    /** 圆角。 */
     val QueueCardRadius = 8.dp
 
     /** 卡片标题「消息队列」的字号与高度。 */
@@ -234,26 +235,26 @@ internal object ChatInputGeometry {
     val QueueCardTitleHeight: Dp = 10.dp
 
     /** 队列消息与更多工具 FAB 之间的边距。 */
-    val QueueCardGapToFab: Dp = 8.dp * Scale
+    val QueueCardGapToFab: Dp = 8.dp
 
     /** 单条消息右侧动作按钮的边长。 */
-    val QueueActionSize: Dp = 24.dp * Scale
+    val QueueActionSize: Dp = 24.dp
 
-    val QueueActionIconSize: Dp = 16.dp * Scale
+    val QueueActionIconSize: Dp = 16.dp
 
-    // ── 更多工具 FAB ──────────────────────────────────────────────
+    // ── 更多工具 FAB（附属区，不随输入栏缩放）────────────────────
 
-    val FabRadius: Dp = 12.dp * Scale
+    val FabRadius: Dp = 12.dp
 
     /** 图标与文字之间的常规边距。 */
-    val ContentGap: Dp = 8.dp * Scale
+    val ContentGap: Dp = 8.dp
 }
 
-/** 更多工具 FAB 的预设尺寸。尺寸与图标一起缩，圆角恒为 [ChatInputGeometry.FabRadius]。 */
+/** 更多工具 FAB 的预设尺寸。圆角恒为 [ChatInputGeometry.FabRadius]。 */
 enum class MoreToolsFabSize(val size: Dp, val iconSize: Dp) {
-    Small(48.dp * ChatInputGeometry.Scale, 24.dp * ChatInputGeometry.Scale),
-    Medium(60.dp * ChatInputGeometry.Scale, 32.dp * ChatInputGeometry.Scale),
-    Big(72.dp * ChatInputGeometry.Scale, 48.dp * ChatInputGeometry.Scale),
+    Small(48.dp, 24.dp),
+    Medium(60.dp, 32.dp),
+    Big(72.dp, 48.dp),
 }
 
 /** 按钮在拼接组里的位置，决定四个角各自用外缘半径还是内缘半径。 */
@@ -304,3 +305,4 @@ internal fun outerEdgeFactors(before: List<Float>, after: List<Float>): Pair<Flo
 /** 同心圆内半径：外半径减去间距。间距大于半径时退化为 0（直角）。 */
 internal fun concentricInnerRadius(outerRadius: Dp, gap: Dp): Dp =
     (outerRadius - gap).coerceAtLeast(0.dp)
+

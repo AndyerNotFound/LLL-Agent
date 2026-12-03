@@ -128,10 +128,18 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `queue card keeps the specified 8dp radius and padding`() {
-        // 这两个值由你直接指定，不跟随缩放
+    fun `aux area keeps its original size`() {
+        // 附属区（预警条 / 队列卡片 / FAB）不跟随输入栏缩放
         assertEquals(8.dp, ChatInputGeometry.QueueCardRadius)
         assertEquals(8.dp, ChatInputGeometry.QueueCardPadding)
+        assertEquals(4.dp, ChatInputGeometry.WarningTrackThickness)
+        assertEquals(8.dp, ChatInputGeometry.WarningGapToCard)
+        assertEquals(8.dp, ChatInputGeometry.QueueCardGapToFab)
+        assertEquals(12.dp, ChatInputGeometry.FabRadius)
+        assertEquals(48.dp, MoreToolsFabSize.Small.size)
+        assertEquals(60.dp, MoreToolsFabSize.Medium.size)
+        assertEquals(72.dp, MoreToolsFabSize.Big.size)
+        assertEquals(384.dp, ChatInputGeometry.FloatingCardMaxHeight)
     }
 
     @Test
@@ -145,15 +153,13 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `fab presets scale icon with container`() {
-        assertEquals((48.dp * scale).value, MoreToolsFabSize.Small.size.value, 0.01f)
-        assertEquals((60.dp * scale).value, MoreToolsFabSize.Medium.size.value, 0.01f)
-        assertEquals((72.dp * scale).value, MoreToolsFabSize.Big.size.value, 0.01f)
-        assertEquals((24.dp * scale).value, MoreToolsFabSize.Small.iconSize.value, 0.01f)
-        assertEquals((32.dp * scale).value, MoreToolsFabSize.Medium.iconSize.value, 0.01f)
-        assertEquals((48.dp * scale).value, MoreToolsFabSize.Big.iconSize.value, 0.01f)
-        // 圆角恒为 12dp 缩放值，不随尺寸变
-        assertEquals((12.dp * scale).value, ChatInputGeometry.FabRadius.value, 0.01f)
+    fun `fab presets keep icon proportional to container`() {
+        // 图标恒为尺寸的一半
+        MoreToolsFabSize.entries.forEach { preset ->
+            assertEquals(preset.size.value / 2f, preset.iconSize.value, 0.01f)
+        }
+        // 圆角恒为 12dp，不随尺寸变
+        assertEquals(12.dp, ChatInputGeometry.FabRadius)
     }
 
     @Test

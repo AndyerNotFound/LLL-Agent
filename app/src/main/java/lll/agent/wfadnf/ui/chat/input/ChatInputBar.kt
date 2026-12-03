@@ -363,8 +363,6 @@ fun ChatInputBar(
                 InputAuxBlock(
                     state = state.aux,
                     running = state.running,
-                    queueExpanded = queueExpanded,
-                    toolsExpanded = floatingOpen,
                     collapsed = fullscreen,
                     onEvent = { event ->
                         when (event) {
@@ -566,23 +564,41 @@ fun ChatInputBar(
                 (if (state.aux.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp)
             // FAB 右缘距屏幕 = 卡片左右边距 + 卡片内边距
             val sideInset = horizontalInset + ChatInputGeometry.CardEdgePadding
+            val floatingWidth = (configuration.screenWidthDp.dp - sideInset * 2)
+                .coerceAtLeast(ChatInputGeometry.ButtonSize)
             FloatingCard(
                 visible = true,
-                items = state.moreToolsItems,
-                width = (configuration.screenWidthDp.dp - sideInset * 2)
-                    .coerceAtLeast(ChatInputGeometry.ButtonSize),
+                width = floatingWidth,
                 onDismiss = {
                     floatingOpen = false
                     queueExpanded = false
                 },
-                onSelect = { item ->
-                    floatingOpen = false
-                    callbacks.onValueChange(appendQuickMessage(state.value, item.title))
-                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = sideInset, bottom = fabBottom),
-            )
+            ) {
+                if (queueExpanded) {
+                    FloatingQueueList(
+                        queued = state.aux.queued,
+                        onEdit = { message ->
+                            queueExpanded = false
+                            callbacks.onAuxEvent(InputAuxEvent.EditQueued(message))
+                        },
+                        onCancel = { message ->
+                            callbacks.onAuxEvent(InputAuxEvent.CancelQueued(message))
+                        },
+                    )
+                } else {
+                    FloatingMenuList(
+                        items = state.moreToolsItems,
+                        cardWidth = floatingWidth,
+                        onSelect = { item ->
+                            floatingOpen = false
+                            callbacks.onValueChange(appendQuickMessage(state.value, item.title))
+                        },
+                    )
+                }
+            }
         }
 
         // ── 图层 6：Sheet ────────────────────────────────────────
