@@ -143,7 +143,9 @@ impl Call {
     fn completion_slot(&mut self) -> Result<(&mut ReplySlot, bool), InboxError> {
         match &mut self.replies {
             Replies::Blocking(slot) => Ok((slot, false)),
-            Replies::Detached { result: Some(slot), .. } => Ok((slot, true)),
+            Replies::Detached {
+                result: Some(slot), ..
+            } => Ok((slot, true)),
             Replies::Detached { result: None, .. } => Err(InboxError::InactiveCall),
         }
     }
@@ -206,7 +208,10 @@ impl Queue {
             .saturating_sub(self.usage.resident_bytes)
     }
 
-    pub fn submit_user<'a>(&mut self, payload: &'a str) -> Result<Submission<'a, Uuid>, InboxError> {
+    pub fn submit_user<'a>(
+        &mut self,
+        payload: &'a str,
+    ) -> Result<Submission<'a, Uuid>, InboxError> {
         let in_memory = payload.len() <= self.free_memory();
         self.reserve(Charge {
             messages: 1,
