@@ -108,7 +108,13 @@ internal fun ChatInputTextField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(contentPadding),
-                contentAlignment = Alignment.CenterStart,
+                // 全屏时内容从顶部开始向下延展（M3 全屏文本框的样子），
+                // 不再垂直居中（那样全屏时占位符和光标悬在屏幕中间）。
+                contentAlignment = if (fillHeight != null) {
+                    Alignment.TopStart
+                } else {
+                    Alignment.CenterStart
+                },
             ) {
                 if (value.isEmpty()) {
                     placeholderContent()

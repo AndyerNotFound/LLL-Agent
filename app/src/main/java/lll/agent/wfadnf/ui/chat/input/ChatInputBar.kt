@@ -355,6 +355,9 @@ fun ChatInputBar(
             minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
         }
     }
+    // 卡片栈（含抽屉）的占用高度：抽屉关闭时只占卡片高，打开时露出 reveal。
+    // 抽屉本体用固定全展开高度 + translationY 滑动，外层 Box 用这个高度裁剪。
+    val drawerStackHeight = cardHeight + drawerReveal * drawerProgress
 
     // ── 模型 chip ────────────────────────────────────────────────
     val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
@@ -436,10 +439,14 @@ fun ChatInputBar(
             }
 
             // ── 卡片栈：抽屉 / 卡片 / 按钮 / 全屏按钮 同底对齐 ────
+            // 高度用动画的 drawerStackHeight 并裁剪：抽屉本体固定全展开高度，
+            // 用 translationY 从这里滑入滑出，超出的部分被裁掉。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .wrapContentHeight(Alignment.Bottom),
+                    .height(drawerStackHeight)
+                    .clipToBounds(),
+                contentAlignment = Alignment.BottomCenter,
             ) {
                 // 图层 1：抽屉卡片（低于卡片）
                 ChatInputDrawer(

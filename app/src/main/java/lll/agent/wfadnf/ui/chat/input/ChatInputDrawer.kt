@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.roundToPx
 import lll.agent.wfadnf.R
 
 /**
@@ -66,18 +68,17 @@ internal fun ChatInputDrawer(
 ) {
     if (progress <= 0f) return
 
-    // 抽屉高度 = 卡片高度 + 露出部分 × 进度。
-    // 之前用 fullHeight * progress，而 fullHeight 依赖正在变化的 cardHeight，
-    // 关闭时 cardHeight 一胀 fullHeight 就跟着胀，drawerHeight 先向上胀再收起。
-    // 改成 cardHeight + reveal*progress 后，cardHeight 与 reveal*progress 同步
-    // （同一个动画源），drawerHeight 恒等于目标总高，不再瞬跳。
-    // 不短于卡片：保证圆角始终是完整半径，轮廓与卡片重合，不会露出直角。
-    val drawerHeight = cardHeight + reveal * progress
+    // 抽屉本体固定全展开高度，用 translationY 滑入滑出：
+    // 关闭时向下偏移 reveal（reveal 部分滑进卡片、被外层 Box 裁掉），
+    // 打开时滑回原位。占用空间由外层 Box 的动画高度（drawerStackHeight）控制。
+    // 这是「滑动」而不是「高度变化」——抽屉自身高度不变，只是位置在滑。
+    val slideY = reveal * (1f - progress)
 
     Surface(
         modifier = modifier
             .width(cardWidth)
-            .height(drawerHeight)
+            .height(cardHeight + reveal)
+            .offset { IntOffset(0, slideY.roundToPx()) }
             .clip(RoundedCornerShape(ChatInputGeometry.CardRadius))
             .testTag(ChatInputTags.DRAWER),
         shape = RoundedCornerShape(ChatInputGeometry.CardRadius),
