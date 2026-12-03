@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -38,7 +39,6 @@ import lll.agent.wfadnf.ui.chat.input.ChatInputBar
 import lll.agent.wfadnf.ui.chat.input.ChatInputCallbacks
 import lll.agent.wfadnf.ui.chat.input.ChatInputUiState
 import lll.agent.wfadnf.ui.chat.input.ContextWarningSpec
-import lll.agent.wfadnf.ui.chat.input.editModeBlur
 import lll.agent.wfadnf.ui.chat.input.InputAuxEvent
 import lll.agent.wfadnf.ui.chat.input.InputAuxState
 import lll.agent.wfadnf.ui.chat.input.InputMenuItem
@@ -48,6 +48,7 @@ import lll.agent.wfadnf.ui.chat.input.QueuedMessage
 import lll.agent.wfadnf.ui.chat.input.QuickMessage
 import lll.agent.wfadnf.ui.chat.input.SheetOption
 import lll.agent.wfadnf.ui.chat.input.SheetSection
+import lll.agent.wfadnf.ui.chat.input.editModeBlur
 
 /**
  * 输入栏 Demo。
@@ -207,6 +208,26 @@ fun AgentHomeScreen() {
                 )
                 Slider(value = contextUse, onValueChange = { contextUse = it }, valueRange = 0f..1f)
                 Text("队列：${queue.size} 条", style = MaterialTheme.typography.bodySmall)
+                // 一键回到初始演示状态，方便反复调试同一套动画
+                Button(
+                    onClick = {
+                        input = ""
+                        running = false
+                        editing = false
+                        lastAction = ""
+                        asrConfigured = false
+                        recording = false
+                        contextUse = 0.82f
+                        showFab = true
+                        fabPreset = 0
+                        queue = listOf(
+                            QueuedMessage("q1", "下一条：把这段改得更短"),
+                            QueuedMessage("q2", "再补一个边界情况的测试"),
+                        )
+                    },
+                ) {
+                    Text("重置状态")
+                }
             }
 
             ChatInputBar(

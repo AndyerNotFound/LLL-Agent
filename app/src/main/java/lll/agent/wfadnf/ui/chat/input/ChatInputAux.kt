@@ -422,13 +422,12 @@ internal fun InputAuxBlock(
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "auxTopRowHeight",
     )
-    // 不再 if collapsed 直接给 0，也不提前 return：fabSlot / queueHeight / warningHeight
-    // 都是动画值，collapsed 时各自收拢到 0，contentHeight 跟着平滑到 0。
-    // 这样切换全屏时上方组件是滑入收起，不是整块瞬跳消失。
-    val contentHeight = topRowHeight +
-        (if (topRowHeight > 0.dp) gap else 0.dp) +
-        warningHeight +
-        (if (warningHeight > 0.dp) gap else 0.dp)
+    // 整块高度用抽屉同款数学：(内容高 + gap) × 进度，进度归零整块平滑收到 0。
+    // 之前 gap 用 if (height > 0) 条件判断，高度到 0 那一瞬 gap 突然消失，
+    // 预警条最后就是「瞬跳消失」而不是滑入收起。
+    val topRowProgress = maxOf(fabReveal, queueReveal)
+    val contentHeight = topRowHeight + gap * topRowProgress +
+        warningHeight + gap * warningReveal
 
     Column(
         modifier = modifier
@@ -486,13 +485,13 @@ internal fun InputAuxBlock(
                         .align(Alignment.BottomEnd),
                 )
             }
-            Spacer(Modifier.height(gap))
+            Spacer(Modifier.height(gap * topRowProgress))
         }
 
         if (warningHeight > 0.dp) {
             ContextWarningRow(spec = state.warning, running = running)
-            // 预警行与卡片顶边之间固定 8dp
-            Spacer(Modifier.height(gap))
+            // 预警行与卡片顶边的间距随 reveal 一起收，不再瞬跳
+            Spacer(Modifier.height(gap * warningReveal))
         }
     }
 }
