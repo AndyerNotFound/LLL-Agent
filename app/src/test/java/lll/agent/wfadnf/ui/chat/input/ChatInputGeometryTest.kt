@@ -76,10 +76,12 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `expanded field end is symmetric with the start`() {
-        // 全屏按钮移除后，右侧不再多留一个按钮带，左右边距对称
+    fun `expanded field end reserves the button band`() {
+        // 按钮行横跨整个卡片宽度，右侧必须留出按钮带，
+        // 否则输入框会压到发送按钮上。全屏按钮移除后不再多留一个按钮位。
         assertEquals(
-            ChatInputGeometry.FieldExpandedStart.value,
+            (ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
+                ChatInputGeometry.FieldExpandedEnd).value,
             ChatInputGeometry.FieldExpandedEndTotal.value,
             0.01f,
         )

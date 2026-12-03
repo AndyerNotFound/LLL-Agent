@@ -187,10 +187,9 @@ fun ChatInputBar(
         else -> DrawerSource.None
     }
     val drawerOpen = resolvedDrawer != DrawerSource.None
-    // 抽屉展开进度：drawerReserve 与抽屉高度共用这一个动画源。
-    // 用 rememberContainerProgress（和 cardHeight 的 rememberContainerHeight 同一套
-    // 节流机制），而不是 animateFloatAsState——两者更新频率不一致时，
-    // cardHeight 滞后一拍，drawerHeight 就被带歪（关闭时先拉高再隐藏）。
+    // 抽屉展开进度。
+    // 用 rememberContainerProgress（384ms 节流）而不是 animateFloatAsState：
+    // 抽屉是「容器变换」，节流才能保证被打断时以当前形状变换到新形状。
     val drawerProgress by rememberContainerProgress(
         target = if (drawerOpen) 1f else 0f,
     )
@@ -283,11 +282,17 @@ fun ChatInputBar(
     )
     // 输入框实测的自然高度，是卡片高度的唯一输入
     var fieldNaturalHeight by remember { mutableStateOf(ChatInputGeometry.FieldMinHeight) }
-    val fieldHeight by rememberContainerHeight(
-        target = fieldNaturalHeight.coerceIn(
+    // 用 animateDpAsState 而不是 rememberContainerHeight：
+    // 后者是 384ms 节流（每 384ms 才重算一次目标），打字时每敲一个字符
+    // 就重起一段动画，尺寸永远滞后一截，手感不跟手。
+    // 打字场景要的是连续跟手，这里不能用容器变换的节流器。
+    val fieldHeight by animateDpAsState(
+        targetValue = fieldNaturalHeight.coerceIn(
             ChatInputGeometry.FieldMinHeight,
             fieldMaxHeightValue,
         ),
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "fieldHeight",
     )
 
     val leftGroupCollapsed =
@@ -304,8 +309,14 @@ fun ChatInputBar(
     )
 
     // ── 卡片高度 ─────────────────────────────────────────────────
+    // 卡片高度由输入框推导，也要跟手：打字时它若走 384ms 节流，
+    // 卡片会比输入框慢一截，看起来就是「输入框先长、卡片后撑」。
     val naturalCardHeight = fieldTop + fieldHeight + fieldBottom
-    val cardHeight by rememberContainerHeight(target = naturalCardHeight)
+    val cardHeight by animateDpAsState(
+        targetValue = naturalCardHeight,
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "cardHeight",
+    )
 
     // ── 抽屉可用高度 ─────────────────────────────────────────────
     val drawerCeiling = drawerTopLimit(statusBarHeight)

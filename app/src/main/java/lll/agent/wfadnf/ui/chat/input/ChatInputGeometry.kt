@@ -120,8 +120,13 @@ internal object ChatInputGeometry {
     val FieldTextSize: TextUnit = 14.sp
     val FieldLineHeight: TextUnit = 20.sp
 
-    /** 展开态输入框右边缘到卡片右边缘的距离：与左边距对称。 */
-    val FieldExpandedEndTotal: Dp = FieldExpandedEnd
+    /**
+     * 展开态输入框右边缘到卡片右边缘的距离：按钮带 + 边距。
+     *
+     * 按钮行横跨整个卡片宽度，所以右侧必须留出按钮带，
+     * 否则输入框会压到发送按钮上。全屏按钮移除后不再多留一个按钮位。
+     */
+    val FieldExpandedEndTotal: Dp = CardEdgePadding + ButtonSize + FieldExpandedEnd
 
     /** 展开态输入框下边缘到卡片下边缘的距离：底边距 + 按钮带。 */
     val FieldExpandedBottomTotal: Dp = CardEdgePadding + ButtonSize + FieldExpandedBottom
