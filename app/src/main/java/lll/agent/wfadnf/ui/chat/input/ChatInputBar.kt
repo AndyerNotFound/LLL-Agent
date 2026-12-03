@@ -575,6 +575,7 @@ fun ChatInputBar(
                 visible = floatingOpen,
                 width = floatingWidth,
                 items = state.moreToolsItems,
+                fabSize = state.aux.moreTools.size.size,
                 onSelect = { item ->
                     floatingOpen = false
                     callbacks.onValueChange(appendQuickMessage(state.value, item.title))
@@ -589,6 +590,7 @@ fun ChatInputBar(
                 visible = queueExpanded,
                 width = floatingWidth,
                 queued = state.aux.queued,
+                fabSize = state.aux.moreTools.size.size,
                 onEdit = { message ->
                     queueExpanded = false
                     callbacks.onAuxEvent(InputAuxEvent.EditQueued(message))

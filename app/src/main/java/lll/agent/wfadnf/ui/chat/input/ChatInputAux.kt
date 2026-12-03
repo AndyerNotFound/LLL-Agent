@@ -16,13 +16,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -338,9 +342,9 @@ internal fun InputAuxBlock(
     )
 
     val gap = ChatInputGeometry.WarningGapToCard
-    // FAB 槽位：宽高共用这一个值，隐藏时收到 0，邻居据此连续补位
+    // FAB 槽位：宽高共用这一个值，隐藏时收到 0
     val fabSlot = fabSize * fabReveal
-    // 队列卡片高度与 FAB 顶边齐平，因此同样由 fabSize 推导
+    // 队列卡片高度与 FAB 顶边齐平，同样由 fabSize 推导
     val queueHeight = fabSize * queueReveal
     val warningHeight = ChatInputGeometry.WarningRowHeight * warningReveal
 
@@ -364,24 +368,36 @@ internal fun InputAuxBlock(
         verticalArrangement = Arrangement.Bottom,
     ) {
         if (topRowVisible) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
+            // 用 Box + 两端对齐，而不是 Row + weight：
+            // weight 子项一旦因高度归零而退出组合，槽位会瞬间消失，
+            // 后面的 FAB 就会被 Row 的 Start 排列拽到左边 —— 这正是「FAB 瞬跳到左边」的原因。
+            // Box 里 FAB 固定贴右下角，它的水平位置与队列卡片是否存在完全无关。
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topRowHeight),
             ) {
+                val rowWidth = maxWidth
+                // 队列卡片宽度随显隐进度收缩，从自己的左下角收起
+                val queueWidth = (
+                    rowWidth - fabSlot -
+                        ChatInputGeometry.QueueCardGapToFab * fabReveal
+                    ).coerceAtLeast(0.dp)
                 QueueChip(
                     count = state.queued.size,
+                    width = queueWidth,
                     height = queueHeight,
                     alpha = queueReveal,
                     onClick = { onEvent(InputAuxEvent.QueueClick) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.align(Alignment.BottomStart),
                 )
-                Spacer(Modifier.width(ChatInputGeometry.QueueCardGapToFab * fabReveal))
                 MoreToolsFab(
                     size = fabSize,
                     iconSize = state.moreTools.size.iconSize,
                     slot = fabSlot,
                     reveal = fabReveal,
                     onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
+                    modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
             Spacer(Modifier.height(gap))
@@ -407,15 +423,19 @@ internal fun InputAuxBlock(
 @Composable
 private fun QueueChip(
     count: Int,
+    width: Dp,
     height: Dp,
     alpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (height <= 0.dp) return
-    val radius = minOf(ChatInputGeometry.QueueCardRadius, height / 2)
+    // 宽、高、透明度由同一组进度推导：任一归零就整块消失，
+    // 不会出现「高度收到 0 但宽度还在」的那一截残留。
+    if (width <= 0.dp || height <= 0.dp) return
+    val radius = minOf(ChatInputGeometry.QueueCardRadius, height / 2, width / 2)
     Surface(
         modifier = modifier
+            .width(width)
             .height(height)
             .graphicsLayer { this.alpha = alpha }
             .testTag(ChatInputTags.QUEUE_CARD)
@@ -477,13 +497,14 @@ private fun MoreToolsFab(
     slot: Dp,
     reveal: Float,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (slot <= 0.dp) return
     val progress = reveal.coerceIn(0f, 1f)
     val radius = minOf(ChatInputGeometry.FabRadius, size / 2)
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(slot)
             .height(size),
         contentAlignment = Alignment.BottomEnd,
@@ -529,15 +550,21 @@ private fun MoreToolsFab(
  * 现在**始终组合**，由 [visible] 驱动 0 → 1 / 1 → 0；完全收起后才从绘制树摘掉，
  * 状态留在树上，下次仍从 0 开始播。
  *
- * ## 从触发点长出来
+ * ## 从触发组件那一块长出来
  *
- * 变换锚点由 [originX] / [originY] 给出：
- * - 更多工具：锚在右下角（1, 1），从 FAB 那一角向左上长开；
- * - 队列消息：锚在左下角（0, 1），从队列卡片那一角向右上长开。
+ * 只做 `graphicsLayer` 等比缩放是不够的：那是以浮窗自身为锚点整体放大，
+ * 看起来像「凭空放大」，而不是「从 FAB 长出来」。
  *
- * 两个浮窗是**两个独立实例**，各自持有自己的进度。
- * 之前共用一个实例，关闭队列时内容先被换成菜单、再播退场，
- * 慢放能看到高度先跳到菜单高度才收起来。
+ * 真正的容器变换要同时做三件事：
+ * 1. **位置**：从触发点（[originX] / [originY] 处的锚点）插值到最终位置；
+ * 2. **尺寸**：宽、高从触发组件的大小插值到浮窗最终大小；
+ * 3. **圆角**：从触发组件的圆角插值到浮窗圆角。
+ *
+ * 这三者共用同一个进度 [progress]，所以形变是连续的，中途打断也能从当前形状续跑。
+ *
+ * 用 `layout` 改尺寸而不是 `graphicsLayer` 缩放：
+ * 缩放会把内部文字一起拉变形（1dp 描边变成 0.3dp、字号被压缩），
+ * 而改尺寸是真正的重排，文字始终清晰。
  */
 @Composable
 private fun FloatingSurface(
@@ -545,6 +572,9 @@ private fun FloatingSurface(
     width: Dp,
     originX: Float,
     originY: Float,
+    originWidth: Dp,
+    originHeight: Dp,
+    originRadius: Dp,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -556,31 +586,63 @@ private fun FloatingSurface(
     val p = progress.coerceIn(0f, 1f)
     if (p <= 0f) return
 
-    Surface(
+    // 量出内容想要的高度：浮窗贴合内容，上限 384dp
+    var naturalHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    val targetHeight = naturalHeight
+        .coerceIn(originHeight, ChatInputGeometry.FloatingCardMaxHeight)
+
+    // 容器变换：宽、高、圆角一起从触发组件的形状插值到浮窗形状
+    val currentWidth = dpLerp(originWidth, width, p)
+    val currentHeight = dpLerp(originHeight, targetHeight, p)
+    val currentRadius = dpLerp(originRadius, ChatInputGeometry.QueueCardRadius, p)
+
+    Box(
         modifier = modifier
-            .width(width)
-            .heightIn(max = ChatInputGeometry.FloatingCardMaxHeight)
-            .graphicsLayer {
-                scaleX = p
-                scaleY = p
-                transformOrigin = TransformOrigin(originX, originY)
-                alpha = p
-            }
+            // 尺寸随进度形变；内容按最终尺寸测量，因此不会来回抖动
+            .width(currentWidth)
+            .height(currentHeight)
+            .graphicsLayer { alpha = p }
             .testTag(ChatInputTags.FLOATING_CARD),
-        shape = RoundedCornerShape(ChatInputGeometry.QueueCardRadius),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            ChatInputGeometry.CardStrokeWidth,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        ),
-        tonalElevation = 0.dp,
     ) {
-        Column(
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(ChatInputGeometry.DrawerPadding),
+                .size(width, height = targetHeight)
+                .align(
+                    when {
+                        originX < 0.5f && originY > 0.5f -> Alignment.BottomStart
+                        originX > 0.5f && originY > 0.5f -> Alignment.BottomEnd
+                        else -> Alignment.Center
+                    },
+                )
+                // 内容先按最终尺寸排好，再整体缩进当前形状里。
+                // 这样动画期间文字不会逐帧重排，只是被裁切。
+                .graphicsLayer {
+                    val sx = if (width > 0.dp) currentWidth / width else 1f
+                    val sy = if (targetHeight > 0.dp) currentHeight / targetHeight else 1f
+                    scaleX = sx
+                    scaleY = sy
+                    transformOrigin = TransformOrigin(originX, originY)
+                },
+            shape = RoundedCornerShape(currentRadius),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(
+                ChatInputGeometry.CardStrokeWidth,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            ),
+            tonalElevation = 0.dp,
         ) {
-            content()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged {
+                        val h = with(density) { it.height.toDp() }
+                        if (h != naturalHeight) naturalHeight = h
+                    }
+                    .padding(ChatInputGeometry.DrawerPadding),
+            ) {
+                content()
+            }
         }
     }
 }
@@ -597,12 +659,18 @@ internal fun MoreToolsFloatingCard(
     items: List<InputMenuItem>,
     onSelect: (InputMenuItem) -> Unit,
     modifier: Modifier = Modifier,
+    fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
     FloatingSurface(
         visible = visible,
         width = width,
+        // 锚在右下角：从 FAB 那一角向左上长开
         originX = 1f,
         originY = 1f,
+        // 起点就是 FAB 本身的尺寸与圆角
+        originWidth = fabSize,
+        originHeight = fabSize,
+        originRadius = ChatInputGeometry.FabRadius,
         modifier = modifier,
     ) {
         LazyColumn(
@@ -639,12 +707,18 @@ internal fun QueueFloatingCard(
     onEdit: (QueuedMessage) -> Unit,
     onCancel: (QueuedMessage) -> Unit,
     modifier: Modifier = Modifier,
+    fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
     FloatingSurface(
         visible = visible,
         width = width,
+        // 锚在左下角：从队列卡片那一角向右上长开
         originX = 0f,
         originY = 1f,
+        // 起点是队列卡片自身的尺寸与圆角
+        originWidth = width - fabSize - ChatInputGeometry.QueueCardGapToFab,
+        originHeight = fabSize,
+        originRadius = ChatInputGeometry.QueueCardRadius,
         modifier = modifier,
     ) {
         LazyColumn(
