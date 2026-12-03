@@ -589,8 +589,13 @@ private fun MoreToolsFab(
     Box(
         modifier = modifier
             .width(width)
-            .heightIn(max = ChatInputGeometry.FloatingCardMaxHeight)
-            // 高度由内容决定，自动动画：收起 = FAB，展开 = 列表
+            // 收起态强制宽高相等（FAB 是正方形），展开态才放开高度。
+            // 之前让内容决定高度，而图标比 FAB 小，所以 FAB 被压成了扁椭圆。
+            .heightIn(
+                min = if (expanded) 0.dp else slot,
+                max = if (expanded) ChatInputGeometry.FloatingCardMaxHeight else slot,
+            )
+            // 高度变化自动动画：收起 = FAB，展开 = 列表
             .animateContentSize()
             .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
