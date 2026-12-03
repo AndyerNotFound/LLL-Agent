@@ -249,14 +249,21 @@ fun ChatInputBar(
     // 卡片底部距屏幕底的距离（IME / 导航栏 + 底部 inset），全屏高度要减掉它，
     // 否则 IME 唤起时卡片顶部会超出状态栏。
     val cardBottomFromScreen = windowBottomInset + bottomInset
-    // 全屏：吃满屏幕；抽屉唤起时让出 256dp，键盘唤起时忽略这段让位。
-    // drawerReserve 也走动画：抽屉一关它若立刻从 256 跳到 0，fullscreenHeight
-    // 会瞬间变大，和抽屉的滑出动画不同步，看起来就是「卡片瞬跳一下再消失」。
+    // 全屏：吃满屏幕；抽屉唤起时让出一段高度，键盘唤起时忽略这段让位。
+    //
+    // 让位高度 = 抽屉实际露出的高度，不是一刀切 256dp：
+    // - 编辑中抽屉只露一条标题（EditDrawerReveal ≈ 30-40dp），给 256dp 会把
+    //   全屏输入框压掉一大截，上半屏留白；
+    // - 普通抽屉（列表）才给 FullscreenDrawerReserve。
+    //
+    // 更关键的是：让位高度 == 抽屉 reveal 时，抽屉总高 = reveal + cardHeight
+    // = fullscreenHeight（常数），drawerHeight 只随 progress 平滑变化，
+    // 关闭时不会先向上胀一段再收起。
     val drawerReserve by animateDpAsState(
-        targetValue = if (fullscreen && drawerOpen && !keyboardVisible) {
-            FullscreenDrawerReserve
-        } else {
-            0.dp
+        targetValue = when {
+            !fullscreen || !drawerOpen || keyboardVisible -> 0.dp
+            resolvedDrawer == DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
+            else -> FullscreenDrawerReserve
         },
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "drawerReserve",

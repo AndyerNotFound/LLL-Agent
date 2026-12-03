@@ -70,7 +70,7 @@ internal object ChatInputGeometry {
     // ── 屏幕边距（不缩放）────────────────────────────────────────
 
     /** 收起态：左 / 右 / 下三边到屏幕的距离。 */
-    val CollapsedScreenInset = 24.dp
+    val CollapsedScreenInset = 32.dp
 
     /** 展开且键盘唤起：左 / 右 / 下缩到 8dp。 */
     val ExpandedScreenInset = 8.dp
