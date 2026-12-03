@@ -218,6 +218,7 @@ internal fun LeftButtonGroup(
  * 裁切才是「从 Logo 后面长出来」。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun ModelChipButton(
     label: String,
     expanded: Boolean,

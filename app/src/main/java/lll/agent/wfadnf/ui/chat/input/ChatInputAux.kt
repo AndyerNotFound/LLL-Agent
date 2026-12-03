@@ -3,6 +3,7 @@ package lll.agent.wfadnf.ui.chat.input
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -291,21 +292,16 @@ internal fun InputAuxBlock(
     )
     val hasQueue = state.queued.isNotEmpty() && !collapsed
 
-    val contentHeight = if (collapsed) {
-        0.dp
+    // 高度构成：顶行（队列卡片 / FAB，取较高者）+ 8 + 预警行 + 8（贴卡片顶边）
+    val topRowHeight = if (hasQueue || state.moreTools.visible) {
+        fabSize.coerceAtLeast(ChatInputGeometry.ButtonSize) + ChatInputGeometry.WarningGapToCard
     } else {
-        (if (hasQueue || state.moreTools.visible) {
-            fabSize.coerceAtLeast(ChatInputGeometry.ButtonSize) +
-                ChatInputGeometry.WarningGapToCard
-        } else {
-            0.dp
-        }) + (if (state.warning.visible) {
-            ChatInputGeometry.WarningRowHeight
-        } else {
-            0.dp
-        }) +
-            // 预警条与卡片顶边之间固定 8dp
-            ChatInputGeometry.WarningGapToCard
+        0.dp
+    }
+    val warningHeight = if (state.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp
+    val contentHeight = when {
+        collapsed -> 0.dp
+        else -> topRowHeight + warningHeight + ChatInputGeometry.WarningGapToCard
     }
     // 外框高度用容器变换收放：0 时不占位，卡片就能一路顶到屏幕上方
     val frameHeight by animateDpAsState(
