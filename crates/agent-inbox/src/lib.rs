@@ -11,7 +11,10 @@
 //! opens the next receive point. The loop commits each eligible selection to
 //! history before using it. A selection containing provider replies belongs
 //! immediately after its originating provider tool calls in the model context.
-//! Inputs queued while the agent is busy wait for the next receive point.
+//! Provider reply batches take precedence over user inputs and background
+//! results. Outside of a provider batch, user input is FIFO and background
+//! results gain priority after [`InboxConfig::promote_background_after`].
+//! The model adapter must render background results as tool-originated data.
 
 #![forbid(unsafe_code)]
 

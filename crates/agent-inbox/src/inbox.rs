@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{
     AgentAddress, AgentPhase, HistoryMessage, HistoryStore, InboxConfig, InboxError, ToolCallId,
     ToolOutcome, ToolRequest,
+    model::{MAX_MESSAGES, MAX_PAYLOAD_BYTES},
     queue::{Batch, Queue},
 };
 
@@ -22,7 +23,11 @@ impl Shared {
     }
 
     fn close(&self) {
-        let queue = self.lock().take();
+        let queue = self
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         self.changed.notify_one();
         drop(queue);
     }
@@ -46,25 +51,37 @@ pub struct AgentInbox {
 
 impl AgentInbox {
     pub fn new(address: AgentAddress, config: InboxConfig) -> Result<Self, InboxError> {
-        if config.max_messages == 0 || config.max_payload_bytes == 0 || config.history_retry_delay.is_zero() {
+        if !(1..=MAX_MESSAGES).contains(&config.max_messages)
+            || !(1..=MAX_PAYLOAD_BYTES).contains(&config.max_payload_bytes)
+            || config.history_retry_delay.is_zero()
+        {
             return Err(InboxError::InvalidConfig);
         }
         Ok(Self {
             address,
             phase: AgentPhase::Idle,
-            shared: Arc::new(Shared { queue: Mutex::new(Some(Queue::new(config))), changed: Condvar::new() }),
+            shared: Arc::new(Shared {
+                queue: Mutex::new(Some(Queue::new(config))),
+                changed: Condvar::new(),
+            }),
             pending: None,
             retry_delay: config.history_retry_delay,
         })
     }
 
+    /// Give this sender to the trusted user input adapter. Tool workers get a
+    /// call-specific [`ToolReplySender`].
     pub fn sender(&self) -> InboxSender {
-        InboxSender { shared: Arc::downgrade(&self.shared) }
+        InboxSender {
+            shared: Arc::downgrade(&self.shared),
+        }
     }
 
     /// Lets the owner of the worker wake and stop a blocked receiver.
     pub fn shutdown_handle(&self) -> InboxShutdown {
-        InboxShutdown { shared: Arc::downgrade(&self.shared) }
+        InboxShutdown {
+            shared: Arc::downgrade(&self.shared),
+        }
     }
 
     pub fn phase(&self) -> AgentPhase {
@@ -103,19 +120,26 @@ impl AgentInbox {
         let calls = queue.open_batch(requests)?;
         self.phase = AgentPhase::Dispatching;
         let shared = Arc::downgrade(&self.shared);
-        Ok(calls.into_iter().map(|call| ToolReplySender { shared: shared.clone(), call }).collect())
+        Ok(calls
+            .into_iter()
+            .map(|call| ToolReplySender {
+                shared: shared.clone(),
+                call,
+            })
+            .collect())
     }
 
     /// Reopens delivery after generation with no tools or after all calls in a
-    /// batch have been dispatched. Detached calls without a dispatch receipt
-    /// produce a dispatch failure. Workers may continue running after this point.
+    /// batch have been dispatched. Detached calls without a dispatch receipt or
+    /// a queued terminal result produce a dispatch failure. Workers may continue
+    /// running after this point.
     pub fn finish_step(&mut self) -> Result<(), InboxError> {
         let mut state = self.shared.lock();
         let queue = state.as_mut().ok_or(InboxError::Closed)?;
         match self.phase {
             AgentPhase::Idle => return Err(InboxError::WrongPhase),
             AgentPhase::Closed => return Err(InboxError::Closed),
-            AgentPhase::Generating => {},
+            AgentPhase::Generating => {}
             AgentPhase::Dispatching => queue.finish_dispatch(),
         }
         self.phase = AgentPhase::Idle;
@@ -157,7 +181,8 @@ impl AgentInbox {
             let now = Instant::now();
             let wait_for = if let Some(pending) = &self.pending {
                 let remaining = pending.attempted_at.map_or(Duration::ZERO, |at| {
-                    self.retry_delay.saturating_sub(now.saturating_duration_since(at))
+                    self.retry_delay
+                        .saturating_sub(now.saturating_duration_since(at))
                 });
                 if remaining.is_zero() {
                     return Ok(true);
@@ -165,18 +190,30 @@ impl AgentInbox {
                 Some(remaining)
             } else {
                 if let Some(batch) = queue.take_next(now) {
-                    self.pending = Some(PendingDelivery { batch, attempted_at: None });
+                    self.pending = Some(PendingDelivery {
+                        batch,
+                        attempted_at: None,
+                    });
                     return Ok(true);
                 }
-                queue.next_deadline().map(|deadline| deadline.saturating_duration_since(now))
+                queue
+                    .next_deadline()
+                    .map(|deadline| deadline.saturating_duration_since(now))
             };
             if !wait {
                 return Ok(false);
             }
             state = if let Some(duration) = wait_for {
-                self.shared.changed.wait_timeout(state, duration).expect("inbox lock poisoned").0
+                self.shared
+                    .changed
+                    .wait_timeout(state, duration)
+                    .expect("inbox lock poisoned")
+                    .0
             } else {
-                self.shared.changed.wait(state).expect("inbox lock poisoned")
+                self.shared
+                    .changed
+                    .wait(state)
+                    .expect("inbox lock poisoned")
             };
         }
     }
@@ -230,22 +267,33 @@ impl ToolReplySender {
     /// Records the detached dispatch receipt. The dispatcher calls this before
     /// `finish_step`, even if the worker has already finished.
     pub fn dispatched(&self) -> Result<(), InboxError> {
-        enqueue(&self.shared, |queue| queue.record_dispatch(self.call.uid, true))
+        enqueue(&self.shared, |queue| {
+            queue.record_dispatch(self.call.uid, true)
+        })
     }
 
-    /// Rejects a detached launch and releases its terminal result reservation.
+    /// Rejects a detached launch and releases its terminal result reservation
+    /// if no completion has arrived. A queued completion confirms the launch
+    /// and is delivered after the receipt.
     pub fn dispatch_failed(&self) -> Result<(), InboxError> {
-        enqueue(&self.shared, |queue| queue.record_dispatch(self.call.uid, false))
+        enqueue(&self.shared, |queue| {
+            queue.record_dispatch(self.call.uid, false)
+        })
     }
 
     /// Reports a terminal result. An oversized payload can be resubmitted in
     /// smaller form before the deadline using the same sender.
     pub fn complete(&self, outcome: ToolOutcome, payload: &str) -> Result<(), InboxError> {
-        enqueue(&self.shared, |queue| queue.record_completion(self.call.uid, outcome, payload))
+        enqueue(&self.shared, |queue| {
+            queue.record_completion(self.call.uid, outcome, payload)
+        })
     }
 }
 
-fn enqueue<T>(shared: &Weak<Shared>, insert: impl FnOnce(&mut Queue) -> Result<T, InboxError>) -> Result<T, InboxError> {
+fn enqueue<T>(
+    shared: &Weak<Shared>,
+    insert: impl FnOnce(&mut Queue) -> Result<T, InboxError>,
+) -> Result<T, InboxError> {
     let shared = shared.upgrade().ok_or(InboxError::Closed)?;
     let result = insert(shared.lock().as_mut().ok_or(InboxError::Closed)?)?;
     shared.changed.notify_one();
@@ -261,11 +309,19 @@ pub struct Delivery<'a> {
 
 impl Delivery<'_> {
     pub fn messages(&self) -> &[HistoryMessage] {
-        &self.owner.pending.as_ref().expect("claimed delivery").batch.messages
+        &self
+            .owner
+            .pending
+            .as_ref()
+            .expect("claimed delivery")
+            .batch
+            .messages
     }
 
     /// Acknowledges delivery only after the history transaction commits. Returns
     /// the acknowledged events for the caller to use in its next model request.
+    /// A commit error is returned to the loop, which can retry delivery or pause
+    /// to resolve a storage error. The inbox does not retry writes on its own.
     pub fn commit<S: HistoryStore>(self, history: &mut S) -> Result<Vec<HistoryMessage>, S::Error> {
         history.commit(&self.owner.address, self.messages())?;
         let batch = self.owner.pending.take().expect("claimed delivery").batch;

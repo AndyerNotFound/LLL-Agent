@@ -4,6 +4,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
+pub(crate) const MAX_MESSAGES: usize = 1024;
+pub(crate) const MAX_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentAddress {
@@ -39,9 +41,9 @@ pub(crate) fn validate_identifier(value: &str) -> Result<(), InboxError> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct InboxConfig {
-    /// Includes reservations and messages waiting for a history commit.
+    /// Includes reservations and messages waiting for a history commit. Valid range: 1–1024.
     pub max_messages: usize,
-    /// UTF-8 payload bytes, including reserved tool payload capacity.
+    /// UTF-8 payload bytes, including reserved tool payload capacity. Valid range: 1 byte–16 MiB.
     pub max_payload_bytes: usize,
     pub promote_background_after: Duration,
     pub history_retry_delay: Duration,
@@ -74,9 +76,13 @@ pub struct ToolCallId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolMode {
-    Blocking { reply_bytes: usize },
+    Blocking {
+        reply_bytes: usize,
+    },
     /// Reserves a separate slot for the dispatch receipt and the terminal result.
-    Detached { completion_bytes: usize },
+    Detached {
+        completion_bytes: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -115,7 +121,7 @@ pub enum MessageKind {
     },
 }
 
-/// An immutable event whose ID is reused if the history commit needs retrying.
+/// A delivery event whose ID is reused if the history commit needs retrying.
 #[derive(Clone, Eq, PartialEq)]
 pub struct HistoryMessage {
     pub id: Uuid,
@@ -145,7 +151,7 @@ impl fmt::Debug for HistoryMessage {
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum InboxError {
-    #[error("inbox capacity and history retry delay must be positive")]
+    #[error("inbox capacity is out of range or history retry delay is zero")]
     InvalidConfig,
     #[error("identifiers must contain between 1 and 256 UTF-8 bytes")]
     InvalidIdentifier,

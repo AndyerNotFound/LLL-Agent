@@ -51,7 +51,10 @@ struct ReplySlot {
 
 impl ReplySlot {
     fn new(bytes: usize) -> Self {
-        Self { bytes, message: None }
+        Self {
+            bytes,
+            message: None,
+        }
     }
 }
 
@@ -79,9 +82,10 @@ struct Call {
 impl Call {
     fn needs_completion(&self) -> bool {
         match &self.replies {
-            Replies::Blocking(slot) | Replies::Detached { result: Some(slot), .. } => {
-                slot.message.is_none()
-            }
+            Replies::Blocking(slot)
+            | Replies::Detached {
+                result: Some(slot), ..
+            } => slot.message.is_none(),
             Replies::Detached { result: None, .. } => false,
         }
     }
@@ -136,14 +140,20 @@ impl Queue {
     }
 
     pub fn push_user(&mut self, payload: &str) -> Result<Uuid, InboxError> {
-        self.reserve(Charge { messages: 1, bytes: payload.len() })?;
+        self.reserve(Charge {
+            messages: 1,
+            bytes: payload.len(),
+        })?;
         let message = HistoryMessage::new(MessageKind::UserInput, payload);
         let id = message.id;
         self.users.push_back(message);
         Ok(id)
     }
 
-    pub fn open_batch(&mut self, requests: &[ToolRequest<'_>]) -> Result<Vec<ToolCallId>, InboxError> {
+    pub fn open_batch(
+        &mut self,
+        requests: &[ToolRequest<'_>],
+    ) -> Result<Vec<ToolCallId>, InboxError> {
         if requests.is_empty() {
             return Err(InboxError::EmptyBatch);
         }
@@ -162,7 +172,10 @@ impl Queue {
             if request.timeout.is_zero() {
                 return Err(InboxError::InvalidTimeout);
             }
-            deadlines.push(now.checked_add(request.timeout).ok_or(InboxError::InvalidTimeout)?);
+            deadlines.push(
+                now.checked_add(request.timeout)
+                    .ok_or(InboxError::InvalidTimeout)?,
+            );
             match request.mode {
                 ToolMode::Blocking { reply_bytes } => charge.add_slot(reply_bytes)?,
                 ToolMode::Detached { completion_bytes } => {
@@ -173,19 +186,35 @@ impl Queue {
         }
         self.reserve(charge)?;
 
-        Ok(requests.iter().zip(deadlines).map(|(request, deadline)| {
-            let id = ToolCallId { uid: Uuid::new_v4(), provider_id: request.provider_call_id.into() };
-            let replies = match request.mode {
-                ToolMode::Blocking { reply_bytes } => Replies::Blocking(ReplySlot::new(reply_bytes)),
-                ToolMode::Detached { completion_bytes } => Replies::Detached {
-                    receipt: Receipt::Pending,
-                    result: Some(ReplySlot::new(completion_bytes)),
-                },
-            };
-            self.ordered_calls.push(id.uid);
-            self.calls.insert(id.uid, Call { id: id.clone(), deadline, replies });
-            id
-        }).collect())
+        Ok(requests
+            .iter()
+            .zip(deadlines)
+            .map(|(request, deadline)| {
+                let id = ToolCallId {
+                    uid: Uuid::new_v4(),
+                    provider_id: request.provider_call_id.into(),
+                };
+                let replies = match request.mode {
+                    ToolMode::Blocking { reply_bytes } => {
+                        Replies::Blocking(ReplySlot::new(reply_bytes))
+                    }
+                    ToolMode::Detached { completion_bytes } => Replies::Detached {
+                        receipt: Receipt::Pending,
+                        result: Some(ReplySlot::new(completion_bytes)),
+                    },
+                };
+                self.ordered_calls.push(id.uid);
+                self.calls.insert(
+                    id.uid,
+                    Call {
+                        id: id.clone(),
+                        deadline,
+                        replies,
+                    },
+                );
+                id
+            })
+            .collect())
     }
 
     pub fn record_dispatch(&mut self, uid: Uuid, accepted: bool) -> Result<(), InboxError> {
@@ -196,26 +225,47 @@ impl Queue {
         if !matches!(receipt, Receipt::Pending) {
             return Err(InboxError::DuplicateReply);
         }
-        let status = if accepted { ReplyStatus::Dispatched } else { ReplyStatus::DispatchFailed };
+        // Completion proves the launch happened even if its receipt never arrived.
+        let dispatched = accepted || result.as_ref().is_some_and(|slot| slot.message.is_some());
+        let status = if dispatched {
+            ReplyStatus::Dispatched
+        } else {
+            ReplyStatus::DispatchFailed
+        };
         *receipt = Receipt::Ready(HistoryMessage::new(
-            MessageKind::ToolReply { call: call.id.clone(), status },
+            MessageKind::ToolReply {
+                call: call.id.clone(),
+                status,
+            },
             "",
         ));
-        if !accepted && let Some(slot) = result.take() {
-            if slot.message.is_some() {
-                self.background.retain(|(call_uid, _)| *call_uid != uid);
-            }
-            self.release(Charge { messages: 1, bytes: slot.bytes });
+        if !dispatched && let Some(slot) = result.take() {
+            self.release(Charge {
+                messages: 1,
+                bytes: slot.bytes,
+            });
         }
         Ok(())
     }
 
     pub fn finish_dispatch(&mut self) {
-        let unconfirmed: Vec<_> = self.ordered_calls.iter().copied().filter(|uid| {
-            matches!(self.calls[uid].replies, Replies::Detached { receipt: Receipt::Pending, .. })
-        }).collect();
+        let unconfirmed: Vec<_> = self
+            .ordered_calls
+            .iter()
+            .copied()
+            .filter(|uid| {
+                matches!(
+                    self.calls[uid].replies,
+                    Replies::Detached {
+                        receipt: Receipt::Pending,
+                        ..
+                    }
+                )
+            })
+            .collect();
         for uid in unconfirmed {
-            self.record_dispatch(uid, false).expect("unconfirmed detached call");
+            self.record_dispatch(uid, false)
+                .expect("unconfirmed detached call");
         }
     }
 
@@ -237,9 +287,12 @@ impl Queue {
     }
 
     fn expire(&mut self, now: Instant) {
-        let mut expired: Vec<_> = self.calls.values().filter(|call| {
-            call.deadline <= now && call.needs_completion()
-        }).map(|call| (call.deadline, call.id.uid)).collect();
+        let mut expired: Vec<_> = self
+            .calls
+            .values()
+            .filter(|call| call.deadline <= now && call.needs_completion())
+            .map(|call| (call.deadline, call.id.uid))
+            .collect();
         expired.sort_unstable();
         for (_, uid) in expired {
             let call = self.calls.get_mut(&uid).expect("expired pending call");
@@ -250,7 +303,11 @@ impl Queue {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.calls.values().filter(|call| call.needs_completion()).map(|call| call.deadline).min()
+        self.calls
+            .values()
+            .filter(|call| call.needs_completion())
+            .map(|call| call.deadline)
+            .min()
     }
 
     pub fn take_next(&mut self, now: Instant) -> Option<Batch> {
@@ -259,16 +316,24 @@ impl Queue {
             return self.take_provider_batch();
         }
         let take_background = self.background.front().is_some_and(|&(_, arrived)| {
-            self.users.is_empty() || now.saturating_duration_since(arrived) >= self.config.promote_background_after
+            self.users.is_empty()
+                || now.saturating_duration_since(arrived) >= self.config.promote_background_after
         });
         let mut batch = Batch::new();
         if take_background {
             let (uid, _) = self.background.pop_front().expect("ready background event");
             let call = self.calls.remove(&uid).expect("registered background call");
-            let Replies::Detached { result: Some(slot), receipt: Receipt::Taken } = call.replies else {
+            let Replies::Detached {
+                result: Some(slot),
+                receipt: Receipt::Taken,
+            } = call.replies
+            else {
                 unreachable!("background event was selected before its provider receipt");
             };
-            batch.push(slot.message.expect("completed background result"), slot.bytes);
+            batch.push(
+                slot.message.expect("completed background result"),
+                slot.bytes,
+            );
         } else {
             let message = self.users.pop_front()?;
             let bytes = message.payload.len();
@@ -278,14 +343,20 @@ impl Queue {
     }
 
     fn take_provider_batch(&mut self) -> Option<Batch> {
-        if !self.ordered_calls.iter().all(|uid| self.calls[uid].provider_reply_ready()) {
+        if !self
+            .ordered_calls
+            .iter()
+            .all(|uid| self.calls[uid].provider_reply_ready())
+        {
             return None;
         }
         let mut batch = Batch::new();
         for uid in self.ordered_calls.drain(..) {
             let mut call = self.calls.remove(&uid).expect("registered provider call");
             match &mut call.replies {
-                Replies::Blocking(slot) => batch.push(slot.message.take().expect("complete reply"), slot.bytes),
+                Replies::Blocking(slot) => {
+                    batch.push(slot.message.take().expect("complete reply"), slot.bytes)
+                }
                 Replies::Detached { receipt, result } => {
                     let Receipt::Ready(message) = std::mem::replace(receipt, Receipt::Taken) else {
                         unreachable!("provider receipt is ready");
@@ -304,7 +375,9 @@ impl Queue {
 fn complete(call: &mut Call, outcome: ToolOutcome, payload: &str) -> Result<bool, InboxError> {
     let (slot, background) = match &mut call.replies {
         Replies::Blocking(slot) => (slot, false),
-        Replies::Detached { result: Some(slot), .. } => (slot, true),
+        Replies::Detached {
+            result: Some(slot), ..
+        } => (slot, true),
         Replies::Detached { result: None, .. } => return Err(InboxError::InactiveCall),
     };
     if slot.message.is_some() {
@@ -317,7 +390,10 @@ fn complete(call: &mut Call, outcome: ToolOutcome, payload: &str) -> Result<bool
     let kind = if background {
         MessageKind::BackgroundResult { call: id, outcome }
     } else {
-        MessageKind::ToolReply { call: id, status: ReplyStatus::Completed(outcome) }
+        MessageKind::ToolReply {
+            call: id,
+            status: ReplyStatus::Completed(outcome),
+        }
     };
     slot.message = Some(HistoryMessage::new(kind, payload));
     Ok(background)
@@ -336,26 +412,40 @@ mod tests {
             promote_background_after: age_limit,
             ..InboxConfig::default()
         });
-        let calls = queue.open_batch(&[ToolRequest {
-            provider_call_id: "detached",
-            mode: ToolMode::Detached { completion_bytes: 0 },
-            timeout: Duration::from_secs(30),
-        }]).unwrap();
+        let calls = queue
+            .open_batch(&[ToolRequest {
+                provider_call_id: "detached",
+                mode: ToolMode::Detached {
+                    completion_bytes: 0,
+                },
+                timeout: Duration::from_secs(30),
+            }])
+            .unwrap();
         let uid = calls[0].uid;
         queue.record_dispatch(uid, true).unwrap();
-        queue.record_completion(uid, ToolOutcome::Succeeded, "").unwrap();
+        queue
+            .record_completion(uid, ToolOutcome::Succeeded, "")
+            .unwrap();
         let arrived = queue.background[0].1;
         let receipt = queue.take_next(arrived).unwrap();
         queue.release(receipt.charge);
         let first = queue.push_user("first").unwrap();
         let second = queue.push_user("second").unwrap();
 
-        let before_promotion = queue.take_next(arrived + age_limit - Duration::from_nanos(1)).unwrap();
+        let before_promotion = queue
+            .take_next(arrived + age_limit - Duration::from_nanos(1))
+            .unwrap();
         assert_eq!(before_promotion.messages[0].id, first);
         queue.release(before_promotion.charge);
         let promoted = queue.take_next(arrived + age_limit).unwrap();
-        assert!(matches!(promoted.messages[0].kind, MessageKind::BackgroundResult { .. }));
+        assert!(matches!(
+            promoted.messages[0].kind,
+            MessageKind::BackgroundResult { .. }
+        ));
         queue.release(promoted.charge);
-        assert_eq!(queue.take_next(arrived + age_limit).unwrap().messages[0].id, second);
+        assert_eq!(
+            queue.take_next(arrived + age_limit).unwrap().messages[0].id,
+            second
+        );
     }
 }

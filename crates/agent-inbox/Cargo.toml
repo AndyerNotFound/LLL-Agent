@@ -7,7 +7,7 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]
-rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "uuid"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits", "uuid"] }
 thiserror = "=2.0.18"
 uuid = { version = "=1.29.3", features = ["v4"] }
 
