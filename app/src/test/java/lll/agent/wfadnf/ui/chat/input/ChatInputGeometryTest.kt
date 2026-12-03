@@ -20,30 +20,37 @@ class ChatInputGeometryTest {
     fun `collapsed card height equals corner diameter`() {
         // 圆角直径，同时等于「内边距 × 2 + 按钮」
         assertEquals(
-            ChatInputGeometry.CardRadius * 2,
-            ChatInputGeometry.CollapsedCardHeight,
+            (ChatInputGeometry.CardRadius * 2).value,
+            ChatInputGeometry.CollapsedCardHeight.value,
+            0.01f,
         )
         assertEquals(
-            ChatInputGeometry.CollapsedCardHeight,
-            ChatInputGeometry.CardEdgePadding * 2 + ChatInputGeometry.ButtonSize,
+            ChatInputGeometry.CollapsedCardHeight.value,
+            (ChatInputGeometry.CardEdgePadding * 2 + ChatInputGeometry.ButtonSize).value,
+            0.01f,
         )
     }
 
     @Test
     fun `button size follows concentric circle rule`() {
         assertEquals(
-            ChatInputGeometry.CardRadius - ChatInputGeometry.CardEdgePadding,
-            ChatInputGeometry.ButtonOuterRadius,
+            (ChatInputGeometry.CardRadius - ChatInputGeometry.CardEdgePadding).value,
+            ChatInputGeometry.ButtonOuterRadius.value,
+            0.01f,
         )
-        assertEquals(ChatInputGeometry.ButtonOuterRadius * 2, ChatInputGeometry.ButtonSize)
+        assertEquals(
+            (ChatInputGeometry.ButtonOuterRadius * 2).value,
+            ChatInputGeometry.ButtonSize.value,
+            0.01f,
+        )
     }
 
     @Test
     fun `design tokens scale down but keep proportions`() {
         // 32dp / 8dp / 48dp 是 100% 基准，实际值按 Scale 缩
-        assertEquals(32.dp * scale, ChatInputGeometry.CardRadius)
-        assertEquals(8.dp * scale, ChatInputGeometry.CardEdgePadding)
-        assertEquals(48.dp * scale, ChatInputGeometry.ButtonSize)
+        assertEquals((32.dp * scale).value, ChatInputGeometry.CardRadius.value, 0.01f)
+        assertEquals((8.dp * scale).value, ChatInputGeometry.CardEdgePadding.value, 0.01f)
+        assertEquals((48.dp * scale).value, ChatInputGeometry.ButtonSize.value, 0.01f)
     }
 
     @Test
@@ -57,58 +64,66 @@ class ChatInputGeometryTest {
     @Test
     fun `expanded card max height is chrome plus field`() {
         assertEquals(
-            ChatInputGeometry.ExpandedChromeHeight + ChatInputGeometry.FieldMaxHeight,
-            ChatInputGeometry.ExpandedCardMaxHeight,
+            (ChatInputGeometry.ExpandedChromeHeight + ChatInputGeometry.FieldMaxHeight).value,
+            ChatInputGeometry.ExpandedCardMaxHeight.value,
+            0.01f,
         )
         assertEquals(
-            ChatInputGeometry.FieldExpandedTop + ChatInputGeometry.FieldExpandedBottomTotal,
-            ChatInputGeometry.ExpandedChromeHeight,
+            (ChatInputGeometry.FieldExpandedTop +
+                ChatInputGeometry.FieldExpandedBottomTotal).value,
+            ChatInputGeometry.ExpandedChromeHeight.value,
+            0.01f,
         )
     }
 
     @Test
     fun `expanded field end reserves the fullscreen button`() {
         assertEquals(
-            ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
-                ChatInputGeometry.FieldExpandedEnd,
-            ChatInputGeometry.FieldExpandedEndTotal,
+            (ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
+                ChatInputGeometry.FieldExpandedEnd).value,
+            ChatInputGeometry.FieldExpandedEndTotal.value,
+            0.01f,
         )
     }
 
     @Test
     fun `drawer tab height fits both lines`() {
         assertEquals(
-            ChatInputGeometry.DrawerTabHeight,
-            ChatInputGeometry.DrawerTabTitleTop +
+            ChatInputGeometry.DrawerTabHeight.value,
+            (ChatInputGeometry.DrawerTabTitleTop +
                 ChatInputGeometry.DrawerTabTitleHeight +
                 ChatInputGeometry.DrawerTabSubtitleGap +
                 ChatInputGeometry.DrawerTabSubtitleHeight +
-                ChatInputGeometry.DrawerTabTitleTop,
+                ChatInputGeometry.DrawerTabTitleTop).value,
+            0.01f,
         )
     }
 
     @Test
     fun `drawer tab radius is concentric with the card`() {
         assertEquals(
-            ChatInputGeometry.CardRadius - ChatInputGeometry.DrawerPadding,
-            ChatInputGeometry.DrawerTabRadius,
+            (ChatInputGeometry.CardRadius - ChatInputGeometry.DrawerPadding).value,
+            ChatInputGeometry.DrawerTabRadius.value,
+            0.01f,
         )
     }
 
     @Test
     fun `edit drawer reveal is header plus gaps`() {
         assertEquals(
-            ChatInputGeometry.EditHeaderInset + ChatInputGeometry.EditHeaderHeight +
-                ChatInputGeometry.EditHeaderGapToCard,
-            ChatInputGeometry.EditDrawerReveal,
+            (ChatInputGeometry.EditHeaderInset + ChatInputGeometry.EditHeaderHeight +
+                ChatInputGeometry.EditHeaderGapToCard).value,
+            ChatInputGeometry.EditDrawerReveal.value,
+            0.01f,
         )
     }
 
     @Test
     fun `warning row height wraps the text with padding`() {
         assertEquals(
-            ChatInputGeometry.WarningTextHeight + ChatInputGeometry.WarningPadding * 2,
-            ChatInputGeometry.WarningRowHeight,
+            (ChatInputGeometry.WarningTextHeight + ChatInputGeometry.WarningPadding * 2).value,
+            ChatInputGeometry.WarningRowHeight.value,
+            0.01f,
         )
     }
 
@@ -121,7 +136,7 @@ class ChatInputGeometryTest {
 
     @Test
     fun `model chip text keeps an 8dp right inset`() {
-        assertEquals(8.dp * scale, ChatInputGeometry.ModelChipTextEndInset)
+        assertEquals((8.dp * scale).value, ChatInputGeometry.ModelChipTextEndInset.value, 0.01f)
     }
 
     @Test
@@ -131,14 +146,14 @@ class ChatInputGeometryTest {
 
     @Test
     fun `fab presets scale icon with container`() {
-        assertEquals(48.dp * scale, MoreToolsFabSize.Small.size)
-        assertEquals(60.dp * scale, MoreToolsFabSize.Medium.size)
-        assertEquals(72.dp * scale, MoreToolsFabSize.Big.size)
-        assertEquals(24.dp * scale, MoreToolsFabSize.Small.iconSize)
-        assertEquals(32.dp * scale, MoreToolsFabSize.Medium.iconSize)
-        assertEquals(48.dp * scale, MoreToolsFabSize.Big.iconSize)
+        assertEquals((48.dp * scale).value, MoreToolsFabSize.Small.size.value, 0.01f)
+        assertEquals((60.dp * scale).value, MoreToolsFabSize.Medium.size.value, 0.01f)
+        assertEquals((72.dp * scale).value, MoreToolsFabSize.Big.size.value, 0.01f)
+        assertEquals((24.dp * scale).value, MoreToolsFabSize.Small.iconSize.value, 0.01f)
+        assertEquals((32.dp * scale).value, MoreToolsFabSize.Medium.iconSize.value, 0.01f)
+        assertEquals((48.dp * scale).value, MoreToolsFabSize.Big.iconSize.value, 0.01f)
         // 圆角恒为 12dp 缩放值，不随尺寸变
-        assertEquals(12.dp * scale, ChatInputGeometry.FabRadius)
+        assertEquals((12.dp * scale).value, ChatInputGeometry.FabRadius.value, 0.01f)
     }
 
     @Test

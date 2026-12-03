@@ -83,7 +83,7 @@ class ChatInputBehaviorTest {
     @Test
     fun `collapsed right group is a single button`() {
         val reveal = rightGroupRevealFor(InputActionState())
-        assertEquals(btn, rightGroupWidth(reveal))
+        assertEquals(btn.value, rightGroupWidth(reveal).value, 0.01f)
     }
 
     @Test
@@ -92,7 +92,7 @@ class ChatInputBehaviorTest {
             InputActionState(hasContent = true, asrConfigured = true),
         )
         // 快捷消息 + 录音 + 发送，两个间隔
-        assertEquals(btn * 3 + gap * 2, rightGroupWidth(reveal))
+        assertEquals((btn * 3 + gap * 2).value, rightGroupWidth(reveal).value, 0.01f)
     }
 
     @Test
@@ -105,14 +105,14 @@ class ChatInputBehaviorTest {
                 queuedCount = 1,
             ),
         )
-        assertEquals(btn * 4 + gap * 3, rightGroupWidth(reveal))
+        assertEquals((btn * 4 + gap * 3).value, rightGroupWidth(reveal).value, 0.01f)
     }
 
     @Test
     fun `right group width shrinks continuously with reveal`() {
         val half = RightGroupReveal(interject = 0.5f, record = 0f, send = 1f)
         // 按钮：1 + 0.5 + 1；间隔：0.5 + 0 + 1
-        assertEquals(btn * 2.5f + gap * 1.5f, rightGroupWidth(half))
+        assertEquals((btn * 2.5f + gap * 1.5f).value, rightGroupWidth(half).value, 0.01f)
     }
 
     // ── 模型 chip ────────────────────────────────────────────────
@@ -124,8 +124,9 @@ class ChatInputBehaviorTest {
         val chip = modelChipMaxWidth(cardWidth, rightWidth)
         // 卡片内宽 − 左侧「更多 + 间隔」− 间隔 − 右组
         assertEquals(
-            cardWidth - edge * 2 - (btn + gap) - gap - rightWidth,
-            chip,
+            (cardWidth - edge * 2 - (btn + gap) - gap - rightWidth).value,
+            chip.value,
+            0.01f,
         )
     }
 
@@ -140,7 +141,7 @@ class ChatInputBehaviorTest {
     @Test
     fun `model chip never collapses below one button`() {
         // 极窄屏幕：保底一颗按钮宽度，不会算出负数
-        assertEquals(btn, modelChipMaxWidth(80.dp, btn * 4 + gap * 3))
+        assertEquals(btn.value, modelChipMaxWidth(80.dp, btn * 4 + gap * 3).value, 0.01f)
     }
 
     // ── 卡片与抽屉高度 ────────────────────────────────────────────
@@ -149,18 +150,21 @@ class ChatInputBehaviorTest {
     fun `expanded card height clamps to its ceiling`() {
         // 输入框给足时正好是上限
         assertEquals(
-            ChatInputGeometry.ExpandedCardMaxHeight,
-            expandedCardHeight(ChatInputGeometry.FieldMaxHeight),
+            ChatInputGeometry.ExpandedCardMaxHeight.value,
+            expandedCardHeight(ChatInputGeometry.FieldMaxHeight).value,
+            0.01f,
         )
         // 再高也不会超过上限
         assertEquals(
-            ChatInputGeometry.ExpandedCardMaxHeight,
-            expandedCardHeight(400.dp),
+            ChatInputGeometry.ExpandedCardMaxHeight.value,
+            expandedCardHeight(400.dp).value,
+            0.01f,
         )
         // 空内容时是 chrome 本身
         assertEquals(
-            ChatInputGeometry.ExpandedChromeHeight,
-            expandedCardHeight(0.dp),
+            ChatInputGeometry.ExpandedChromeHeight.value,
+            expandedCardHeight(0.dp).value,
+            0.01f,
         )
     }
 
@@ -168,16 +172,21 @@ class ChatInputBehaviorTest {
     fun `drawer reveals up to its cap above the card`() {
         val cardHeight = ChatInputGeometry.CollapsedCardHeight
         assertEquals(
-            ChatInputGeometry.DrawerMaxReveal + cardHeight,
-            drawerHeight(cardHeight, 2000.dp),
+            (ChatInputGeometry.DrawerMaxReveal + cardHeight).value,
+            drawerHeight(cardHeight, 2000.dp).value,
+            0.01f,
         )
         // 空间不够时按实际可用高度收
-        assertEquals(200.dp + cardHeight, drawerHeight(cardHeight, 200.dp))
+        assertEquals((200.dp + cardHeight).value, drawerHeight(cardHeight, 200.dp).value, 0.01f)
     }
 
     @Test
     fun `drawer top stops below the status bar`() {
-        assertEquals(24.dp + ChatInputGeometry.StatusBarGap, drawerTopLimit(24.dp))
+        assertEquals(
+            (24.dp + ChatInputGeometry.StatusBarGap).value,
+            drawerTopLimit(24.dp).value,
+            0.01f,
+        )
     }
 
     @Test
@@ -185,29 +194,33 @@ class ChatInputBehaviorTest {
         val cardWidth = 360.dp
         val noIcon = drawerTabTextMaxWidth(cardWidth, hasIcon = false)
         val withIcon = drawerTabTextMaxWidth(cardWidth, hasIcon = true)
-        assertEquals(
-            cardWidth - ChatInputGeometry.DrawerPadding * 2 -
-                ChatInputGeometry.DrawerPadding - ChatInputGeometry.DrawerTabTextEndInset,
-            noIcon,
-        )
-        // 有图标时再扣图标与间距
-        assertEquals(
-            noIcon - ChatInputGeometry.DrawerTabIconSize - ChatInputGeometry.DrawerTabIconGap,
-            withIcon,
-        )
+        // 内宽扣掉左内边距与右侧留白
+        val expectedNoIcon = cardWidth - ChatInputGeometry.DrawerPadding * 2 -
+            ChatInputGeometry.DrawerPadding - ChatInputGeometry.DrawerTabTextEndInset
+        // 有图标时再扣图标与它右侧的间距
+        val expectedWithIcon = expectedNoIcon -
+            ChatInputGeometry.DrawerTabIconSize - ChatInputGeometry.DrawerTabIconGap
+        // Dp 是浮点值，算式顺序不同会差一点点，按 0.01dp 容差比
+        assertEquals(expectedNoIcon.value, noIcon.value, 0.01f)
+        assertEquals(expectedWithIcon.value, withIcon.value, 0.01f)
     }
 
     @Test
     fun `queue card collapsed height matches the fab top`() {
         assertEquals(60.dp, queueCardCollapsedHeight(60.dp))
-        assertEquals(ChatInputGeometry.FloatingCardMaxHeight, queueCardMaxHeight())
+        assertEquals(
+            ChatInputGeometry.FloatingCardMaxHeight.value,
+            queueCardMaxHeight().value,
+            0.01f,
+        )
     }
 
     @Test
     fun `fullscreen card avoids the status bar`() {
         assertEquals(
-            891.dp - 24.dp - ChatInputGeometry.FullscreenScreenInset * 2,
-            fullscreenCardHeight(891.dp, 24.dp),
+            (891.dp - 24.dp - ChatInputGeometry.FullscreenScreenInset * 2).value,
+            fullscreenCardHeight(891.dp, 24.dp).value,
+            0.01f,
         )
     }
 
