@@ -379,6 +379,8 @@ fun ChatInputBar(
                             else -> callbacks.onAuxEvent(event)
                         }
                     },
+                    toolsExpanded = floatingOpen,
+                    queueExpanded = queueExpanded,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

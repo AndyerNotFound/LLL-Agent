@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.lerp as dpLerp
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import lll.agent.wfadnf.R
+import androidx.compose.material3.ripple
+import androidx.compose.ui.graphics.lerp
 
 /**
  * 队列里的一条待发消息。
@@ -320,7 +322,13 @@ internal fun InputAuxBlock(
     onEvent: (InputAuxEvent) -> Unit,
     modifier: Modifier = Modifier,
     collapsed: Boolean = false,
+    /** 浮窗展开时，起点容器被浮窗吸收（淡出），否则会看到两个形状叠着。 */
+    toolsExpanded: Boolean = false,
+    queueExpanded: Boolean = false,
 ) {
+    // 浮窗展开时，对应的起点容器淡出 —— 容器变换的「吸收」步骤
+    val fabAbsorbed = toolsExpanded
+    val queueAbsorbed = queueExpanded
     // FAB 尺寸本身也走容器变换：换预设时高度连续变化
     val fabSize by animateDpAsState(
         targetValue = state.moreTools.size.size,
@@ -332,11 +340,23 @@ internal fun InputAuxBlock(
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "auxFabReveal",
     )
+    // 被浮窗吸收时淡出，让位给正在形变的蒙版
+    val fabAlpha by animateFloatAsState(
+        targetValue = if (fabAbsorbed) 0f else 1f,
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "auxFabAlpha",
+    )
     val hasQueue = state.queued.isNotEmpty() && !collapsed
     val queueReveal by animateFloatAsState(
         targetValue = if (hasQueue) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "auxQueueReveal",
+    )
+    // 被浮窗吸收时淡出，否则两个形状会叠着
+    val queueAbsorb by animateFloatAsState(
+        targetValue = if (queueAbsorbed) 0f else 1f,
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "auxQueueAbsorb",
     )
     val warningReveal by animateFloatAsState(
         targetValue = if (state.warning.visible && !collapsed) 1f else 0f,
@@ -390,7 +410,9 @@ internal fun InputAuxBlock(
                     count = state.queued.size,
                     width = queueWidth,
                     height = queueHeight,
-                    alpha = queueReveal,
+                    // 被浮窗吸收时淡出（走 240ms 色彩档），
+                    // 否则会看到两个形状叠着
+                    alpha = queueReveal * queueAbsorb,
                     onClick = { onEvent(InputAuxEvent.QueueClick) },
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
@@ -399,6 +421,8 @@ internal fun InputAuxBlock(
                     iconSize = state.moreTools.size.iconSize,
                     slot = fabSlot,
                     reveal = fabReveal,
+                    // 被吸收时淡出；浮窗会从它的位置长出来
+                    alpha = fabAlpha,
                     onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
@@ -501,6 +525,7 @@ private fun MoreToolsFab(
     reveal: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    alpha: Float = 1f,
 ) {
     if (slot <= 0.dp) return
     val progress = reveal.coerceIn(0f, 1f)
@@ -519,7 +544,7 @@ private fun MoreToolsFab(
                     scaleX = progress
                     scaleY = progress
                     transformOrigin = TransformOrigin(1f, 1f)
-                    alpha = progress
+                    this.alpha = alpha * progress
                 }
                 .testTag(ChatInputTags.MORE_TOOLS_FAB)
                 .clip(RoundedCornerShape(radius))
@@ -905,17 +930,55 @@ internal fun InputMenuTab(
     onClick: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
+    /** Toggle 态：选中项走 240ms 色彩渐变，与其他按钮一致。 */
+    toggled: Boolean = false,
 ) {
     val hasIcon = item.icon != null
     val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
+
+    // 按下反馈：圆角从容器同心圆角插值到「更大一档」的圆角，
+    // 图标同步缩放 —— 与输入栏按钮同一套节奏
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "menuTabPress",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed) ChatInputGeometry.PressIconScale else 1f,
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "menuTabIconScale",
+    )
+    // Toggle 态：容器混入主色，走色彩档
+    val tint by animateFloatAsState(
+        targetValue = if (toggled) ChatInputGeometry.ToggleTintAlpha else 0f,
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "menuTabTint",
+    )
+    val container = lerp(
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+        MaterialTheme.colorScheme.primary,
+        tint,
+    )
+    val radius = dpLerp(
+        ChatInputGeometry.DrawerTabRadius,
+        ChatInputGeometry.DrawerTabRadius / 2,
+        press,
+    )
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(ChatInputGeometry.DrawerTabHeight)
             .testTag(tag)
-            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(radius))
+            .background(container)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                onClick = onClick,
+            )
             .padding(
                 start = ChatInputGeometry.DrawerTabTitleTop,
                 top = ChatInputGeometry.DrawerTabTitleTop,
@@ -933,7 +996,12 @@ internal fun InputMenuTab(
                     imageVector = item.icon!!,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+                    modifier = Modifier
+                        .size(ChatInputGeometry.DrawerTabIconSize)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
                 )
             }
             Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))

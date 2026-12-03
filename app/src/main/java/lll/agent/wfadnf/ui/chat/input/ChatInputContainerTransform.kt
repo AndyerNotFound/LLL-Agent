@@ -161,12 +161,22 @@ internal fun ContainerTransformPanel(
     var panelHeight by remember { mutableFloatStateOf(0f) }
 
     val origin = originLocal(panelWidth, panelHeight)
-    val shape = ContainerTransformShape(
-        progress = p,
-        originLocal = origin,
-        originRadiusPx = originRadiusPx,
-        targetRadiusPx = targetRadiusPx,
-    )
+    // 布局第一帧尺寸未知，此时用终点形状，避免起点矩形算出负坐标
+    val shape = if (panelWidth <= 0f || panelHeight <= 0f) {
+        ContainerTransformShape(
+            progress = 1f,
+            originLocal = Rect.Zero,
+            originRadiusPx = targetRadiusPx,
+            targetRadiusPx = targetRadiusPx,
+        )
+    } else {
+        ContainerTransformShape(
+            progress = p,
+            originLocal = origin,
+            originRadiusPx = originRadiusPx,
+            targetRadiusPx = targetRadiusPx,
+        )
+    }
 
     // 内容位移：p=0 时贴住蒙版锚点那一角，p=1 时归零
     val shiftX = if (anchorEnd) origin.right - panelWidth else origin.left
