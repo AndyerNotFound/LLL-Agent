@@ -181,13 +181,17 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun `cardIs64dpTallWhenCollapsed`() {
+    fun `cardIsOneCornerDiameterTallWhenCollapsed`() {
         composeRule.setContent { LllAgentTheme { Host() } }
         composeRule.waitForIdle()
         val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD)
             .getUnclippedBoundsInRoot()
-        // 收起态：圆角直径 64dp
-        assertEquals(64f, bounds.height.value, 1.5f)
+        // 收起态高度 = 圆角直径
+        assertEquals(
+            ChatInputGeometry.CollapsedCardHeight.value,
+            bounds.height.value,
+            1.5f,
+        )
     }
 
     @Test
@@ -216,8 +220,8 @@ class ChatInputBarUiTest {
         composeRule.mainClock.advanceTimeBy(600)
         composeRule.waitForIdle()
         val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
-        // 展开态高度 = 12 + 输入框 + 12 + 48 + 8，必然高于 64
-        assertTrue(bounds.height.value > 64f)
+        // 展开态 = 上边距 + 输入框 + 下边距 + 按钮带，必然高于收起态
+        assertTrue(bounds.height.value > ChatInputGeometry.CollapsedCardHeight.value)
     }
 
     @Test

@@ -325,11 +325,23 @@ fun ChatInputBar(
         EditModeShield(visible = state.editing, modifier = Modifier.fillMaxSize())
 
         // ── 图层 -1：抽屉遮罩 ─────────────────────────────────────
-        // 下边贴输入栏卡片底边，卡片两侧更宽的部分不会被漏出来
+        // 下边贴输入栏卡片底边，卡片两侧更宽的部分不会被漏出来。
+        // 抽屉展开时它同时承担「点外部关闭」，因此不必再叠一层透明层。
         DrawerScrim(
             visible = drawerOpen && !state.editing,
             bottomInset = cardBottomFromScreen,
             onDismiss = { closeDrawer() },
+        )
+
+        // 浮窗（队列卡片 / FAB 面板）展开时铺一层透明层接点击。
+        // 与抽屉互斥，所以两层不会同时出现。
+        OutsideClickCatcher(
+            visible = !drawerOpen && (floatingOpen || queueExpanded),
+            onDismiss = {
+                floatingOpen = false
+                queueExpanded = false
+            },
+            modifier = Modifier.fillMaxSize(),
         )
 
         // ── 输入栏本体 ───────────────────────────────────────────
@@ -515,8 +527,9 @@ fun ChatInputBar(
                     )
                 }
 
-                // 图层 4：全屏按钮。独立成层，位置跟随卡片顶边；
-                // 收起时宽高 0dp，展开时长到 48dp 正圆。
+                // 图层 4：全屏按钮。独立成层，位置锚定**输入栏卡片**的顶边
+                // （不是抽屉卡片的顶边——抽屉展开时它不该跟着上移）。
+                // 收起时宽高 0dp，展开时长到正圆。
                 val fullscreenReveal by animateFloatAsState(
                     targetValue = if (expandedLayout) 1f else 0f,
                     animationSpec = chatInputTween(ChatInputTime.CONTAINER),
@@ -529,25 +542,34 @@ fun ChatInputBar(
                         fullscreen = !fullscreen
                         if (!fullscreen && state.value.isEmpty()) hideKeyboard()
                     },
+                    // 底边距 = 卡片高度 − 内边距 − 按钮高度，
+                    // 于是按钮顶边正好落在卡片顶边内侧 8dp 处，
+                    // 抽屉卡片再高也不会把它推上去
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(ChatInputGeometry.CardEdgePadding),
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = ChatInputGeometry.CardEdgePadding,
+                            bottom = (cardHeight - ChatInputGeometry.CardEdgePadding -
+                                ChatInputGeometry.ButtonSize).coerceAtLeast(0.dp),
+                        ),
                 )
             }
         }
 
         // ── 图层 5：悬浮卡片 ─────────────────────────────────────
-        // 底边对齐 FAB 底边、右边对齐 FAB 右边；左边与右边距屏幕对称
+        // 位置：底边对齐 FAB 底边，右边对齐 FAB 右边，左边与右边对称。
+        // 因此宽度 = 屏幕宽 − 两侧相同边距；边距取 FAB 距屏幕右缘的距离。
         if (!fullscreen && (floatingOpen || queueExpanded)) {
-            // FAB 底边 = 卡片顶边 + 8（预警条间距）+ 预警行高
+            // FAB 底边 = 卡片顶边 + 8 + 预警行高
             val fabBottom = cardBottomFromScreen + cardHeight +
                 ChatInputGeometry.WarningGapToCard +
                 (if (state.aux.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp)
+            // FAB 右缘距屏幕 = 卡片左右边距 + 卡片内边距
+            val sideInset = horizontalInset + ChatInputGeometry.CardEdgePadding
             FloatingCard(
                 visible = true,
                 items = state.moreToolsItems,
-                // 右边对齐 FAB 右边（卡片内边距 8dp），左边对称，因此再窄 16dp
-                cardWidth = (cardWidth - ChatInputGeometry.CardEdgePadding * 2)
+                width = (configuration.screenWidthDp.dp - sideInset * 2)
                     .coerceAtLeast(ChatInputGeometry.ButtonSize),
                 onDismiss = {
                     floatingOpen = false
@@ -559,10 +581,7 @@ fun ChatInputBar(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(
-                        end = horizontalInset + ChatInputGeometry.CardEdgePadding,
-                        bottom = fabBottom,
-                    ),
+                    .padding(end = sideInset, bottom = fabBottom),
             )
         }
 

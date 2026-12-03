@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -303,7 +304,11 @@ internal fun ModelChipButton(
             if (labelWidth > 0.dp) {
                 Text(
                     text = label,
-                    modifier = Modifier,
+                    // 右侧留 8dp：文字不能贴到按钮右边缘，
+                    // 否则展开动画结束时省略号会顶着圆角
+                    modifier = Modifier.padding(
+                        end = ChatInputGeometry.ModelChipTextEndInset,
+                    ),
                     fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     lineHeight = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

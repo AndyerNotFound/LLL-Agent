@@ -2,8 +2,8 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -44,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -52,9 +55,11 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as dpLerp
 import kotlin.math.sin
 import lll.agent.wfadnf.R
 
@@ -106,6 +111,9 @@ sealed interface InputAuxEvent {
     /** 点了队列卡片（展开/收起）。 */
     data object QueueClick : InputAuxEvent
 
+    /** 点了卡片以外的区域。 */
+    data object Dismiss : InputAuxEvent
+
     /** 把某条消息回填到输入框（编辑）。 */
     data class EditQueued(val message: QueuedMessage) : InputAuxEvent
 
@@ -129,11 +137,10 @@ internal fun warningTint(spec: ContextWarningSpec): Color = when {
 /**
  * 上下文预警行。
  *
- * 左侧进度条、右侧文字，两者之间 8dp；文字高 12dp、限宽 128dp，超出省略。
- * 整行高 20dp（文字 12 + 上下各 4 的內边距）。
+ * 左侧进度条、右侧文字，中间 8dp；文字限宽 128dp，超出省略。
  *
- * 运行时轨道画成流动的波浪；停止后相位继续跑完一圈再收平，
- * 不会在停下那一帧硬切成直线。
+ * 运行时轨道画成流动的波浪；停止后振幅插值回 0，
+ * 相位继续推进，所以是「慢慢平静下来」而不是硬切成直线。
  */
 @Composable
 internal fun ContextWarningRow(
@@ -159,15 +166,10 @@ internal fun ContextWarningRow(
             .fillMaxWidth()
             .height(ChatInputGeometry.WarningRowHeight)
             .padding(horizontal = ChatInputGeometry.WarningPadding)
-            .testTag(ChatInputTags.CONTEXT_WARNING)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            .testTag(ChatInputTags.CONTEXT_WARNING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WaveProgressTrack(
+        IntegratedProgressIndicator(
             progress = progress,
             amplitude = amplitude,
             tint = tint,
@@ -180,7 +182,7 @@ internal fun ContextWarningRow(
                 .height(ChatInputGeometry.WarningTextHeight)
                 .widthIn(max = ChatInputGeometry.WarningTextMaxWidth),
             fontSize = ChatInputGeometry.WarningTextSize,
-            lineHeight = ChatInputGeometry.WarningTextSize,
+            lineHeight = ChatInputGeometry.WarningTextHeight,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -189,77 +191,94 @@ internal fun ContextWarningRow(
 }
 
 /**
- * 波浪进度轨道。
+ * 一体化的进度指示器。
  *
- * 底槽是常驻的圆角条；填充部分按 [progress] 裁切。
- * [amplitude] 为 0 时是平直的填充，为 1 时是波长 48dp、幅度 2dp 的波浪。
- * 相位用无限循环推进，因此振幅插值时波不会突然跳位。
+ * 底槽与填充**共用同一条竖直中心线和同一组圆角**，所以两者永远严丝合缝：
+ * 之前填充只从中心线往下画，视觉上就比底槽低半个轨道，看起来是错位的。
+ *
+ * 填充的右端用与底槽相同的圆角收口；波浪只调制上边缘，且被填充区域裁切，
+ * 因此不会溢出轨道。
  */
 @Composable
-private fun WaveProgressTrack(
+private fun IntegratedProgressIndicator(
     progress: Float,
     amplitude: Float,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val thickness = ChatInputGeometry.WarningTrackThickness
+
+    // 相位连续推进：振幅插值时波形不会突然跳位
     val transition = rememberInfiniteTransition(label = "warningWave")
     val phase by transition.animateFloat(
         initialValue = 0f,
-        targetValue = 1f,
+        targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
             animation = tween(ChatInputTime.WAVE_PERIOD, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "warningPhase",
     )
-    val thickness = ChatInputGeometry.WarningTrackThickness
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
     Canvas(modifier = modifier.height(ChatInputGeometry.WarningRowHeight)) {
-        val trackHeight = thickness.toPx()
+        val h = thickness.toPx()
         val centerY = size.height / 2f
-        val radius = trackHeight / 2f
-        val filledWidth = size.width * progress
+        val top = centerY - h / 2f
+        val radius = h / 2f
+        val trackCorner = CornerRadius(radius, radius)
 
-        // 底槽
+        // 底槽：整条轨道，上下对称于中心线
         drawRoundRect(
             color = trackColor,
-            topLeft = Offset(0f, centerY - radius),
-            size = Size(size.width, trackHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+            topLeft = Offset(0f, top),
+            size = Size(size.width, h),
+            cornerRadius = trackCorner,
         )
 
+        val filledWidth = size.width * progress
         if (filledWidth <= 0f) return@Canvas
 
-        // 填充部分：振幅 0 时退化成平条，振幅 1 时是波
-        val amplitudePx = 2.dp.toPx() * amplitude
+        // 填充与底槽同高、同中心线，右端同样圆角
+        val r = minOf(radius, filledWidth / 2f)
+        val fillCorner = CornerRadius(r, r)
+        val amplitudePx = (h * 0.5f) * amplitude
         val wavelengthPx = 48.dp.toPx()
-        val path = Path()
-        val steps = (filledWidth / 4f).toInt().coerceAtLeast(2)
-        path.moveTo(0f, centerY)
-        for (i in 0..steps) {
-            val x = filledWidth * i / steps
-            val y = centerY + sin((x / wavelengthPx + phase) * 2f * Math.PI.toFloat()) * amplitudePx
-            path.lineTo(x, y)
-        }
-        // 收口成一条与轨道等高的带子，再用圆角裁切
-        path.lineTo(filledWidth, centerY + trackHeight / 2f)
-        path.lineTo(0f, centerY + trackHeight / 2f)
-        path.close()
 
-        val clip = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    left = 0f,
-                    top = centerY - radius,
-                    right = filledWidth,
-                    bottom = centerY + radius,
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                ),
+        if (amplitudePx <= 0.01f) {
+            // 平静态：直接画一段与底槽同规格的圆角条
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(0f, top),
+                size = Size(filledWidth, h),
+                cornerRadius = fillCorner,
             )
-        }
-        clipPath(clip) {
-            drawPath(path, color = tint)
+        } else {
+            // 波浪态：上边缘起伏，下边缘贴着轨道底边，整体被圆角裁切
+            val path = Path().apply {
+                moveTo(0f, centerY)
+                val steps = (filledWidth / 3f).toInt().coerceIn(2, 256)
+                for (i in 0..steps) {
+                    val x = filledWidth * i / steps
+                    val theta = (x / wavelengthPx) * 2f * Math.PI.toFloat()
+                    lineTo(x, centerY + sin(theta - phase) * amplitudePx)
+                }
+                lineTo(filledWidth, top + h)
+                lineTo(0f, top + h)
+                close()
+            }
+            val clip = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = 0f,
+                        top = top,
+                        right = filledWidth,
+                        bottom = top + h,
+                        cornerRadius = fillCorner,
+                    ),
+                )
+            }
+            clipPath(clip) { drawPath(path, color = tint) }
         }
     }
 }
@@ -269,9 +288,6 @@ private fun WaveProgressTrack(
  * 其下是上下文预警行，与卡片顶边相距 8dp。
  *
  * 图层低于输入栏卡片与抽屉：先画，所以永远不会盖住卡片。
- *
- * [collapsed] 为真时（全屏输入）整块收拢：高度压到 0 并淡出，
- * 收的是**外框**而不是内容，因此卡片顶边的位移是连续的。
  */
 @Composable
 internal fun InputAuxBlock(
@@ -284,26 +300,27 @@ internal fun InputAuxBlock(
     collapsed: Boolean = false,
 ) {
     val fabSize = state.moreTools.size.size
-    // FAB 显隐：向右收到 0dp，队列区同步长开，两者用同一个进度
     val fabReveal by animateFloatAsState(
         targetValue = if (state.moreTools.visible && !collapsed) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "fabReveal",
     )
     val hasQueue = state.queued.isNotEmpty() && !collapsed
+    val queueReveal by animateFloatAsState(
+        targetValue = if (hasQueue) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "queueReveal",
+    )
 
-    // 高度构成：顶行（队列卡片 / FAB，取较高者）+ 8 + 预警行 + 8（贴卡片顶边）
     val topRowHeight = if (hasQueue || state.moreTools.visible) {
         fabSize.coerceAtLeast(ChatInputGeometry.ButtonSize) + ChatInputGeometry.WarningGapToCard
     } else {
         0.dp
     }
     val warningHeight = if (state.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp
-    val contentHeight = when {
-        collapsed -> 0.dp
-        else -> topRowHeight + warningHeight + ChatInputGeometry.WarningGapToCard
-    }
-    // 外框高度用容器变换收放：0 时不占位，卡片就能一路顶到屏幕上方
+    val contentHeight = if (collapsed) 0.dp
+    else topRowHeight + warningHeight + ChatInputGeometry.WarningGapToCard
+
     val frameHeight by animateDpAsState(
         targetValue = contentHeight,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
@@ -322,20 +339,16 @@ internal fun InputAuxBlock(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                if (hasQueue) {
-                    QueueCard(
-                        queued = state.queued,
-                        expanded = queueExpanded,
-                        // 收起时高度与 FAB 顶边齐平，所以必须拿到 FAB 当前尺寸，
-                        // 不能写死按钮高度
-                        collapsedHeight = fabSize,
-                        onEvent = onEvent,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                // FAB 与队列卡片之间的 8dp，随进度一起缩掉
+                QueueCard(
+                    queued = state.queued,
+                    expanded = queueExpanded,
+                    reveal = queueReveal,
+                    collapsedHeight = fabSize,
+                    onEvent = onEvent,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!hasQueue) Spacer(Modifier.weight(1f))
+                // 队列卡片与 FAB 之间固定 8dp，FAB 收起时同步缩掉
                 Spacer(Modifier.width(ChatInputGeometry.QueueCardGapToFab * fabReveal))
                 MoreToolsFab(
                     spec = state.moreTools,
@@ -348,44 +361,42 @@ internal fun InputAuxBlock(
         }
 
         if (state.warning.visible) {
-            ContextWarningRow(
-                spec = state.warning,
-                running = running,
-            )
+            ContextWarningRow(spec = state.warning, running = running)
         }
-        // 预警条与卡片顶边之间固定 8dp
         Spacer(Modifier.height(ChatInputGeometry.WarningGapToCard))
     }
 }
 
+
 /**
  * 队列卡片。
  *
- * 收起时高度与 FAB 顶边齐平（= FAB 尺寸），圆角 24dp；
- * 展开后最多 384dp，超出滚动。尺寸变化走 384ms 容器变换。
+ * 容器变换：宽度与高度都从 0 长出来，圆角同步从「半高圆」插值到 8dp，
+ * 因此是「从一条缝里长出一张卡」，不是淡入。
  *
- * 内容：内边距 4dp，标题「消息队列」高 8dp，
- * 下方显示「待发送的消息 N 条」，展开后逐条列出。
- * 每条右侧两个动作：`编辑`（回填输入框并进入编辑中，队列保留）、
- * `取消`（淡出并从队列删除，下方补位）。
+ * 收起时高度与 FAB 顶边齐平；展开后最多 384dp，超出滚动。
+ * 内边距与圆角按指定固定 8dp，不跟随整体缩放。
  */
 @Composable
 private fun QueueCard(
     queued: List<QueuedMessage>,
     expanded: Boolean,
+    reveal: Float,
     collapsedHeight: Dp,
     onEvent: (InputAuxEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val height by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (expanded) {
-            queueCardMaxHeight()
-        } else {
-            queueCardCollapsedHeight(collapsedHeight)
-        },
+    if (reveal <= 0f) return
+    val progress = reveal.coerceIn(0f, 1f)
+
+    val targetHeight by animateDpAsState(
+        targetValue = if (expanded) queueCardMaxHeight() else collapsedHeight,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "queueCardHeight",
     )
+    // 容器变换：高度按进度缩放；圆角从半高（胶囊）插值到 8dp
+    val height = targetHeight * progress
+    val radius = dpLerp(targetHeight / 2f, ChatInputGeometry.QueueCardRadius, progress)
 
     Surface(
         modifier = modifier
@@ -396,13 +407,13 @@ private fun QueueCard(
                 indication = null,
                 onClick = { onEvent(InputAuxEvent.QueueClick) },
             ),
-        shape = RoundedCornerShape(ChatInputGeometry.QueueCardRadius),
+        shape = RoundedCornerShape(radius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(ChatInputGeometry.QueueCardPadding)
                 .clipToBounds(),
         ) {
@@ -410,7 +421,8 @@ private fun QueueCard(
                 text = stringResource(R.string.queue_title),
                 modifier = Modifier.height(ChatInputGeometry.QueueCardTitleHeight),
                 fontSize = ChatInputGeometry.QueueCardTitleSize,
-                lineHeight = ChatInputGeometry.QueueCardTitleSize,
+                lineHeight = ChatInputGeometry.QueueCardTitleHeight,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
@@ -418,7 +430,9 @@ private fun QueueCard(
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(top = ChatInputGeometry.QueueCardPadding),
-                    verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.QueueCardPadding),
+                    verticalArrangement = Arrangement.spacedBy(
+                        ChatInputGeometry.QueueCardPadding,
+                    ),
                 ) {
                     itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
                         QueueRow(
@@ -434,7 +448,7 @@ private fun QueueCard(
                     text = stringResource(R.string.queue_count, queued.size),
                     modifier = Modifier.padding(top = ChatInputGeometry.QueueCardPadding),
                     fontSize = ChatInputGeometry.QueueCardTitleSize,
-                    lineHeight = ChatInputGeometry.QueueCardTitleSize,
+                    lineHeight = ChatInputGeometry.QueueCardTitleHeight,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -463,7 +477,7 @@ private fun QueueRow(
             text = item.content,
             modifier = Modifier.weight(1f),
             fontSize = ChatInputGeometry.QueueCardTitleSize,
-            lineHeight = ChatInputGeometry.QueueCardTitleSize,
+            lineHeight = ChatInputGeometry.QueueCardTitleHeight,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -510,11 +524,11 @@ private fun QueueActionButton(
 /**
  * 更多工具 FAB。
  *
- * 尺寸由设置决定（Small 48 / Medium 60 / Big 72），圆角恒为 12dp，
- * 图标 24 / 32 / 48 跟着容器同进度插值 —— 换尺寸时是一段容器变换，
- * 不是跳一下。
+ * 显隐是容器变换：宽、高同时从 0 长到目标尺寸，圆角从半宽（正圆）插值到 12dp，
+ * 图标跟着等比缩放。向右收起时右侧固定，左侧被压缩，队列区因此同步长开。
  *
- * 显隐：宽度从 0 长到目标尺寸，左侧队列区同步长开（同一个 [reveal]）。
+ * 尺寸切换（Small / Medium / Big）也走同一条容器变换：尺寸与图标一起插值，
+ * 不是跳一下。
  */
 @Composable
 private fun MoreToolsFab(
@@ -526,35 +540,34 @@ private fun MoreToolsFab(
     val progress = reveal.coerceIn(0f, 1f)
     if (progress <= 0f) return
 
-    val size by androidx.compose.animation.core.animateDpAsState(
+    val size by animateDpAsState(
         targetValue = spec.size.size,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "fabSize",
     )
-    val iconSize by androidx.compose.animation.core.animateDpAsState(
+    val iconSize by animateDpAsState(
         targetValue = spec.size.iconSize,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "fabIconSize",
     )
-    val slotWidth = size * progress
+    // 容器变换：宽高按进度缩放，圆角从半宽插值到 12dp
+    val width = size * progress
+    val height = size * progress
+    val radius = dpLerp(size / 2f, ChatInputGeometry.FabRadius, progress)
+    val iconScale = progress
 
     Box(
         modifier = Modifier
             .height(size)
-            .width(slotWidth)
+            .width(width)
             .clipToBounds(),
         contentAlignment = Alignment.CenterEnd,
     ) {
         Box(
             modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = progress
-                    scaleY = progress
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
-                }
+                .size(width = width, height = height)
                 .testTag(ChatInputTags.MORE_TOOLS_FAB)
-                .clip(RoundedCornerShape(ChatInputGeometry.FabRadius))
+                .clip(RoundedCornerShape(radius))
                 .background(
                     if (expanded) {
                         MaterialTheme.colorScheme.primary
@@ -573,7 +586,12 @@ private fun MoreToolsFab(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
             )
         }
     }
@@ -582,14 +600,16 @@ private fun MoreToolsFab(
 /**
  * 悬浮卡片：FAB 与队列卡片共用的展开面板。
  *
- * 底边对齐 FAB 底边、右边对齐 FAB 右边，宽度与 FAB 左右对称；
- * 最大高度 384dp，圆角 24dp，内容与抽屉卡片同一套选项卡几何。
+ * 位置规则：**底边对齐 FAB 底边、右边对齐 FAB 右边，左边与右边对称**。
+ * 因此宽度 = 屏幕宽 − 两侧相同的边距，而不是卡片内宽。
+ *
+ * 展开/收起是容器变换：从底边右角那一小块长出来，高度上限 384dp。
  */
 @Composable
 internal fun FloatingCard(
     visible: Boolean,
     items: List<InputMenuItem>,
-    cardWidth: Dp,
+    width: Dp,
     onDismiss: () -> Unit,
     onSelect: (InputMenuItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -600,14 +620,20 @@ internal fun FloatingCard(
         label = "floatingCardProgress",
     )
     if (progress <= 0f) return
+    val p = progress.coerceIn(0f, 1f)
+
+    // 容器变换：高度按进度从 0 长到上限，圆角从半高插值到 24dp
+    val maxHeight = ChatInputGeometry.FloatingCardMaxHeight
+    val height = maxHeight * p
+    val radius = dpLerp(maxHeight / 2f, ChatInputGeometry.QueueCardRadius, p)
 
     Surface(
         modifier = modifier
-            .width(cardWidth)
-            .heightIn(max = ChatInputGeometry.FloatingCardMaxHeight * progress)
-            .clip(RoundedCornerShape(ChatInputGeometry.QueueCardRadius))
+            .width(width)
+            .height(height)
+            .clipToBounds()
             .testTag(ChatInputTags.FLOATING_CARD),
-        shape = RoundedCornerShape(ChatInputGeometry.QueueCardRadius),
+        shape = RoundedCornerShape(radius),
         color = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 0.dp,
         shadowElevation = 6.dp,
@@ -622,7 +648,7 @@ internal fun FloatingCard(
             itemsIndexed(items) { index, item ->
                 FloatingCardTab(
                     item = item,
-                    cardWidth = cardWidth,
+                    cardWidth = width,
                     onClick = { onSelect(item) },
                     tag = ChatInputTags.drawerTab(index),
                 )
@@ -631,7 +657,7 @@ internal fun FloatingCard(
     }
 }
 
-/** 悬浮卡片里的选项卡：几何与抽屉选项卡一致，只是底色更亮一档。 */
+/** 悬浮卡片里的选项卡：几何与抽屉选项卡一致。 */
 @Composable
 private fun FloatingCardTab(
     item: InputMenuItem,
@@ -671,8 +697,8 @@ private fun FloatingCardTab(
                 text = item.title,
                 modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
                 fontSize = ChatInputGeometry.DrawerTabTitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                lineHeight = ChatInputGeometry.DrawerTabTitleHeight,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -682,11 +708,35 @@ private fun FloatingCardTab(
                 text = item.subtitle,
                 modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
                 fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
+                lineHeight = ChatInputGeometry.DrawerTabSubtitleHeight,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
+}
+
+/**
+ * 点外部关闭的透明遮罩。
+ *
+ * 抽屉、队列卡片、FAB 浮窗共用这一层：谁展开就铺一层，点空白处收起。
+ * 不画任何底色（抽屉自己另有 scrim），只负责接住点击。
+ */
+@Composable
+internal fun OutsideClickCatcher(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!visible) return
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+    )
 }

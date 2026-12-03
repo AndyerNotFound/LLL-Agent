@@ -8,16 +8,21 @@ import org.junit.Test
 /**
  * 几何推导的回归测试。
  *
- * 这里的断言不看「写的是不是这个数」，而看「这个数是不是由那三条原始设定推出来的」。
- * 改圆角或内边距时，这些用例会跟着一起红，逼着把下游数字重新推一遍，
- * 而不是留下一个和圆角不再同心的按钮。
+ * 这里的断言不看「写的是不是这个数」，而看「这个数是不是由那几条设定推出来的」。
+ * 改 [ChatInputGeometry.Scale] 或圆角、内边距时，这些用例仍然成立，
+ * 但任何一处脱离推导、写死数字的地方都会被它们抓出来。
  */
 class ChatInputGeometryTest {
 
+    private val scale = ChatInputGeometry.Scale
+
     @Test
     fun `collapsed card height equals corner diameter`() {
-        // 32 × 2 = 64，同时等于 8 + 48 + 8
-        assertEquals(64.dp, ChatInputGeometry.CollapsedCardHeight)
+        // 圆角直径，同时等于「内边距 × 2 + 按钮」
+        assertEquals(
+            ChatInputGeometry.CardRadius * 2,
+            ChatInputGeometry.CollapsedCardHeight,
+        )
         assertEquals(
             ChatInputGeometry.CollapsedCardHeight,
             ChatInputGeometry.CardEdgePadding * 2 + ChatInputGeometry.ButtonSize,
@@ -26,45 +31,52 @@ class ChatInputGeometryTest {
 
     @Test
     fun `button size follows concentric circle rule`() {
-        // 外半径 32 − 内边距 8 = 24，直径即 48
         assertEquals(
             ChatInputGeometry.CardRadius - ChatInputGeometry.CardEdgePadding,
             ChatInputGeometry.ButtonOuterRadius,
         )
         assertEquals(ChatInputGeometry.ButtonOuterRadius * 2, ChatInputGeometry.ButtonSize)
-        assertEquals(48.dp, ChatInputGeometry.ButtonSize)
     }
 
     @Test
-    fun `collapsed card insets are 24dp`() {
+    fun `design tokens scale down but keep proportions`() {
+        // 32dp / 8dp / 48dp 是 100% 基准，实际值按 Scale 缩
+        assertEquals(32.dp * scale, ChatInputGeometry.CardRadius)
+        assertEquals(8.dp * scale, ChatInputGeometry.CardEdgePadding)
+        assertEquals(48.dp * scale, ChatInputGeometry.ButtonSize)
+    }
+
+    @Test
+    fun `screen insets do not scale`() {
+        // 屏幕边距是版面骨架，不跟着组件缩
         assertEquals(24.dp, ChatInputGeometry.CollapsedScreenInset)
-    }
-
-    @Test
-    fun `expanded card insets shrink to 8dp`() {
         assertEquals(8.dp, ChatInputGeometry.ExpandedScreenInset)
+        assertEquals(8.dp, ChatInputGeometry.FullscreenScreenInset)
     }
 
     @Test
     fun `expanded card max height is chrome plus field`() {
-        // 12 + 12 + 48 + 8 = 80 的 chrome，加上 128 的输入框 = 208
-        assertEquals(80.dp, ChatInputGeometry.ExpandedChromeHeight)
-        assertEquals(208.dp, ChatInputGeometry.ExpandedCardMaxHeight)
         assertEquals(
             ChatInputGeometry.ExpandedChromeHeight + ChatInputGeometry.FieldMaxHeight,
             ChatInputGeometry.ExpandedCardMaxHeight,
+        )
+        assertEquals(
+            ChatInputGeometry.FieldExpandedTop + ChatInputGeometry.FieldExpandedBottomTotal,
+            ChatInputGeometry.ExpandedChromeHeight,
         )
     }
 
     @Test
     fun `expanded field end reserves the fullscreen button`() {
-        // 8 内边距 + 48 按钮 + 8 间距 = 64
-        assertEquals(64.dp, ChatInputGeometry.FieldExpandedEndTotal)
+        assertEquals(
+            ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
+                ChatInputGeometry.FieldExpandedEnd,
+            ChatInputGeometry.FieldExpandedEndTotal,
+        )
     }
 
     @Test
     fun `drawer tab height fits both lines`() {
-        // 16 + 16 + 4 + 12 + 16 = 64
         assertEquals(
             ChatInputGeometry.DrawerTabHeight,
             ChatInputGeometry.DrawerTabTitleTop +
@@ -73,7 +85,6 @@ class ChatInputGeometryTest {
                 ChatInputGeometry.DrawerTabSubtitleHeight +
                 ChatInputGeometry.DrawerTabTitleTop,
         )
-        assertEquals(64.dp, ChatInputGeometry.DrawerTabHeight)
     }
 
     @Test
@@ -82,13 +93,15 @@ class ChatInputGeometryTest {
             ChatInputGeometry.CardRadius - ChatInputGeometry.DrawerPadding,
             ChatInputGeometry.DrawerTabRadius,
         )
-        assertEquals(24.dp, ChatInputGeometry.DrawerTabRadius)
     }
 
     @Test
     fun `edit drawer reveal is header plus gaps`() {
-        // 16 + 16 + 16 = 48
-        assertEquals(48.dp, ChatInputGeometry.EditDrawerReveal)
+        assertEquals(
+            ChatInputGeometry.EditHeaderInset + ChatInputGeometry.EditHeaderHeight +
+                ChatInputGeometry.EditHeaderGapToCard,
+            ChatInputGeometry.EditDrawerReveal,
+        )
     }
 
     @Test
@@ -97,7 +110,18 @@ class ChatInputGeometryTest {
             ChatInputGeometry.WarningTextHeight + ChatInputGeometry.WarningPadding * 2,
             ChatInputGeometry.WarningRowHeight,
         )
-        assertEquals(20.dp, ChatInputGeometry.WarningRowHeight)
+    }
+
+    @Test
+    fun `queue card keeps the specified 8dp radius and padding`() {
+        // 这两个值由你直接指定，不跟随缩放
+        assertEquals(8.dp, ChatInputGeometry.QueueCardRadius)
+        assertEquals(8.dp, ChatInputGeometry.QueueCardPadding)
+    }
+
+    @Test
+    fun `model chip text keeps an 8dp right inset`() {
+        assertEquals(8.dp * scale, ChatInputGeometry.ModelChipTextEndInset)
     }
 
     @Test
@@ -107,14 +131,14 @@ class ChatInputGeometryTest {
 
     @Test
     fun `fab presets scale icon with container`() {
-        assertEquals(48.dp, MoreToolsFabSize.Small.size)
-        assertEquals(60.dp, MoreToolsFabSize.Medium.size)
-        assertEquals(72.dp, MoreToolsFabSize.Big.size)
-        assertEquals(24.dp, MoreToolsFabSize.Small.iconSize)
-        assertEquals(32.dp, MoreToolsFabSize.Medium.iconSize)
-        assertEquals(48.dp, MoreToolsFabSize.Big.iconSize)
-        // 圆角恒为 12dp，不随尺寸变
-        assertEquals(12.dp, ChatInputGeometry.FabRadius)
+        assertEquals(48.dp * scale, MoreToolsFabSize.Small.size)
+        assertEquals(60.dp * scale, MoreToolsFabSize.Medium.size)
+        assertEquals(72.dp * scale, MoreToolsFabSize.Big.size)
+        assertEquals(24.dp * scale, MoreToolsFabSize.Small.iconSize)
+        assertEquals(32.dp * scale, MoreToolsFabSize.Medium.iconSize)
+        assertEquals(48.dp * scale, MoreToolsFabSize.Big.iconSize)
+        // 圆角恒为 12dp 缩放值，不随尺寸变
+        assertEquals(12.dp * scale, ChatInputGeometry.FabRadius)
     }
 
     @Test
@@ -127,11 +151,8 @@ class ChatInputGeometryTest {
 
     @Test
     fun `outer edge factors interpolate instead of switching`() {
-        // 右侧全部收起 → 这一端成为组的外缘
         assertEquals(1f, outerEdgeFactors(emptyList(), listOf(0f, 0f)).second, 0.001f)
-        // 右侧还有可见按钮 → 这一端不是外缘
         assertEquals(0f, outerEdgeFactors(emptyList(), listOf(1f, 1f)).second, 0.001f)
-        // 半途：系数在 0 和 1 之间，圆角因此是插值出来的
         val mid = outerEdgeFactors(emptyList(), listOf(0.5f)).second
         assertTrue(mid > 0f && mid < 1f)
     }
