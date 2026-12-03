@@ -3,7 +3,6 @@ package lll.agent.wfadnf.ui.chat.input
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
@@ -56,9 +55,6 @@ internal fun ChatInputTextField(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     maxHeight: Dp = ChatInputGeometry.FieldMaxHeight,
-    /** 全屏时给这个值：输入框高度被撑到它（跟随容器的容器变换），行数也放开。
-     *  非全屏为 null，输入框高度由内容决定（min..maxHeight）。 */
-    fillHeight: Dp? = null,
     onHeightChange: (Dp) -> Unit = {},
     placeholder: (@Composable () -> Unit)? = null,
 ) {
@@ -78,15 +74,9 @@ internal fun ChatInputTextField(
         onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
-            // 全屏：高度撑满 fillHeight，内容超出时在内滚动；
-            // 非全屏：高度由内容决定，夹在 min..maxHeight 之间。
-            .then(
-                if (fillHeight != null) {
-                    Modifier.height(fillHeight)
-                } else {
-                    Modifier.heightIn(min = ChatInputGeometry.FieldMinHeight, max = maxHeight)
-                },
-            )
+            // 高度由内容驱动：内容变多时输入框自然长高、推挤卡片，
+            // 夹在 min..maxHeight 之间（maxHeight 就是原全屏高度）。
+            .heightIn(min = ChatInputGeometry.FieldMinHeight, max = maxHeight)
             // 量到的是自然高度（外层已用 unbounded 放开约束），
             // 它只作为卡片高度的输入，不反过来约束自己
             .onSizeChanged { onHeightChange(with(density) { it.height.toDp() }) }
@@ -102,19 +92,15 @@ internal fun ChatInputTextField(
             onSend = { if (sendOnEnter && value.isNotBlank()) onSubmit() },
         ),
         minLines = 1,
-        maxLines = if (fillHeight != null) Int.MAX_VALUE else 5,
+        // 不限行数：内容一直长到 maxHeight 后才转内部滚动。
+        // 之前写死 5 行，内容再多也不会推挤输入栏。
+        maxLines = Int.MAX_VALUE,
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(contentPadding),
-                // 全屏时内容从顶部开始向下延展（M3 全屏文本框的样子），
-                // 不再垂直居中（那样全屏时占位符和光标悬在屏幕中间）。
-                contentAlignment = if (fillHeight != null) {
-                    Alignment.TopStart
-                } else {
-                    Alignment.CenterStart
-                },
+                contentAlignment = Alignment.CenterStart,
             ) {
                 if (value.isEmpty()) {
                     placeholderContent()
