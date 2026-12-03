@@ -670,13 +670,24 @@ private fun MoreToolsFab(
         animationSpec = chatInputTween(ChatInputTime.COLOR),
         label = "moreToolsContent",
     )
+    // FAB 按钮保持主色；展开成浮窗后渐变成与队列消息浮窗一样的
+    // surfaceContainerHigh。颜色随容器变换同步插值。
+    val containerColor by animateColorAsState(
+        targetValue = if (expanded) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "moreToolsContainerColor",
+    )
 
     Box(
         modifier = modifier
             .width(width)
             .height(height)
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.primaryContainer)
+            .background(containerColor)
             .testTag(ChatInputTags.MORE_TOOLS_FAB)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
