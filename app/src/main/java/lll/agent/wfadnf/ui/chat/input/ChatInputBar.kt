@@ -274,12 +274,19 @@ fun ChatInputBar(
     )
 
     // ── 输入框尺寸 ───────────────────────────────────────────────
+    // 输入框上限：卡片顶边不能越过状态栏下 8dp。
+    // 内容变多时输入框自然长高、推挤卡片，最高长到这里（原全屏高度）。
+    val fieldMaxHeightValue = fieldMaxHeight(
+        screenHeight = screenHeight,
+        statusBarHeight = statusBarHeight,
+        bottomOccupied = cardBottomFromScreen,
+    )
     // 输入框实测的自然高度，是卡片高度的唯一输入
     var fieldNaturalHeight by remember { mutableStateOf(ChatInputGeometry.FieldMinHeight) }
     val fieldHeight by rememberContainerHeight(
         target = fieldNaturalHeight.coerceIn(
             ChatInputGeometry.FieldMinHeight,
-            ChatInputGeometry.FieldMaxHeight,
+            fieldMaxHeightValue,
         ),
     )
 
@@ -480,7 +487,7 @@ fun ChatInputBar(
                             // 若把动画高度当约束传下去，量到的就是被夹过的值，
                             // 写回目标高度后形成自反馈，卡片再也长不开。
                             modifier = Modifier.wrapContentHeight(unbounded = true),
-                            maxHeight = ChatInputGeometry.FieldMaxHeight,
+                            maxHeight = fieldMaxHeightValue,
                             onHeightChange = { fieldNaturalHeight = it },
                             placeholder = {
                                 Text(

@@ -138,10 +138,27 @@ internal fun modelChipMaxWidth(cardWidth: Dp, rightWidth: Dp): Dp {
 }
 
 /**
+ * 输入框高度上限：卡片顶边不能越过状态栏下 8dp。
+ *
+ * 卡片高度 = 上边距 + 输入框 + 下边距（按钮带），
+ * 卡片底边距屏幕底 = 底部占用（IME / 导航栏 + inset），
+ * 所以输入框上限 = 屏幕高 − 状态栏 − 8dp 安全距 − 底部占用 − 上下边距。
+ *
+ * 原「全屏输入」高度就是这个值，现在并进展开态上限。
+ */
+internal fun fieldMaxHeight(
+    screenHeight: Dp,
+    statusBarHeight: Dp,
+    bottomOccupied: Dp,
+): Dp = (
+    screenHeight - statusBarHeight - ChatInputGeometry.StatusBarGap - bottomOccupied -
+        ChatInputGeometry.ExpandedChromeHeight
+    ).coerceAtLeast(ChatInputGeometry.FieldMinHeight)
+
+/**
  * 展开态卡片的目标高度。
  *
- * 输入框可用高度被夹在 [ChatInputGeometry.FieldMaxHeight] 以内，
- * 因此卡片最高 208dp；再高也不会超过它。
+ * 输入框可用高度被夹在 [fieldMaxHeight] 以内，因此卡片最高到屏幕可用高度；再高也不会超过它。
  */
 internal fun expandedCardHeight(fieldHeight: Dp): Dp =
     (ChatInputGeometry.ExpandedChromeHeight + fieldHeight)

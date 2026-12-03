@@ -147,6 +147,28 @@ class ChatInputBehaviorTest {
     // ── 卡片与抽屉高度 ────────────────────────────────────────────
 
     @Test
+    fun `field max height stays below the status bar`() {
+        // 891dp 屏幕、24dp 状态栏、无底部占用：卡片顶边要留在状态栏下 8dp
+        val expected = (
+            891.dp - 24.dp - ChatInputGeometry.StatusBarGap -
+                ChatInputGeometry.ExpandedChromeHeight
+            ).value
+        assertEquals(
+            expected,
+            fieldMaxHeight(891.dp, 24.dp, 0.dp).value,
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `field max height shrinks when the ime occupies the bottom`() {
+        // IME 占 300dp 时上限要再减掉它，否则卡片顶边会顶进状态栏
+        val withoutIme = fieldMaxHeight(891.dp, 24.dp, 0.dp).value
+        val withIme = fieldMaxHeight(891.dp, 24.dp, 300.dp).value
+        assertEquals(300f, withoutIme - withIme, 0.01f)
+    }
+
+    @Test
     fun `expanded card height clamps to its ceiling`() {
         // 输入框给足时正好是上限
         assertEquals(
