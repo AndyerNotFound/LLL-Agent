@@ -190,14 +190,11 @@ fun ChatInputBar(
     }
     val drawerOpen = resolvedDrawer != DrawerSource.None
     // 抽屉展开进度：drawerReserve 与抽屉高度共用这一个动画源。
-    // 之前 drawerReserve 是独立的 animateDpAsState，和抽屉 progress 逐帧不一致，
-    // cardHeight 一变 fullHeight 就跟着变，drawerHeight 先向上胀再收起（瞬跳）。
-    // 共用一个 progress 后：cardHeight = fullscreenCardHeight - reveal*progress，
-    // drawerHeight = cardHeight + reveal*progress = fullscreenCardHeight（恒定）。
-    val drawerProgress by animateFloatAsState(
-        targetValue = if (drawerOpen) 1f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "drawerProgress",
+    // 用 rememberContainerProgress（和 cardHeight 的 rememberContainerHeight 同一套
+    // 节流机制），而不是 animateFloatAsState——两者更新频率不一致时，
+    // cardHeight 滞后一拍，drawerHeight 就被带歪（关闭时先拉高再隐藏）。
+    val drawerProgress by rememberContainerProgress(
+        target = if (drawerOpen) 1f else 0f,
     )
     val drawerItems = when (resolvedDrawer) {
         DrawerSource.Quick -> state.quickMessages.map { InputMenuItem(it.title, it.content) }
