@@ -848,3 +848,81 @@ internal fun OutsideClickCatcher(
             ),
     )
 }
+
+/**
+ * 菜单选项卡：抽屉与浮窗**共用这一个**。
+ *
+ * 两处曾经各写一份，参数一改就漂移，看起来就是「样式不一样」。
+ * 现在只有这一处定义，样式天然一致。
+ *
+ * 几何：
+ * - 高度 16 + 16 + 4 + 12 + 16；
+ * - 圆角与容器同心；
+ * - 有图标时图标 24dp 无背景，左边距与上边距各 16dp，主标题距图标右边 8dp；
+ * - 主副标题共用一条右边界（右边缘再左移 16dp），超出省略；
+ * - 副标题左边缘与主标题左边铅垂线对齐。
+ */
+@Composable
+internal fun InputMenuTab(
+    item: InputMenuItem,
+    cardWidth: Dp,
+    onClick: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier,
+) {
+    val hasIcon = item.icon != null
+    val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ChatInputGeometry.DrawerTabHeight)
+            .testTag(tag)
+            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(
+                start = ChatInputGeometry.DrawerTabTitleTop,
+                top = ChatInputGeometry.DrawerTabTitleTop,
+                end = ChatInputGeometry.DrawerTabTextEndInset,
+                bottom = ChatInputGeometry.DrawerTabTitleTop,
+            ),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (hasIcon) {
+            Box(
+                modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = item.icon!!,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+                )
+            }
+            Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
+        }
+        Column(modifier = Modifier.widthIn(max = textMaxWidth)) {
+            Text(
+                text = item.title,
+                modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
+                fontSize = ChatInputGeometry.DrawerTabTitleSize,
+                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))
+            Text(
+                text = item.subtitle,
+                modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
+                fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
+                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
