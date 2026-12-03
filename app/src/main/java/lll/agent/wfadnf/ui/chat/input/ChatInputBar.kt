@@ -439,41 +439,49 @@ fun ChatInputBar(
             }
 
             // ── 卡片栈：抽屉 / 卡片 / 按钮 / 全屏按钮 同底对齐 ────
-            // 高度用动画的 drawerStackHeight 并裁剪：抽屉本体固定全展开高度，
-            // 用 translationY 从这里滑入滑出，超出的部分被裁掉。
+            // 高度用动画的 drawerStackHeight，但**不在这一层裁剪**——卡片的
+            // outwardStroke 是向外描边，若在卡片栈层 clip 会连描边一起裁掉。
+            // 裁剪只收进抽屉自己的容器里（下面那个 Box）。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(drawerStackHeight)
-                    .clipToBounds(),
+                    .height(drawerStackHeight),
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                // 图层 1：抽屉卡片（低于卡片）
-                ChatInputDrawer(
-                    progress = drawerProgress,
-                    reveal = drawerReveal,
-                    items = drawerItems,
-                    cardWidth = cardWidth,
-                    cardHeight = cardHeight,
-                    editing = displayDrawer == DrawerSource.Editing,
-                    onDismiss = { closeDrawer() },
-                    onSelect = { item ->
-                        when (resolvedDrawer) {
-                            DrawerSource.Quick -> callbacks.onValueChange(
-                                appendQuickMessage(state.value, item.subtitle),
-                            )
+                // 图层 1：抽屉单独的裁剪容器（抽屉滑出部分只在这里被裁）
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .height(drawerStackHeight)
+                        .clipToBounds(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    ChatInputDrawer(
+                        progress = drawerProgress,
+                        reveal = drawerReveal,
+                        items = drawerItems,
+                        cardWidth = cardWidth,
+                        cardHeight = cardHeight,
+                        editing = displayDrawer == DrawerSource.Editing,
+                        onDismiss = { closeDrawer() },
+                        onSelect = { item ->
+                            when (resolvedDrawer) {
+                                DrawerSource.Quick -> callbacks.onValueChange(
+                                    appendQuickMessage(state.value, item.subtitle),
+                                )
 
-                            DrawerSource.Trigger -> callbacks.onValueChange(
-                                insertTriggerSelection(state.value, item.title),
-                            )
+                                DrawerSource.Trigger -> callbacks.onValueChange(
+                                    insertTriggerSelection(state.value, item.title),
+                                )
 
-                            else -> Unit
-                        }
-                        drawerSource = DrawerSource.None
-                        triggerDismissed = true
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                                else -> Unit
+                            }
+                            drawerSource = DrawerSource.None
+                            triggerDismissed = true
+                        },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
 
                 // 图层 2：输入栏卡片
                 Surface(

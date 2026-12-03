@@ -436,63 +436,68 @@ internal fun InputAuxBlock(
         // 贴底排列：预警行固定在底部，顶行向上生长
         verticalArrangement = Arrangement.Bottom,
     ) {
-        if (topRowHeight > 0.dp) {
-            // 用 Box + 两端对齐，而不是 Row + weight：
-            // weight 子项一旦因高度归零而退出组合，槽位会瞬间消失，
-            // 后面的 FAB 就会被 Row 的 Start 排列拽到左边 —— 这正是「FAB 瞬跳到左边」的原因。
-            // Box 里 FAB 固定贴右下角，它的水平位置与队列卡片是否存在完全无关。
-            BoxWithConstraints(
+        // 用 Box + 两端对齐，而不是 Row + weight：
+        // weight 子项一旦因高度归零而退出组合，槽位会瞬间消失，
+        // 后面的 FAB 就会被 Row 的 Start 排列拽到左边 —— 这正是「FAB 瞬跳到左边」的原因。
+        // Box 里 FAB 固定贴右下角，它的水平位置与队列卡片是否存在完全无关。
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(topRowHeight),
+        ) {
+            val rowWidth = maxWidth
+            // 队列卡片宽度随显隐进度收缩，从自己的左下角收起
+            val queueWidth = (
+                rowWidth - fabSlot -
+                    ChatInputGeometry.QueueCardGapToFab * fabReveal
+                ).coerceAtLeast(0.dp)
+            // 队列卡片与 FAB 都是可变形容器：展开时自己长成浮窗，
+            // 不再是「起点淡出 + 浮窗出现」的两层结构。
+            QueueChip(
+                count = state.queued.size,
+                width = queueWidth,
+                height = queueHeight,
+                alpha = queueReveal,
+                expanded = queueAbsorbed,
+                queued = state.queued,
+                floatingWidth = rowWidth,
+                onEdit = { onEvent(InputAuxEvent.EditQueued(it)) },
+                onCancel = { onEvent(InputAuxEvent.CancelQueued(it)) },
+                onClick = { onEvent(InputAuxEvent.QueueClick) },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(topRowHeight),
-            ) {
-                val rowWidth = maxWidth
-                // 队列卡片宽度随显隐进度收缩，从自己的左下角收起
-                val queueWidth = (
-                    rowWidth - fabSlot -
-                        ChatInputGeometry.QueueCardGapToFab * fabReveal
-                    ).coerceAtLeast(0.dp)
-                // 队列卡片与 FAB 都是可变形容器：展开时自己长成浮窗，
-                // 不再是「起点淡出 + 浮窗出现」的两层结构。
-                QueueChip(
-                    count = state.queued.size,
-                    width = queueWidth,
-                    height = queueHeight,
-                    alpha = queueReveal,
-                    expanded = queueAbsorbed,
-                    queued = state.queued,
-                    floatingWidth = rowWidth,
-                    onEdit = { onEvent(InputAuxEvent.EditQueued(it)) },
-                    onCancel = { onEvent(InputAuxEvent.CancelQueued(it)) },
-                    onClick = { onEvent(InputAuxEvent.QueueClick) },
-                    modifier = Modifier
-                        // 展开时宽度与 FAB 重叠，提到上层避免被 FAB 压住
-                        .zIndex(if (queueExpandProgress > 0f) 1f else 0f)
-                        .align(Alignment.BottomStart),
-                )
-                MoreToolsFab(
-                    size = fabSize,
-                    iconSize = state.moreTools.size.iconSize,
-                    slot = fabSlot,
-                    reveal = fabReveal,
-                    expanded = fabAbsorbed,
-                    items = toolsItems,
-                    cardWidth = rowWidth,
-                    onSelect = { onEvent(InputAuxEvent.ToolSelected(it)) },
-                    onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
-                    modifier = Modifier
-                        .zIndex(if (toolsExpandProgress > 0f) 1f else 0f)
-                        .align(Alignment.BottomEnd),
-                )
-            }
-            Spacer(Modifier.height(gap * topRowProgress))
+                    // 展开时宽度与 FAB 重叠，提到上层避免被 FAB 压住
+                    .zIndex(if (queueExpandProgress > 0f) 1f else 0f)
+                    .align(Alignment.BottomStart),
+            )
+            MoreToolsFab(
+                size = fabSize,
+                iconSize = state.moreTools.size.iconSize,
+                slot = fabSlot,
+                reveal = fabReveal,
+                expanded = fabAbsorbed,
+                items = toolsItems,
+                cardWidth = rowWidth,
+                onSelect = { onEvent(InputAuxEvent.ToolSelected(it)) },
+                onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
+                modifier = Modifier
+                    .zIndex(if (toolsExpandProgress > 0f) 1f else 0f)
+                    .align(Alignment.BottomEnd),
+            )
         }
+        Spacer(Modifier.height(gap * topRowProgress))
 
-        if (warningHeight > 0.dp) {
+        // 预警条：高度由 warningHeight 驱动并裁剪，始终渲染，不用条件判断。
+        // 之前用 if (warningHeight > 0)，reveal 接近 0 时突然把内容撤掉，
+        // 这就是「瞬跳切回」——现在它随 warningHeight 平滑裁到 0。
+        Box(
+            modifier = Modifier
+                .height(warningHeight)
+                .clipToBounds(),
+        ) {
             ContextWarningRow(spec = state.warning, running = running)
-            // 预警行与卡片顶边的间距随 reveal 一起收，不再瞬跳
-            Spacer(Modifier.height(gap * warningReveal))
         }
+        // 预警行与卡片顶边的间距随 reveal 一起收
+        Spacer(Modifier.height(gap * warningReveal))
     }
 }
 
