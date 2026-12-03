@@ -1,15 +1,16 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -64,7 +65,7 @@ internal val ChatInputScrollEasing: Easing = CubicBezierEasing(0.3f, 0f, 0.1f, 1
 internal fun <T> chatInputTween(
     durationMillis: Int,
     easing: Easing = ChatInputEasing,
-): AnimationSpec<T> = tween(durationMillis = durationMillis, easing = easing)
+): TweenSpec<T> = tween(durationMillis = durationMillis, easing = easing)
 
 /**
  * 容器变换的尺寸节流器。
