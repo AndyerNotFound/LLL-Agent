@@ -1,6 +1,7 @@
 package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -521,7 +522,7 @@ private fun QueueChip(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(ChatInputGeometry.QueueCardPadding)
-                    .graphicsLayer { alpha = 1f - contentProgress }
+                    .graphicsLayer { this.alpha = 1f - contentProgress }
                     .clipToBounds(),
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -549,7 +550,7 @@ private fun QueueChip(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = contentProgress }
+                        .graphicsLayer { this.alpha = contentProgress }
                         .padding(ChatInputGeometry.QueueCardPadding),
                     verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
                 ) {
@@ -641,14 +642,14 @@ private fun MoreToolsFab(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .size(iconSize)
-                .graphicsLayer { alpha = 1f - contentProgress },
+                .graphicsLayer { this.alpha = 1f - contentProgress },
         )
         // 列表淡入，覆盖在图标之上
         if (contentProgress > 0f) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = contentProgress }
+                    .graphicsLayer { this.alpha = contentProgress }
                     .padding(ChatInputGeometry.QueueCardPadding),
                 verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
             ) {
