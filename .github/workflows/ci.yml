@@ -38,13 +38,25 @@ jobs:
       #
       # 版本号对应关系（升级 robolectric 时按 DefaultSdkProvider 同步改）：
       #   sdk 34 —— 测试里 @Config(sdk = [34]) 的运行时 jar
-      #   sdk 35 —— compileSdk，AndroidTestEnvironment 还要读它做资源校验
+      # 只预热真正会用到的 sdk：整个仓库只有 ChatInputBarUiTest 一处 @Config(sdk = [34])，
+      # 没有测试跑 sdk 35（Robolectric 的运行时 SDK 由 @Config / targetSdk 决定，
+      # 不吃 compileSdk），多预热一颗就是每次白下 140MB。
+      #
+      # 下面那个「已缓存」判断只有在 actions/cache 命中时才会成立：runner 每次全新，
+      # $HOME/.m2 不在 setup-gradle 的缓存范围（它只缓存 ~/.gradle）。
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-14-10818077-i7-v1
+          restore-keys: |
+            robolectric-android-all-
+
       - name: Warm up Robolectric android-all jars
         env:
           MIRROR: https://maven-central.storage-download.googleapis.com/maven2
           SDK_JARS: >-
             android-all-instrumented-14-robolectric-10818077-i7
-            android-all-instrumented-15-robolectric-12650502-i7
         run: |
           set -uo pipefail
           for name in $SDK_JARS; do

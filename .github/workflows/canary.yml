@@ -50,7 +50,19 @@ jobs:
           set -euo pipefail
           if [ -z "${KEYSTORE_BASE_64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] \
              || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::warning::签名 secret 不全，退回 debug 构建（runner 临时签名，接口一致可安装）"
+            # 缺 secret 时静默降级是最坏的一种失败：workflow 全绿，但 canary /
+            # inputbar-demo 两个链接从此不再更新，而且没有任何地方会红。
+            # 所以「会发布 prerelease 的分支」一律失败；其它分支只产出 artifact，
+            # 允许退回 debug 包。
+            case "${{ github.ref }}" in
+              refs/heads/main|refs/heads/master|refs/heads/layout/inputbar)
+                echo "::error::签名 secret 不全（KEYSTORE_BASE_64 / KEYSTORE_PASSWORD / KEY_PASSWORD），拒绝发布"
+                exit 1
+                ;;
+            esac
+            # debug 包带 applicationIdSuffix = ".debug"，与正式包是两个 App，
+            # 装上去不会覆盖升级，别再写「接口一致可安装」。
+            echo "::warning::手动触发且签名 secret 不全，退回 debug 构建（applicationId 带 .debug 后缀，与正式包并存）"
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

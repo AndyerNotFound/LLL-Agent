@@ -20,3 +20,7 @@ app/app.key
 .idea/
 *.iml
 .DS_Store
+
+# canary 产物：canary.yml 的 Collect APK 会在仓库根目录建 dist/
+dist/
+*.apk
