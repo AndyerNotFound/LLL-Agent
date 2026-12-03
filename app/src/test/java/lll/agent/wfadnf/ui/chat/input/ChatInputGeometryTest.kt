@@ -153,10 +153,13 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `fab presets keep icon proportional to container`() {
-        // 图标恒为尺寸的一半
+    fun `fab presets keep the specified icon sizes`() {
+        assertEquals(24.dp, MoreToolsFabSize.Small.iconSize)
+        assertEquals(32.dp, MoreToolsFabSize.Medium.iconSize)
+        assertEquals(48.dp, MoreToolsFabSize.Big.iconSize)
+        // 图标始终小于容器，留得出边距
         MoreToolsFabSize.entries.forEach { preset ->
-            assertEquals(preset.size.value / 2f, preset.iconSize.value, 0.01f)
+            assertTrue(preset.iconSize < preset.size)
         }
         // 圆角恒为 12dp，不随尺寸变
         assertEquals(12.dp, ChatInputGeometry.FabRadius)
