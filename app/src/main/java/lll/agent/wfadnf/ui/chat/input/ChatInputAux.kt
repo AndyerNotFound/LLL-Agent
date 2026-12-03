@@ -1,5 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
