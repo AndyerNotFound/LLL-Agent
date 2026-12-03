@@ -52,33 +52,27 @@ import lll.agent.wfadnf.R
  */
 @Composable
 internal fun ChatInputDrawer(
-    visible: Boolean,
+    /** 展开进度 0..1，由调用方给出，与卡片高度共用同一个动画源。 */
+    progress: Float,
+    /** 抽屉露出高度，由调用方给出，与 drawerReserve 一致。 */
+    reveal: Dp,
     items: List<InputMenuItem>,
     cardWidth: Dp,
     cardHeight: Dp,
-    availableAboveCard: Dp,
     editing: Boolean,
     onDismiss: () -> Unit,
     onSelect: (InputMenuItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "drawerProgress",
-    )
-
     if (progress <= 0f) return
 
-    // 编辑中只露一条标题：16 + 16 + 16 = 48dp
-    val reveal = if (editing) {
-        ChatInputGeometry.EditDrawerReveal
-    } else {
-        minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
-    }
-    val fullHeight = reveal + cardHeight
-    // 不短于卡片：保证圆角始终是完整半径，轮廓与卡片重合，不会露出直角
-    val drawerHeight = (fullHeight * progress).coerceAtLeast(cardHeight)
+    // 抽屉高度 = 卡片高度 + 露出部分 × 进度。
+    // 之前用 fullHeight * progress，而 fullHeight 依赖正在变化的 cardHeight，
+    // 关闭时 cardHeight 一胀 fullHeight 就跟着胀，drawerHeight 先向上胀再收起。
+    // 改成 cardHeight + reveal*progress 后，cardHeight 与 reveal*progress 同步
+    // （同一个动画源），drawerHeight 恒等于目标总高，不再瞬跳。
+    // 不短于卡片：保证圆角始终是完整半径，轮廓与卡片重合，不会露出直角。
+    val drawerHeight = cardHeight + reveal * progress
 
     Surface(
         modifier = modifier

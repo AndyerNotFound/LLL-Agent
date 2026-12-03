@@ -189,6 +189,16 @@ fun ChatInputBar(
         else -> DrawerSource.None
     }
     val drawerOpen = resolvedDrawer != DrawerSource.None
+    // 抽屉展开进度：drawerReserve 与抽屉高度共用这一个动画源。
+    // 之前 drawerReserve 是独立的 animateDpAsState，和抽屉 progress 逐帧不一致，
+    // cardHeight 一变 fullHeight 就跟着变，drawerHeight 先向上胀再收起（瞬跳）。
+    // 共用一个 progress 后：cardHeight = fullscreenCardHeight - reveal*progress，
+    // drawerHeight = cardHeight + reveal*progress = fullscreenCardHeight（恒定）。
+    val drawerProgress by animateFloatAsState(
+        targetValue = if (drawerOpen) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "drawerProgress",
+    )
     val drawerItems = when (resolvedDrawer) {
         DrawerSource.Quick -> state.quickMessages.map { InputMenuItem(it.title, it.content) }
         DrawerSource.Trigger -> state.triggerItems
@@ -256,18 +266,17 @@ fun ChatInputBar(
     //   全屏输入框压掉一大截，上半屏留白；
     // - 普通抽屉（列表）才给 FullscreenDrawerReserve。
     //
-    // 更关键的是：让位高度 == 抽屉 reveal 时，抽屉总高 = reveal + cardHeight
-    // = fullscreenHeight（常数），drawerHeight 只随 progress 平滑变化，
-    // 关闭时不会先向上胀一段再收起。
-    val drawerReserve by animateDpAsState(
-        targetValue = when {
-            !fullscreen || !drawerOpen || keyboardVisible -> 0.dp
-            resolvedDrawer == DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
-            else -> FullscreenDrawerReserve
-        },
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "drawerReserve",
-    )
+    // drawerReserve 跟随 drawerProgress（同一个动画源），保证与抽屉高度同步。
+    val drawerRevealFixed = when (resolvedDrawer) {
+        DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
+        DrawerSource.Quick, DrawerSource.Trigger -> FullscreenDrawerReserve
+        DrawerSource.None -> 0.dp
+    }
+    val drawerReserve = if (fullscreen && !keyboardVisible) {
+        drawerRevealFixed * drawerProgress
+    } else {
+        0.dp
+    }
     val fullscreenHeight =
         (fullscreenCardHeight(screenHeight, statusBarHeight, cardBottomFromScreen) - drawerReserve)
             .coerceAtLeast(ChatInputGeometry.CollapsedCardHeight)
@@ -327,6 +336,14 @@ fun ChatInputBar(
     val drawerTotalMax = (screenHeight - cardBottomFromScreen - drawerCeiling)
         .coerceAtLeast(cardHeight)
     val availableAboveCard = (drawerTotalMax - cardHeight).coerceAtLeast(0.dp)
+
+    // 抽屉实际露出高度：全屏时用固定值（与 drawerReserve 一致），
+    // 非全屏时受卡片上方可用空间限制。传给抽屉，保证两边算的是同一个值。
+    val drawerReveal = if (fullscreen) {
+        drawerRevealFixed
+    } else {
+        minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
+    }
 
     // ── 模型 chip ────────────────────────────────────────────────
     val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
@@ -416,11 +433,11 @@ fun ChatInputBar(
             ) {
                 // 图层 1：抽屉卡片（低于卡片）
                 ChatInputDrawer(
-                    visible = drawerOpen,
+                    progress = drawerProgress,
+                    reveal = drawerReveal,
                     items = drawerItems,
                     cardWidth = cardWidth,
                     cardHeight = cardHeight,
-                    availableAboveCard = availableAboveCard,
                     editing = state.editing,
                     onDismiss = { closeDrawer() },
                     onSelect = { item ->
