@@ -594,6 +594,7 @@ private fun MoreToolsFab(
             .animateContentSize()
             .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .testTag(ChatInputTags.MORE_TOOLS_FAB)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
