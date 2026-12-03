@@ -2,28 +2,21 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -31,29 +24,26 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.unit.sp
 import lll.agent.wfadnf.R
 
-/** 输入文字的排版：16sp / 24sp 行高，落在 32dp 的内容带里居中。 */
+/** 输入文字的排版：16sp / 24sp 行高。 */
 @Composable
-internal fun inputTextStyle(): TextStyle = LocalTextStyle.current.copy(
-    fontSize = 16.sp,
-    lineHeight = 24.sp,
+internal fun inputTextStyle(): TextStyle = TextStyle(
+    fontSize = ChatInputGeometry.FieldTextSize,
+    lineHeight = ChatInputGeometry.FieldLineHeight,
 )
 
 /**
  * 输入框本体。
  *
- * 用 [BasicTextField] 而不是 Material 的 TextField：后者自带 56dp 的最小高度和内部
- * 装饰留白，会把这个胶囊顶开。这里所有尺寸都由调用方给定。
+ * 用 [BasicTextField] 而不是 Material 的 TextField：后者自带 56dp 最小高度
+ * 和内部装饰留白，会把卡片顶开。
  *
- * 全屏编辑器不在这里渲染：清空文字会让输入栏从展开态切回收起态，
- * 输入框实例被销毁，挂在它内部的全屏对话框会跟着消失。
- * 因此这里只负责发出请求，由 [ChatInputBar] 持有并渲染对话框。
+ * 尺寸与位置的变化（收起 → 展开 → 全屏）全部由调用方通过外层修饰符施加，
+ * 这里只负责文字与光标。因此它在三种形态之间是**同一个实例**，
+ * 焦点不会丢，键盘也不会因为重组而收起。
  *
- * 重要：调用方必须保证这个 Composable 在收起/展开之间是同一个实例。
- * 一旦换成不同的分支，TextField 会被销毁重建，焦点丢失，键盘立刻收起。
+ * [onHeightChange] 把实测高度回写出去，卡片高度据此推导。
  */
 @Composable
 internal fun ChatInputTextField(
@@ -64,24 +54,10 @@ internal fun ChatInputTextField(
     onFocusChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    expansion: SingleLineExpansion? = null,
+    maxHeight: Dp = ChatInputGeometry.FieldMaxHeight,
+    onHeightChange: (Dp) -> Unit = {},
     placeholder: (@Composable () -> Unit)? = null,
-    leadingIcon: (@Composable () -> Unit)? = null,
-    trailingIcon: (@Composable () -> Unit)? = null,
-    /** 输入框的最小高度；收起态传按钮直径，让卡片正好落在 48dp。 */
-    minHeight: Dp = 0.dp,
-    /** 输入框最大高度；全屏态需要放开这个上限。 */
-    maxHeight: Dp = ChatInputMetrics.FieldMaxHeight,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val fieldContentPadding = expansion?.let {
-        val progress = it.progress.value
-        PaddingValues(
-            start = lerp(it.collapsedStart, 0.dp, progress),
-            end = lerp(it.collapsedEnd, 0.dp, progress),
-            bottom = it.bottom * progress,
-        )
-    } ?: contentPadding
     val textStyle = inputTextStyle()
     val placeholderContent: @Composable () -> Unit = placeholder ?: {
         Text(
@@ -92,18 +68,18 @@ internal fun ChatInputTextField(
         )
     }
 
+    val density = LocalDensity.current
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
-            .padding(fieldContentPadding)
-            .heightIn(min = minHeight, max = maxHeight)
+            .heightIn(min = ChatInputGeometry.FieldMinHeight, max = maxHeight)
+            // 量到的是自然高度（外层已用 unbounded 放开约束），
+            // 它只作为卡片高度的输入，不反过来约束自己
+            .onSizeChanged { onHeightChange(with(density) { it.height.toDp() }) }
             .testTag(ChatInputTags.FIELD)
-            .onFocusChanged {
-                focused = it.isFocused
-                onFocusChange(it.isFocused)
-            },
+            .onFocusChanged { onFocusChange(it.isFocused) },
         textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(
@@ -111,31 +87,21 @@ internal fun ChatInputTextField(
             imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(
-            onSend = {
-                if (sendOnEnter && value.isNotBlank()) onSubmit()
-            },
+            onSend = { if (sendOnEnter && value.isNotBlank()) onSubmit() },
         ),
         minLines = 1,
-        maxLines = 6,
+        maxLines = 5,
         decorationBox = { innerTextField ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                if (leadingIcon != null) {
-                    leadingIcon()
-                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
+                if (value.isEmpty()) {
+                    placeholderContent()
                 }
-                Box(modifier = Modifier.weight(1f)) {
-                    if (value.isEmpty()) {
-                        placeholderContent()
-                    }
-                    innerTextField()
-                }
-                if (trailingIcon != null) {
-                    Spacer(Modifier.width(ChatInputMetrics.ContentGap))
-                    trailingIcon()
-                }
+                innerTextField()
             }
         },
     )
