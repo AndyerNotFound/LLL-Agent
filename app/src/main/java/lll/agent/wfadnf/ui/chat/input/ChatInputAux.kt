@@ -416,6 +416,7 @@ internal fun InputAuxBlock(
                     alpha = queueReveal,
                     expanded = queueAbsorbed,
                     queued = state.queued,
+                    floatingWidth = rowWidth,
                     onEdit = { onEvent(InputAuxEvent.EditQueued(it)) },
                     onCancel = { onEvent(InputAuxEvent.CancelQueued(it)) },
                     onClick = { onEvent(InputAuxEvent.QueueClick) },
@@ -464,6 +465,8 @@ private fun QueueChip(
     modifier: Modifier = Modifier,
     expanded: Boolean = false,
     queued: List<QueuedMessage> = emptyList(),
+    /** 浮窗宽度：与更多工具浮窗一致（卡片宽度）。 */
+    floatingWidth: Dp = 0.dp,
     onEdit: (QueuedMessage) -> Unit = {},
     onCancel: (QueuedMessage) -> Unit = {},
 ) {
@@ -474,15 +477,28 @@ private fun QueueChip(
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "queueRadius",
     )
+    // 高度直接插值到上限 384dp，不由内容决定
     val heightAnimated by animateDpAsState(
         targetValue = if (expanded) ChatInputGeometry.FloatingCardMaxHeight else height,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "queueHeight",
     )
+    // 浮窗宽度与更多工具浮窗一致
+    val widthAnimated by animateDpAsState(
+        targetValue = if (expanded) floatingWidth else width,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "queueWidth",
+    )
+    // 内容 Fade 进度
+    val contentProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "queueContent",
+    )
 
     Surface(
         modifier = modifier
-            .width(width)
+            .width(widthAnimated)
             .height(heightAnimated)
             .graphicsLayer { this.alpha = alpha }
             .testTag(ChatInputTags.QUEUE_CARD)
@@ -499,38 +515,13 @@ private fun QueueChip(
         ),
         tonalElevation = 0.dp,
     ) {
-        // 内容交接用 Fade，与容器变换一致
-        Crossfade(
-            targetState = expanded,
-            animationSpec = chatInputTween<Float>(ChatInputTime.COLOR),
-            label = "queueContent",
-        ) { isExpanded ->
-        if (isExpanded) {
-            // 展开态：全量列表
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 浮窗内边距 8dp
-                    .padding(ChatInputGeometry.QueueCardPadding),
-                verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
-            ) {
-                itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
-                    QueueTab(
-                        item = item,
-                        index = index,
-                        cardWidth = width,
-                        visible = true,
-                        onEdit = { onEdit(item) },
-                        onCancel = { onCancel(item) },
-                    )
-                }
-            }
-        } else {
-            // 收起态：标题 + 计数
+        Box(modifier = Modifier.fillMaxSize()) {
+            // 收起态内容：标题 + 计数，展开时淡出
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(ChatInputGeometry.QueueCardPadding)
+                    .graphicsLayer { alpha = 1f - contentProgress }
                     .clipToBounds(),
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -553,7 +544,27 @@ private fun QueueChip(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
+            // 展开态内容：全量列表，淡入
+            if (contentProgress > 0f) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = contentProgress }
+                        .padding(ChatInputGeometry.QueueCardPadding),
+                    verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
+                ) {
+                    itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
+                        QueueTab(
+                            item = item,
+                            index = index,
+                            cardWidth = widthAnimated,
+                            visible = true,
+                            onEdit = { onEdit(item) },
+                            onCancel = { onCancel(item) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -585,29 +596,34 @@ private fun MoreToolsFab(
     onSelect: (InputMenuItem) -> Unit = {},
 ) {
     if (slot <= 0.dp) return
-    val radius = if (expanded) ChatInputGeometry.QueueCardRadius else ChatInputGeometry.FabRadius
+    // 同一个 View 的边界插值：宽、高、圆角都从起点长到终点
     val width by animateDpAsState(
         targetValue = if (expanded) cardWidth else slot,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "moreToolsWidth",
     )
+    // 高度直接插值到上限 384dp，不再由内容决定
+    val height by animateDpAsState(
+        targetValue = if (expanded) ChatInputGeometry.FloatingCardMaxHeight else slot,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "moreToolsHeight",
+    )
     val corner by animateDpAsState(
-        targetValue = radius,
+        targetValue = if (expanded) ChatInputGeometry.QueueCardRadius else ChatInputGeometry.FabRadius,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "moreToolsRadius",
+    )
+    // 内容 Fade 进度：图标淡出、列表淡入
+    val contentProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "moreToolsContent",
     )
 
     Box(
         modifier = modifier
             .width(width)
-            // 收起态强制宽高相等（FAB 是正方形），展开态才放开高度。
-            // 之前让内容决定高度，而图标比 FAB 小，所以 FAB 被压成了扁椭圆。
-            .heightIn(
-                min = if (expanded) 0.dp else slot,
-                max = if (expanded) ChatInputGeometry.FloatingCardMaxHeight else slot,
-            )
-            // 高度变化自动动画：收起 = FAB，展开 = 列表
-            .animateContentSize()
+            .height(height)
             .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .testTag(ChatInputTags.MORE_TOOLS_FAB)
@@ -618,36 +634,32 @@ private fun MoreToolsFab(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // 容器变换的内容交接是 Fade：起点内容淡出、终点内容淡入
-        Crossfade(
-            targetState = expanded,
-            animationSpec = chatInputTween<Float>(ChatInputTime.COLOR),
-            label = "moreToolsContent",
-        ) { isExpanded ->
-            if (isExpanded) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // 浮窗内边距 8dp
-                        .padding(ChatInputGeometry.QueueCardPadding),
-                    verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
-                ) {
-                    itemsIndexed(items) { index, item ->
-                        InputMenuTab(
-                            item = item,
-                            cardWidth = cardWidth,
-                            onClick = { onSelect(item) },
-                            tag = ChatInputTags.drawerTab(index),
-                        )
-                    }
+        // 图标固定在中心，只淡出，不位移
+        Icon(
+            imageVector = Icons.Rounded.Handyman,
+            contentDescription = stringResource(R.string.more_tools),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer { alpha = 1f - contentProgress },
+        )
+        // 列表淡入，覆盖在图标之上
+        if (contentProgress > 0f) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = contentProgress }
+                    .padding(ChatInputGeometry.QueueCardPadding),
+                verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
+            ) {
+                itemsIndexed(items) { index, item ->
+                    InputMenuTab(
+                        item = item,
+                        cardWidth = cardWidth,
+                        onClick = { onSelect(item) },
+                        tag = ChatInputTags.drawerTab(index),
+                    )
                 }
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Handyman,
-                    contentDescription = stringResource(R.string.more_tools),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(iconSize),
-                )
             }
         }
     }
@@ -828,6 +840,25 @@ private fun QueueActionButton(
         ChatInputGeometry.QueueActionOuterRadius,
         maxOf(outerness, press).coerceIn(0f, 1f),
     )
+    // 点按反馈：背景色随按压渐变 + 涟漪
+    val bg by animateColorAsState(
+        targetValue = if (pressed) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "queueActionBg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (pressed) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "queueActionTint",
+    )
     Box(
         modifier = Modifier
             .size(ChatInputGeometry.QueueActionSize)
@@ -839,10 +870,10 @@ private fun QueueActionButton(
                     bottomEnd = corner(outerEnd),
                 ),
             )
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(bg)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(),
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
@@ -850,7 +881,7 @@ private fun QueueActionButton(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = iconTint,
             modifier = Modifier.size(ChatInputGeometry.QueueActionIconSize),
         )
     }
