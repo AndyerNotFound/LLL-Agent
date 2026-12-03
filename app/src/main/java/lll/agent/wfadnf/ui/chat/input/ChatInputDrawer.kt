@@ -38,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.roundToPx
 import lll.agent.wfadnf.R
 
 /**
@@ -79,7 +78,7 @@ internal fun ChatInputDrawer(
         modifier = modifier
             .width(cardWidth)
             .height(cardHeight + reveal)
-            .offset { IntOffset(0, slideY.roundToPx()) }
+            .offset { IntOffset(0, slideY.toPx().toInt()) }
             .clip(RoundedCornerShape(ChatInputGeometry.CardRadius))
             .testTag(ChatInputTags.DRAWER),
         shape = RoundedCornerShape(ChatInputGeometry.CardRadius),
