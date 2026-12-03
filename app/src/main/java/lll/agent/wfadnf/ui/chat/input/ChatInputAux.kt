@@ -502,7 +502,7 @@ private fun QueueChip(
         // 内容交接用 Fade，与容器变换一致
         Crossfade(
             targetState = expanded,
-            animationSpec = chatInputTween(ChatInputTime.COLOR),
+            animationSpec = chatInputTween<Float>(ChatInputTime.COLOR),
             label = "queueContent",
         ) { isExpanded ->
         if (isExpanded) {
@@ -621,7 +621,7 @@ private fun MoreToolsFab(
         // 容器变换的内容交接是 Fade：起点内容淡出、终点内容淡入
         Crossfade(
             targetState = expanded,
-            animationSpec = chatInputTween(ChatInputTime.COLOR),
+            animationSpec = chatInputTween<Float>(ChatInputTime.COLOR),
             label = "moreToolsContent",
         ) { isExpanded ->
             if (isExpanded) {
