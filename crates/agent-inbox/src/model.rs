@@ -43,8 +43,15 @@ pub(crate) fn validate_identifier(value: &str) -> Result<(), InboxError> {
 pub struct InboxConfig {
     /// Includes reservations and messages waiting for a history commit. Valid range: 1–1024.
     pub max_messages: usize,
-    /// UTF-8 payload bytes, including reserved tool payload capacity. Valid range: 1 byte–16 MiB.
+    /// Total UTF-8 payload budget across memory and spill files, including tool reservations.
+    /// Defaults to 16 MiB. Valid range: 1 byte–16 MiB.
     pub max_payload_bytes: usize,
+    /// Resident unread payload bytes. Defaults to 8 MiB. Zero spills all nonempty payloads.
+    /// Valid range: 0–16 MiB. Receiving can load a spilled selection up to the total budget.
+    pub max_in_memory_bytes: usize,
+    /// UTF-8 bytes per tool result, including the truncation marker. Defaults to 16 KiB.
+    /// Valid range: 1 byte–16 MiB.
+    pub max_tool_output_bytes: usize,
     pub promote_background_after: Duration,
     pub history_retry_delay: Duration,
 }
@@ -53,7 +60,9 @@ impl Default for InboxConfig {
     fn default() -> Self {
         Self {
             max_messages: 256,
-            max_payload_bytes: 4 * 1024 * 1024,
+            max_payload_bytes: MAX_PAYLOAD_BYTES,
+            max_in_memory_bytes: 8 * 1024 * 1024,
+            max_tool_output_bytes: 16 * 1024,
             promote_background_after: Duration::from_secs(2),
             history_retry_delay: Duration::from_millis(200),
         }
@@ -90,6 +99,7 @@ pub struct ToolRequest<'a> {
     pub provider_call_id: &'a str,
     pub mode: ToolMode,
     /// Starts when the batch is registered. Expiry produces a terminal timeout.
+    /// A result submitted before expiry can finish staging. A failed write can be retried before expiry.
     pub timeout: Duration,
 }
 
@@ -151,7 +161,7 @@ impl fmt::Debug for HistoryMessage {
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum InboxError {
-    #[error("inbox capacity is out of range or history retry delay is zero")]
+    #[error("inbox limit is out of range or history retry delay is zero")]
     InvalidConfig,
     #[error("identifiers must contain between 1 and 256 UTF-8 bytes")]
     InvalidIdentifier,
@@ -169,6 +179,10 @@ pub enum InboxError {
     Full,
     #[error("tool payload exceeds its reserved byte limit")]
     PayloadTooLarge,
+    #[error("inbox spill write failed ({0:?})")]
+    SpillWrite(std::io::ErrorKind),
+    #[error("inbox spill read failed ({0:?})")]
+    SpillRead(std::io::ErrorKind),
     #[error("the inbox was closed")]
     Closed,
     #[error("the call has expired, been rejected, or already left the inbox")]

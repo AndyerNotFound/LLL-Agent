@@ -59,32 +59,37 @@ fn retry_after_lost_commit_ack_appends_only_once() {
     let dir = tempfile::tempdir().unwrap();
     let address = AgentAddress::new("session", "agent").unwrap();
     let mut history = SqliteHistory::open(dir.path().join("history.sqlite")).unwrap();
-    let mut inbox = AgentInbox::new(
-        address.clone(),
-        InboxConfig {
-            max_messages: 1,
-            history_retry_delay: Duration::from_millis(1),
-            ..InboxConfig::default()
-        },
-    )
-    .unwrap();
-    let sender = inbox.sender();
-    let id = sender.send_input("payload").unwrap();
-    let delivery = inbox.try_receive().unwrap().unwrap();
-    assert_eq!(
-        delivery.commit(&mut LostAcknowledgement(&mut history)),
-        Err("acknowledgement lost")
-    );
-    assert_eq!(sender.send_input("still full"), Err(InboxError::Full));
-    assert_eq!(inbox.begin_generation(), Err(InboxError::PendingDelivery));
-    let retry = inbox.receive().unwrap();
-    assert_eq!(retry.messages()[0].id, id);
-    retry.commit(&mut history).unwrap();
-    let entries = history.read_after(&address, 0, 10).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].message.id, id);
-    assert!(inbox.try_receive().unwrap().is_none());
-    sender.send_input("room available").unwrap();
+    for max_in_memory_bytes in [0, InboxConfig::default().max_in_memory_bytes] {
+        let mut inbox = AgentInbox::new_in(
+            address.clone(),
+            InboxConfig {
+                max_messages: 1,
+                max_in_memory_bytes,
+                history_retry_delay: Duration::from_millis(1),
+                ..InboxConfig::default()
+            },
+            dir.path(),
+        )
+        .unwrap();
+        let sender = inbox.sender();
+        let id = sender.send_input("payload").unwrap();
+        let delivery = inbox.try_receive().unwrap().unwrap();
+        let expected = delivery.messages()[0].clone();
+        assert_eq!(
+            delivery.commit(&mut LostAcknowledgement(&mut history)),
+            Err("acknowledgement lost")
+        );
+        assert_eq!(sender.send_input("still full"), Err(InboxError::Full));
+        assert_eq!(inbox.begin_generation(), Err(InboxError::PendingDelivery));
+        let retry = inbox.receive().unwrap();
+        assert_eq!(retry.messages()[0], expected);
+        retry.commit(&mut history).unwrap();
+        let entries = history.read_after(&address, 0, 10).unwrap();
+        assert_eq!(entries.iter().filter(|row| row.message.id == id).count(), 1);
+        assert_eq!(entries.last().unwrap().message, expected);
+        assert!(inbox.try_receive().unwrap().is_none());
+        sender.send_input("room available").unwrap();
+    }
 }
 
 #[test]

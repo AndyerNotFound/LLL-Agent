@@ -270,7 +270,7 @@ fn a_queued_result_confirms_a_detached_launch_without_a_receipt() {
 }
 
 #[test]
-fn inbox_rejects_capacity_above_its_hard_limits() {
+fn inbox_rejects_capacity_outside_its_hard_limits() {
     for config in [
         InboxConfig {
             max_messages: 1025,
@@ -278,6 +278,18 @@ fn inbox_rejects_capacity_above_its_hard_limits() {
         },
         InboxConfig {
             max_payload_bytes: 16 * 1024 * 1024 + 1,
+            ..InboxConfig::default()
+        },
+        InboxConfig {
+            max_in_memory_bytes: 16 * 1024 * 1024 + 1,
+            ..InboxConfig::default()
+        },
+        InboxConfig {
+            max_tool_output_bytes: 0,
+            ..InboxConfig::default()
+        },
+        InboxConfig {
+            max_tool_output_bytes: 16 * 1024 * 1024 + 1,
             ..InboxConfig::default()
         },
     ] {

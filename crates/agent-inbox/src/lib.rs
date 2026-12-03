@@ -1,7 +1,8 @@
 //! Agent inbox for user input and tool replies. Each receiving agent owns one
 //! [`AgentInbox`]. Producers use an [`InboxSender`] or [`ToolReplySender`].
-//! A [`HistoryStore`] commit acknowledges delivery. Pending messages and tool
-//! reservations exist only in this process.
+//! A [`HistoryStore`] commit acknowledges delivery. Unread payloads that exceed
+//! the memory budget use temporary files scoped to this inbox instance. Only a
+//! history commit persists an event across inbox restarts.
 //!
 //! The agent loop calls [`AgentInbox::begin_generation`] before requesting a
 //! model response. It reserves the response's tool batch using
@@ -22,6 +23,7 @@ mod history;
 mod inbox;
 mod model;
 mod queue;
+mod staging;
 
 pub use history::{HistoryEntry, HistoryStore, SqliteHistory, SqliteHistoryError};
 pub use inbox::{AgentInbox, Delivery, InboxSender, InboxShutdown, ToolReplySender};

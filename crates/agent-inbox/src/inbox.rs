@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
 };
@@ -10,6 +11,7 @@ use crate::{
     ToolOutcome, ToolRequest,
     model::{MAX_MESSAGES, MAX_PAYLOAD_BYTES},
     queue::{Batch, Queue},
+    staging::{SpillFile, Submission},
 };
 
 struct Shared {
@@ -38,6 +40,13 @@ struct PendingDelivery {
     attempted_at: Option<Instant>,
 }
 
+impl PendingDelivery {
+    fn defer(&mut self) {
+        self.batch.unload_spills();
+        self.attempted_at = Some(Instant::now());
+    }
+}
+
 /// The sole receiver for an agent. A blocking receive belongs on the agent loop's
 /// worker thread. Producers can enqueue while the receiver is generating, dispatching,
 /// or committing a previously selected delivery.
@@ -50,9 +59,23 @@ pub struct AgentInbox {
 }
 
 impl AgentInbox {
+    /// Uses the platform's temporary directory for excess payloads.
     pub fn new(address: AgentAddress, config: InboxConfig) -> Result<Self, InboxError> {
+        Self::new_in(address, config, std::env::temp_dir())
+    }
+
+    /// Uses an existing application-owned directory for temporary spill files.
+    /// Use a directory on persistent storage on devices with a RAM-backed temp directory.
+    /// Write errors are reported to the sender if a payload needs to spill.
+    pub fn new_in(
+        address: AgentAddress,
+        config: InboxConfig,
+        spill_dir: impl AsRef<Path>,
+    ) -> Result<Self, InboxError> {
         if !(1..=MAX_MESSAGES).contains(&config.max_messages)
             || !(1..=MAX_PAYLOAD_BYTES).contains(&config.max_payload_bytes)
+            || config.max_in_memory_bytes > MAX_PAYLOAD_BYTES
+            || !(1..=MAX_PAYLOAD_BYTES).contains(&config.max_tool_output_bytes)
             || config.history_retry_delay.is_zero()
         {
             return Err(InboxError::InvalidConfig);
@@ -61,7 +84,7 @@ impl AgentInbox {
             address,
             phase: AgentPhase::Idle,
             shared: Arc::new(Shared {
-                queue: Mutex::new(Some(Queue::new(config))),
+                queue: Mutex::new(Some(Queue::new(config, spill_dir.as_ref().into()))),
                 changed: Condvar::new(),
             }),
             pending: None,
@@ -149,29 +172,39 @@ impl AgentInbox {
     }
 
     /// Claims the next eligible delivery without waiting for input or retry time.
+    /// A selected payload may require a synchronous read from the spill directory.
     pub fn try_receive(&mut self) -> Result<Option<Delivery<'_>>, InboxError> {
-        if self.prepare_delivery(false)? {
-            return Ok(Some(Delivery { owner: self }));
-        }
-        Ok(None)
+        self.claim_delivery(false)
     }
 
     /// Waits for a ready message, a complete provider batch, or a retry deadline.
     pub fn receive(&mut self) -> Result<Delivery<'_>, InboxError> {
-        self.prepare_delivery(true)?;
-        Ok(Delivery { owner: self })
+        Ok(self.claim_delivery(true)?.expect("blocking delivery"))
     }
 
-    /// Discards unread RAM-only state and invalidates senders for this instance.
+    /// Discards unread messages and their spill files and invalidates senders.
     pub fn close(&mut self) {
         self.shared.close();
         self.pending = None;
+    }
+
+    fn claim_delivery(&mut self, wait: bool) -> Result<Option<Delivery<'_>>, InboxError> {
+        if !self.prepare_delivery(wait)? {
+            return Ok(None);
+        }
+        let pending = self.pending.as_mut().expect("selected delivery");
+        if let Err(error) = pending.batch.load_spills() {
+            pending.defer();
+            return Err(error);
+        }
+        Ok(Some(Delivery { owner: self }))
     }
 
     fn prepare_delivery(&mut self, wait: bool) -> Result<bool, InboxError> {
         let mut state = self.shared.lock();
         loop {
             let Some(queue) = state.as_mut() else {
+                drop(state);
                 self.pending = None;
                 return Err(InboxError::Closed);
             };
@@ -196,9 +229,7 @@ impl AgentInbox {
                     });
                     return Ok(true);
                 }
-                queue
-                    .next_deadline()
-                    .map(|deadline| deadline.saturating_duration_since(now))
+                queue.next_wait(now)
             };
             if !wait {
                 return Ok(false);
@@ -231,10 +262,14 @@ pub struct InboxSender {
 }
 
 impl InboxSender {
-    /// Enqueues user input. The returned ID identifies an unread message. Full
-    /// queues return an error while the caller still owns the input.
+    /// Enqueues the full user input. A spill is written before the ID is returned.
+    /// On a capacity or write error the caller still owns the input.
     pub fn send_input(&self, payload: &str) -> Result<Uuid, InboxError> {
-        enqueue(&self.shared, |queue| queue.push_user(payload))
+        submit(
+            &self.shared,
+            |queue| queue.submit_user(payload),
+            Queue::finish_user_spill,
+        )
     }
 }
 
@@ -281,12 +316,15 @@ impl ToolReplySender {
         })
     }
 
-    /// Reports a terminal result. An oversized payload can be resubmitted in
-    /// smaller form before the deadline using the same sender.
+    /// Reports a terminal result. The configured output limit truncates the
+    /// UTF-8 text before it is staged. A smaller per-call reservation still
+    /// rejects oversize payloads so callers can submit their own shorter result.
     pub fn complete(&self, outcome: ToolOutcome, payload: &str) -> Result<(), InboxError> {
-        enqueue(&self.shared, |queue| {
-            queue.record_completion(self.call.uid, outcome, payload)
-        })
+        submit(
+            &self.shared,
+            |queue| queue.submit_completion(self.call.uid, outcome, payload),
+            |queue, token, spill| queue.finish_completion_spill(token, outcome, spill),
+        )
     }
 }
 
@@ -298,6 +336,33 @@ fn enqueue<T>(
     let result = insert(shared.lock().as_mut().ok_or(InboxError::Closed)?)?;
     shared.changed.notify_one();
     Ok(result)
+}
+
+// Resolve spill I/O between the queue reservation and publication, without the queue lock.
+fn submit<'a, T>(
+    shared: &Weak<Shared>,
+    prepare: impl FnOnce(&mut Queue) -> Result<Submission<'a, T>, InboxError>,
+    publish: impl FnOnce(&mut Queue, Uuid, Result<SpillFile, InboxError>) -> Result<T, InboxError>,
+) -> Result<T, InboxError> {
+    let shared = shared.upgrade().ok_or(InboxError::Closed)?;
+    let submission = prepare(shared.lock().as_mut().ok_or(InboxError::Closed)?)?;
+    let result = match submission {
+        Submission::Ready(value) => Ok(value),
+        Submission::Spill {
+            token,
+            directory,
+            text,
+        } => {
+            let file = SpillFile::write(&directory, text);
+            let mut state = shared.lock();
+            match state.as_mut() {
+                Some(queue) => publish(queue, token, file),
+                None => Err(InboxError::Closed),
+            }
+        }
+    };
+    shared.changed.notify_one();
+    result
 }
 
 /// A selection in delivery. A dropping or failed delivery becomes unread again
@@ -325,17 +390,18 @@ impl Delivery<'_> {
     pub fn commit<S: HistoryStore>(self, history: &mut S) -> Result<Vec<HistoryMessage>, S::Error> {
         history.commit(&self.owner.address, self.messages())?;
         let batch = self.owner.pending.take().expect("claimed delivery").batch;
+        let (messages, charge) = batch.into_parts();
         if let Some(queue) = self.owner.shared.lock().as_mut() {
-            queue.release(batch.charge);
+            queue.release(charge);
         }
-        Ok(batch.messages)
+        Ok(messages)
     }
 }
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
         if let Some(pending) = &mut self.owner.pending {
-            pending.attempted_at = Some(Instant::now());
+            pending.defer();
         }
     }
 }
