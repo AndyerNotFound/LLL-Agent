@@ -216,7 +216,6 @@ private fun EditHeader(onClose: () -> Unit) {
 @Composable
 internal fun DrawerScrim(
     visible: Boolean,
-    bottomInset: Dp,
     onDismiss: () -> Unit,
 ) {
     val alpha by animateFloatAsState(
@@ -225,10 +224,12 @@ internal fun DrawerScrim(
         label = "drawerScrimAlpha",
     )
     if (alpha <= 0f) return
+    // 盖满全屏：之前 padding(bottom) 留出了卡片区域，导致抽屉打开时
+    // 输入栏卡片底部到屏幕底那一段没变暗，和编辑中遮罩（fillMaxSize）不一致。
+    // 卡片在 scrim 上层，即使 scrim 盖满，卡片依然亮。
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = bottomInset)
             .background(MaterialTheme.colorScheme.scrim.copy(alpha = alpha))
             .testTag(ChatInputTags.DRAWER_SCRIM)
             .clickable(

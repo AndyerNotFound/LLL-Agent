@@ -337,12 +337,18 @@ fun ChatInputBar(
         .coerceAtLeast(cardHeight)
     val availableAboveCard = (drawerTotalMax - cardHeight).coerceAtLeast(0.dp)
 
-    // 抽屉实际露出高度：全屏时用固定值（与 drawerReserve 一致），
-    // 非全屏时受卡片上方可用空间限制。传给抽屉，保证两边算的是同一个值。
-    val drawerReveal = if (fullscreen) {
-        drawerRevealFixed
-    } else {
-        minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
+    // 抽屉实际露出高度。
+    // 编辑中抽屉永远只露一条标题（EditDrawerReveal），与是否全屏无关——
+    // 之前非全屏时它退化成 minOf(availableAboveCard, DrawerMaxReveal)，
+    // 和普通抽屉一样占 256/327dp，所以编辑中也「占位很高」。
+    // 普通抽屉：全屏用固定值（与 drawerReserve 一致），非全屏受可用空间限制。
+    val drawerReveal = when (resolvedDrawer) {
+        DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
+        else -> if (fullscreen) {
+            FullscreenDrawerReserve
+        } else {
+            minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
+        }
     }
 
     // ── 模型 chip ────────────────────────────────────────────────
@@ -368,7 +374,6 @@ fun ChatInputBar(
         // 抽屉展开时它同时承担「点外部关闭」，因此不必再叠一层透明层。
         DrawerScrim(
             visible = drawerOpen && !state.editing,
-            bottomInset = cardBottomFromScreen,
             onDismiss = { closeDrawer() },
         )
 
