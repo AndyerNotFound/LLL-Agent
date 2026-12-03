@@ -256,6 +256,7 @@ fun AgentHomeScreen() {
                             is InputAuxEvent.WarningClick -> lastAction = "看上下文占用"
                             is InputAuxEvent.MoreToolsClick -> lastAction = "打开更多工具"
                             is InputAuxEvent.QueueClick -> lastAction = "展开队列"
+                            is InputAuxEvent.Dismiss -> lastAction = "点外部关闭"
                             is InputAuxEvent.EditQueued -> {
                                 input = event.message.content
                                 editing = true
