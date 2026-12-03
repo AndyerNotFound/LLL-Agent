@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -542,114 +543,6 @@ private fun MoreToolsFab(
 
 
 /**
- * 浮窗卡片底座。
- *
- * ## 为什么必须常驻组合
- *
- * 之前调用方写成 `if (open) { FloatingCard(...) }`：节点在展开的那一刻才第一次组合，
- * `animateFloatAsState` 的初始值直接等于目标值 1，动画没有起点 —— 所以「完全没有动画」。
- *
- * 现在**始终组合**，由 [visible] 驱动 0 → 1 / 1 → 0；完全收起后才从绘制树摘掉，
- * 状态留在树上，下次仍从 0 开始播。
- *
- * ## 从触发组件那一块长出来
- *
- * 只做 `graphicsLayer` 等比缩放是不够的：那是以浮窗自身为锚点整体放大，
- * 看起来像「凭空放大」，而不是「从 FAB 长出来」。
- *
- * 真正的容器变换要同时做三件事：
- * 1. **位置**：从触发点（[originX] / [originY] 处的锚点）插值到最终位置；
- * 2. **尺寸**：宽、高从触发组件的大小插值到浮窗最终大小；
- * 3. **圆角**：从触发组件的圆角插值到浮窗圆角。
- *
- * 这三者共用同一个进度 [progress]，所以形变是连续的，中途打断也能从当前形状续跑。
- *
- * 用 `layout` 改尺寸而不是 `graphicsLayer` 缩放：
- * 缩放会把内部文字一起拉变形（1dp 描边变成 0.3dp、字号被压缩），
- * 而改尺寸是真正的重排，文字始终清晰。
- */
-@Composable
-private fun FloatingSurface(
-    visible: Boolean,
-    width: Dp,
-    originX: Float,
-    originY: Float,
-    originWidth: Dp,
-    originHeight: Dp,
-    originRadius: Dp,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "floatingSurfaceProgress",
-    )
-    val p = progress.coerceIn(0f, 1f)
-    if (p <= 0f) return
-
-    // 量出内容想要的高度：浮窗贴合内容，上限 384dp
-    var naturalHeight by remember { mutableStateOf(0.dp) }
-    val density = LocalDensity.current
-    val targetHeight = naturalHeight
-        .coerceIn(originHeight, ChatInputGeometry.FloatingCardMaxHeight)
-
-    // 容器变换：宽、高、圆角一起从触发组件的形状插值到浮窗形状
-    val currentWidth = dpLerp(originWidth, width, p)
-    val currentHeight = dpLerp(originHeight, targetHeight, p)
-    val currentRadius = dpLerp(originRadius, ChatInputGeometry.QueueCardRadius, p)
-
-    Box(
-        modifier = modifier
-            // 尺寸随进度形变；内容按最终尺寸测量，因此不会来回抖动
-            .width(currentWidth)
-            .height(currentHeight)
-            .graphicsLayer { alpha = p }
-            .testTag(ChatInputTags.FLOATING_CARD),
-    ) {
-        Surface(
-            modifier = Modifier
-                .size(width, height = targetHeight)
-                .align(
-                    when {
-                        originX < 0.5f && originY > 0.5f -> Alignment.BottomStart
-                        originX > 0.5f && originY > 0.5f -> Alignment.BottomEnd
-                        else -> Alignment.Center
-                    },
-                )
-                // 内容先按最终尺寸排好，再整体缩进当前形状里。
-                // 这样动画期间文字不会逐帧重排，只是被裁切。
-                .graphicsLayer {
-                    val sx = if (width > 0.dp) currentWidth / width else 1f
-                    val sy = if (targetHeight > 0.dp) currentHeight / targetHeight else 1f
-                    scaleX = sx
-                    scaleY = sy
-                    transformOrigin = TransformOrigin(originX, originY)
-                },
-            shape = RoundedCornerShape(currentRadius),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                ChatInputGeometry.CardStrokeWidth,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            ),
-            tonalElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged {
-                        val h = with(density) { it.height.toDp() }
-                        if (h != naturalHeight) naturalHeight = h
-                    }
-                    .padding(ChatInputGeometry.DrawerPadding),
-            ) {
-                content()
-            }
-        }
-    }
-}
-
-/**
  * 更多工具的浮窗菜单。
  *
  * 锚点在右下角：它从 FAB 那一角向左上方长开。
@@ -663,16 +556,27 @@ internal fun MoreToolsFloatingCard(
     modifier: Modifier = Modifier,
     fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
-    FloatingSurface(
+    val density = LocalDensity.current
+    ContainerTransformPanel(
         visible = visible,
         width = width,
-        // 锚在右下角：从 FAB 那一角向左上长开
-        originX = 1f,
-        originY = 1f,
-        // 起点就是 FAB 本身的尺寸与圆角
-        originWidth = fabSize,
-        originHeight = fabSize,
+        // 你的 384dp 上限在这里生效
+        maxHeight = ChatInputGeometry.FloatingCardMaxHeight,
+        // 起点 = FAB 本身：贴右下角，宽高都等于 fabSize
+        originLocal = { panelWidth, panelHeight ->
+            val fab = with(density) { fabSize.toPx() }
+            Rect(
+                left = panelWidth - fab,
+                top = panelHeight - fab,
+                right = panelWidth,
+                bottom = panelHeight,
+            )
+        },
         originRadius = ChatInputGeometry.FabRadius,
+        targetRadius = ChatInputGeometry.QueueCardRadius,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        anchorEnd = true,
         modifier = modifier,
     ) {
         LazyColumn(
@@ -711,16 +615,27 @@ internal fun QueueFloatingCard(
     modifier: Modifier = Modifier,
     fabSize: Dp = MoreToolsFabSize.Small.size,
 ) {
-    FloatingSurface(
+    val density = LocalDensity.current
+    ContainerTransformPanel(
         visible = visible,
         width = width,
-        // 锚在左下角：从队列卡片那一角向右上长开
-        originX = 0f,
-        originY = 1f,
-        // 起点是队列卡片自身的尺寸与圆角
-        originWidth = width - fabSize - ChatInputGeometry.QueueCardGapToFab,
-        originHeight = fabSize,
+        maxHeight = ChatInputGeometry.FloatingCardMaxHeight,
+        // 起点 = 队列卡片本身：贴左下角，宽 = 浮窗宽 − FAB − 间距，高 = fabSize
+        originLocal = { panelWidth, panelHeight ->
+            val fab = with(density) { fabSize.toPx() }
+            val gap = with(density) { ChatInputGeometry.QueueCardGapToFab.toPx() }
+            Rect(
+                left = 0f,
+                top = panelHeight - fab,
+                right = (panelWidth - fab - gap).coerceAtLeast(0f),
+                bottom = panelHeight,
+            )
+        },
         originRadius = ChatInputGeometry.QueueCardRadius,
+        targetRadius = ChatInputGeometry.QueueCardRadius,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        anchorEnd = false,
         modifier = modifier,
     ) {
         LazyColumn(
