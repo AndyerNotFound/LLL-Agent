@@ -55,13 +55,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -165,7 +167,7 @@ internal fun ContextWarningRow(
 ) {
     val progress by animateFloatAsState(
         targetValue = spec.progress.coerceIn(0f, 1f),
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
         label = "warningProgress",
     )
     val amplitude by animateFloatAsState(
@@ -223,79 +225,94 @@ private fun IntegratedProgressIndicator(
 ) {
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val thickness = ChatInputGeometry.WarningTrackThickness
-    // 波纹色：同色半透明，在填充上可见但不抢眼
-    val rippleColor = tint.copy(alpha = 0.45f)
+    // 波长取源码 ActiveWaveWavelength = 40dp；波速默认每秒一个波长（1000ms）
+    val wavelength = 40.dp
 
+    // 波浪偏移：0..1 无限循环，驱动波浪移动（源码用 waveShift = waveOffset * wavelength
+    // 偏移截取点来模拟移动，而不是改相位）
     val transition = rememberInfiniteTransition(label = "warningWave")
-    val phase by transition.animateFloat(
+    val waveOffset by transition.animateFloat(
         initialValue = 0f,
-        targetValue = (2f * Math.PI).toFloat(),
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(ChatInputTime.WAVE_PERIOD, easing = LinearEasing),
+            animation = tween(1000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "warningPhase",
+        label = "waveOffset",
     )
 
     Canvas(modifier = modifier.height(ChatInputGeometry.WarningRowHeight)) {
-        val h = thickness.toPx()
-        val centerY = size.height / 2f
-        val top = centerY - h / 2f
-        val radius = h / 2f
-        val trackCorner = CornerRadius(radius, radius)
+        val height = size.height
+        val width = size.width
+        val strokeWidth = thickness.toPx()
+        val centerY = height / 2f
+        val wavelengthPx = wavelength.toPx()
 
-        // 底槽：整条轨道，上下对称于中心线
-        drawRoundRect(
+        // 底槽：一条直线（Stroke），与进度共用中心线
+        drawLine(
             color = trackColor,
-            topLeft = Offset(0f, top),
-            size = Size(size.width, h),
-            cornerRadius = trackCorner,
+            start = Offset(0f, centerY),
+            end = Offset(width, centerY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
         )
 
-        val filledWidth = size.width * progress
+        val filledWidth = width * progress
         if (filledWidth <= 0f) return@Canvas
 
-        // 填充：与底槽同高、同中心线、同圆角，只是宽度按比例
-        val r = minOf(radius, filledWidth / 2f)
-        val fillCorner = CornerRadius(r, r)
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(0f, top),
-            size = Size(filledWidth, h),
-            cornerRadius = fillCorner,
+        // 1) 生成正弦全路径，多画两个波长用于偏移（源码 updateFullPaths）。
+        //    波浪就是进度条本身的形状，用 Stroke 画，不是填充内部的装饰。
+        val fullPath = Path()
+        fullPath.moveTo(0f, 0f)
+        val halfWavelength = wavelengthPx / 2f
+        var anchorX = halfWavelength
+        var controlX = halfWavelength / 2f
+        // 满振幅画路径，之后用 Matrix 做 Y 缩放（源码注释：quadratic 控制点
+        // 产生的峰值是控制点高度的一半，所以用 height - strokeWidth 让峰值贴边）
+        var controlY = height - strokeWidth
+        val widthWithExtraPhase = width + wavelengthPx * 2
+        while (anchorX <= widthWithExtraPhase) {
+            fullPath.quadraticTo(controlX, controlY, anchorX, 0f)
+            anchorX += halfWavelength
+            controlX += halfWavelength
+            controlY *= -1f
+        }
+        fullPath.translate(Offset(0f, centerY))
+
+        // 2) PathMeasure：正弦路径比直线长，算出长度比例用于截取
+        val pathMeasure = PathMeasure()
+        pathMeasure.setPath(fullPath, forceClosed = false)
+        val progressPathScale =
+            pathMeasure.length / (fullPath.getBounds().width + 0.00000001f)
+
+        // 3) 截取进度段；振幅 0 时波浪不偏移（源码 waveShift）
+        val waveShift = if (amplitude > 0f) waveOffset * wavelengthPx else 0f
+        val segment = Path()
+        pathMeasure.getSegment(
+            startDistance = waveShift * progressPathScale,
+            stopDistance = (filledWidth + waveShift) * progressPathScale,
+            destination = segment,
         )
 
-        // 波纹：只在填充内部流动；振幅 0 时完全不画
-        val amp = (h / 2f) * amplitude.coerceIn(0f, 1f)
-        if (amp <= 0.01f) return@Canvas
-
-        val wavelengthPx = 48.dp.toPx()
-        val clip = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = 0f,
-                    top = top,
-                    right = filledWidth,
-                    bottom = top + h,
-                    cornerRadius = fillCorner,
-                ),
-            )
-        }
-        clipPath(clip) {
-            val band = Path().apply {
-                moveTo(0f, centerY)
-                val steps = (filledWidth / 3f).toInt().coerceIn(2, 256)
-                for (i in 0..steps) {
-                    val x = filledWidth * i / steps
-                    val theta = (x / wavelengthPx) * 2f * Math.PI.toFloat()
-                    lineTo(x, centerY + sin(theta - phase) * amp)
+        // 4) 变换：移回正确位置 + 按 amplitude 做 Y 缩放（源码 updateDrawPaths）
+        segment.transform(
+            Matrix().apply {
+                translate(
+                    x = if (waveShift > 0f) -waveShift else 0f,
+                    y = (1f - amplitude) * centerY,
+                )
+                if (amplitude != 1f) {
+                    scale(y = amplitude)
                 }
-                lineTo(filledWidth, top + h)
-                lineTo(0f, top + h)
-                close()
-            }
-            drawPath(band, color = rippleColor)
-        }
+            },
+        )
+
+        // 5) 进度：用 Stroke 画这段正弦，波浪就是它的形状
+        drawPath(
+            path = segment,
+            color = tint,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+        )
     }
 }
 
