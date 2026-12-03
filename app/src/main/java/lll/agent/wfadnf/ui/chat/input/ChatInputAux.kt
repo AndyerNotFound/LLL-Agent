@@ -13,6 +13,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as dpLerp
+import androidx.compose.ui.zIndex
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import lll.agent.wfadnf.R
@@ -374,7 +376,16 @@ internal fun InputAuxBlock(
     val warningHeight = ChatInputGeometry.WarningRowHeight * warningReveal
 
     val topRowVisible = (hasQueue || state.moreTools.visible) && !collapsed
-    val topRowHeight = if (topRowVisible) maxOf(fabSlot, queueHeight) else 0.dp
+    // 浮窗展开时顶行要跟着长到 384dp，否则浮窗被顶行裁剪，显示不出高度
+    val topRowHeight by animateDpAsState(
+        targetValue = when {
+            !topRowVisible -> 0.dp
+            toolsExpanded || queueExpanded -> ChatInputGeometry.FloatingCardMaxHeight
+            else -> maxOf(fabSlot, queueHeight)
+        },
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "auxTopRowHeight",
+    )
     val contentHeight = if (collapsed) {
         0.dp
     } else {
@@ -421,7 +432,10 @@ internal fun InputAuxBlock(
                     onEdit = { onEvent(InputAuxEvent.EditQueued(it)) },
                     onCancel = { onEvent(InputAuxEvent.CancelQueued(it)) },
                     onClick = { onEvent(InputAuxEvent.QueueClick) },
-                    modifier = Modifier.align(Alignment.BottomStart),
+                    modifier = Modifier
+                        // 展开时宽度与 FAB 重叠，提到上层避免被 FAB 压住
+                        .zIndex(if (queueAbsorbed) 1f else 0f)
+                        .align(Alignment.BottomStart),
                 )
                 MoreToolsFab(
                     size = fabSize,
@@ -433,7 +447,9 @@ internal fun InputAuxBlock(
                     cardWidth = rowWidth,
                     onSelect = { onEvent(InputAuxEvent.ToolSelected(it)) },
                     onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
-                    modifier = Modifier.align(Alignment.BottomEnd),
+                    modifier = Modifier
+                        .zIndex(if (fabAbsorbed) 1f else 0f)
+                        .align(Alignment.BottomEnd),
                 )
             }
             Spacer(Modifier.height(gap))
@@ -734,7 +750,7 @@ private fun QueueTab(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = LocalIndication.current,
                 onClick = {},
             )
             .padding(
@@ -874,7 +890,7 @@ private fun QueueActionButton(
             .background(bg)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(),
+                indication = LocalIndication.current,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
