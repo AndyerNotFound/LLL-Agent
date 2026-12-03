@@ -154,10 +154,10 @@ class ChatInputBehaviorTest {
             expandedCardHeight(ChatInputGeometry.FieldMaxHeight).value,
             0.01f,
         )
-        // 再高也不会超过上限
+        // 再高也不会超过上限（传一个明显超过上限的值）
         assertEquals(
             ChatInputGeometry.ExpandedCardMaxHeight.value,
-            expandedCardHeight(400.dp).value,
+            expandedCardHeight(ChatInputGeometry.FieldMaxHeight * 2).value,
             0.01f,
         )
         // 空内容时是 chrome 本身
