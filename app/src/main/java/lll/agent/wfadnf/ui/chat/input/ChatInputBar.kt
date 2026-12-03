@@ -381,6 +381,7 @@ fun ChatInputBar(
                     },
                     toolsExpanded = floatingOpen,
                     queueExpanded = queueExpanded,
+                    toolsItems = state.moreToolsItems,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -556,55 +557,8 @@ fun ChatInputBar(
             }
         }
 
-        // ── 图层 5：两个浮窗，各自独立 ───────────────────────────
-        // 关键点：
-        // 1. 都**始终组合**，由 visible 驱动进出场。写成 `if (open) {...}` 的话，
-        //    节点在展开那一刻才首次组合，动画值直接等于目标值，等于没有动画。
-        // 2. 它们是两个实例，各自持有自己的进度。共用一个实例时，
-        //    关闭队列会先把内容切成菜单再播退场，高度会瞬跳。
-        // 3. 锚点不同：菜单从 FAB 那一角（右下）长开，队列从队列卡片那一角（左下）长开。
-        if (!fullscreen) {
-            // FAB / 队列卡片底边 = 卡片顶边 + 8 + 预警行高
-            val fabBottom = cardBottomFromScreen + cardHeight +
-                ChatInputGeometry.WarningGapToCard +
-                (if (state.aux.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp)
-            val sideInset = horizontalInset + ChatInputGeometry.CardEdgePadding
-            val floatingWidth = (configuration.screenWidthDp.dp - sideInset * 2)
-                .coerceAtLeast(ChatInputGeometry.ButtonSize)
-
-            // 更多工具：底边对齐 FAB 底边，右边对齐 FAB 右边
-            MoreToolsFloatingCard(
-                visible = floatingOpen,
-                width = floatingWidth,
-                items = state.moreToolsItems,
-                fabSize = state.aux.moreTools.size.size,
-                onSelect = { item ->
-                    floatingOpen = false
-                    callbacks.onValueChange(appendQuickMessage(state.value, item.title))
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = sideInset, bottom = fabBottom),
-            )
-
-            // 队列消息：底边对齐队列卡片底边，左边对齐卡片左边
-            QueueFloatingCard(
-                visible = queueExpanded,
-                width = floatingWidth,
-                queued = state.aux.queued,
-                fabSize = state.aux.moreTools.size.size,
-                onEdit = { message ->
-                    queueExpanded = false
-                    callbacks.onAuxEvent(InputAuxEvent.EditQueued(message))
-                },
-                onCancel = { message ->
-                    callbacks.onAuxEvent(InputAuxEvent.CancelQueued(message))
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = sideInset, bottom = fabBottom),
-            )
-        }
+        // 浮窗由 InputAuxBlock 内部的容器变换承担：FAB / 队列卡片自己长成浮窗，
+        // 不再存在独立的浮窗 View，因此不会出现两层叠着。
 
         // ── 图层 6：Sheet ────────────────────────────────────────
         val activeSections = when (sheetKind) {

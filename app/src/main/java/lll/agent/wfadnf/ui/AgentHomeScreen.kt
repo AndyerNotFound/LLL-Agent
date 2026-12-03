@@ -257,6 +257,7 @@ fun AgentHomeScreen() {
                             is InputAuxEvent.MoreToolsClick -> lastAction = "打开更多工具"
                             is InputAuxEvent.QueueClick -> lastAction = "展开队列"
                             is InputAuxEvent.Dismiss -> lastAction = "点外部关闭"
+                            is InputAuxEvent.ToolSelected -> lastAction = "工具：${event.item.title}"
                             is InputAuxEvent.EditQueued -> {
                                 input = event.message.content
                                 editing = true
