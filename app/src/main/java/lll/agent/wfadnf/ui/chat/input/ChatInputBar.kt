@@ -556,27 +556,28 @@ fun ChatInputBar(
 
         // ── 图层 5：悬浮卡片 ─────────────────────────────────────
         // 位置：底边对齐 FAB 底边，右边对齐 FAB 右边，左边与右边对称。
-        // 因此宽度 = 屏幕宽 − 两侧相同边距；边距取 FAB 距屏幕右缘的距离。
-        if (!fullscreen && (floatingOpen || queueExpanded)) {
+        // 宽度 = 屏幕宽 − 两侧相同边距；边距取 FAB 距屏幕右缘的距离。
+        //
+        // 关键：**始终组合**，由 visible 驱动进出场动画。
+        // 如果写成 `if (open) { FloatingCard(...) }`，节点在展开那一刻才首次组合，
+        // animateFloatAsState 的初始值直接等于目标值，动画根本没有起点，
+        // 表现就是「完全没有动画」。
+        if (!fullscreen) {
             // FAB 底边 = 卡片顶边 + 8 + 预警行高
             val fabBottom = cardBottomFromScreen + cardHeight +
                 ChatInputGeometry.WarningGapToCard +
                 (if (state.aux.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp)
-            // FAB 右缘距屏幕 = 卡片左右边距 + 卡片内边距
             val sideInset = horizontalInset + ChatInputGeometry.CardEdgePadding
             val floatingWidth = (configuration.screenWidthDp.dp - sideInset * 2)
                 .coerceAtLeast(ChatInputGeometry.ButtonSize)
             FloatingCard(
-                visible = true,
+                visible = floatingOpen || queueExpanded,
                 width = floatingWidth,
-                onDismiss = {
-                    floatingOpen = false
-                    queueExpanded = false
-                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = sideInset, bottom = fabBottom),
             ) {
+                // 内容随浮窗一起缩放，因此切换菜单/队列时只换内容、不重播进场
                 if (queueExpanded) {
                     FloatingQueueList(
                         queued = state.aux.queued,

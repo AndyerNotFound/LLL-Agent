@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +35,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import lll.agent.wfadnf.R
 
@@ -149,88 +145,12 @@ private fun DrawerTabList(
             }
         }
         itemsIndexed(items) { index, item ->
-            DrawerTab(
+            // 与浮窗共用同一个选项卡组件，样式不可能漂移
+            InputMenuTab(
                 item = item,
                 cardWidth = cardWidth,
                 onClick = { onSelect(item) },
                 tag = ChatInputTags.drawerTab(index),
-            )
-        }
-    }
-}
-
-/**
- * 一枚选项卡。
- *
- * 几何全部由抽屉推导：
- * - 高度 16 + 16 + 4 + 12 + 16 = 64dp；
- * - 圆角与抽屉同心：32 − 8 = 24dp；
- * - 有图标时图标 24dp 无背景，左边距与上边距各 16dp，主标题距图标右边 8dp；
- * - 无图标时主标题直接落在 16dp 内边距上；
- * - 主副标题共用一条右边界（按钮右边缘再左移 16dp），超出省略；
- * - 副标题左边缘与主标题左边铅垂线对齐。
- */
-@Composable
-private fun DrawerTab(
-    item: InputMenuItem,
-    cardWidth: Dp,
-    onClick: () -> Unit,
-    tag: String,
-) {
-    val hasIcon = item.icon != null
-    val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(ChatInputGeometry.DrawerTabHeight)
-            .testTag(tag)
-            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
-            .padding(
-                start = ChatInputGeometry.DrawerTabTitleTop,
-                top = ChatInputGeometry.DrawerTabTitleTop,
-                end = ChatInputGeometry.DrawerTabTextEndInset,
-                bottom = ChatInputGeometry.DrawerTabTitleTop,
-            ),
-        verticalAlignment = Alignment.Top,
-    ) {
-        if (hasIcon) {
-            Box(
-                modifier = Modifier
-                    .size(ChatInputGeometry.DrawerTabIconSize),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = item.icon!!,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
-                )
-            }
-            Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
-        }
-        Column(modifier = Modifier.widthIn(max = textMaxWidth)) {
-            Text(
-                text = item.title,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabTitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))
-            Text(
-                text = item.subtitle,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

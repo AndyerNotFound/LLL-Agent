@@ -2,6 +2,7 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -137,9 +138,6 @@ internal fun warningTint(spec: ContextWarningSpec): Color = when {
  * 上下文预警行。
  *
  * 左侧进度条、右侧文字，中间 8dp；文字限宽 128dp，超出省略。
- *
- * 运行时轨道画成流动的波浪；停止后振幅插值回 0，
- * 相位继续推进，所以是「慢慢平静下来」而不是硬切成直线。
  */
 @Composable
 internal fun ContextWarningRow(
@@ -210,7 +208,6 @@ private fun IntegratedProgressIndicator(
     // 波纹色：同色半透明，在填充上可见但不抢眼
     val rippleColor = tint.copy(alpha = 0.45f)
 
-    // 相位连续推进：振幅插值时波形不会突然跳位
     val transition = rememberInfiniteTransition(label = "warningWave")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -267,7 +264,6 @@ private fun IntegratedProgressIndicator(
             )
         }
         clipPath(clip) {
-            // 一条正弦带，整体随相位横向平移，形成流动感
             val band = Path().apply {
                 moveTo(0f, centerY)
                 val steps = (filledWidth / 3f).toInt().coerceIn(2, 256)
@@ -289,10 +285,24 @@ private fun IntegratedProgressIndicator(
  * 卡片上方的附属区：左侧队列卡片、右侧更多工具 FAB，两者底边齐平；
  * 其下是上下文预警行，与卡片顶边相距 8dp。
  *
- * 图层低于输入栏卡片与抽屉：先画，所以永远不会盖住卡片。
+ * ## 自下而上布局
  *
- * 这里的组件**不跟随输入栏的 64% 缩放**：附属区尺寸是独立的一套，
- * 保持原始大小。
+ * 整个区块的高度是**推导出来的**，不是先定高度再往里塞内容：
+ * ```
+ * 卡片顶边
+ *   ↑ 8dp
+ * 预警行（贴底，位置恒定）
+ *   ↑ 8dp
+ * 顶行（队列卡片 / FAB，向上长）
+ * ```
+ * Column 用 [Arrangement.Bottom]，因此顶行变高时**只有它自己向上长**，
+ * 预警行不会被顶走 —— 这正是「改上方组件高度时预警条乱跳」的根因。
+ *
+ * ## 所有尺寸都来自同一个动画源
+ *
+ * FAB 尺寸、FAB 显隐、队列显隐、预警显隐都是动画值，
+ * 区块高度由它们直接算出（不再套第二层高度动画）。
+ * 因此换 FAB 尺寸、隐藏 FAB 时，邻居是连续补位，不会瞬跳。
  */
 @Composable
 internal fun InputAuxBlock(
@@ -302,111 +312,117 @@ internal fun InputAuxBlock(
     modifier: Modifier = Modifier,
     collapsed: Boolean = false,
 ) {
-    val fabSize = state.moreTools.size.size
+    // FAB 尺寸本身也走容器变换：换预设时高度连续变化
+    val fabSize by animateDpAsState(
+        targetValue = state.moreTools.size.size,
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "auxFabSize",
+    )
     val fabReveal by animateFloatAsState(
         targetValue = if (state.moreTools.visible && !collapsed) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "fabReveal",
+        label = "auxFabReveal",
     )
     val hasQueue = state.queued.isNotEmpty() && !collapsed
     val queueReveal by animateFloatAsState(
         targetValue = if (hasQueue) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "queueReveal",
+        label = "auxQueueReveal",
     )
-
-    // 顶行高度：队列卡片与 FAB 底边齐平，取较高者
-    val topRowHeight = if (hasQueue || state.moreTools.visible) {
-        fabSize.coerceAtLeast(ChatInputGeometry.ButtonSize) + ChatInputGeometry.WarningGapToCard
-    } else {
-        0.dp
-    }
-    val warningHeight = if (state.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp
-    val contentHeight = if (collapsed) 0.dp
-    else topRowHeight + warningHeight + ChatInputGeometry.WarningGapToCard
-
-    val frameHeight by animateFloatAsState(
-        targetValue = contentHeight.value,
+    val warningReveal by animateFloatAsState(
+        targetValue = if (state.warning.visible && !collapsed) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "auxFrameHeight",
+        label = "auxWarningReveal",
     )
-    if (frameHeight <= 0f) return
+
+    val gap = ChatInputGeometry.WarningGapToCard
+    // FAB 槽位：宽高共用这一个值，隐藏时收到 0，邻居据此连续补位
+    val fabSlot = fabSize * fabReveal
+    // 队列卡片高度与 FAB 顶边齐平，因此同样由 fabSize 推导
+    val queueHeight = fabSize * queueReveal
+    val warningHeight = ChatInputGeometry.WarningRowHeight * warningReveal
+
+    val topRowVisible = (hasQueue || state.moreTools.visible) && !collapsed
+    val topRowHeight = if (topRowVisible) maxOf(fabSlot, queueHeight) else 0.dp
+    val contentHeight = if (collapsed) {
+        0.dp
+    } else {
+        topRowHeight +
+            (if (topRowVisible) gap else 0.dp) +
+            warningHeight +
+            (if (warningReveal > 0f) gap else 0.dp)
+    }
+    if (contentHeight <= 0.dp) return
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(frameHeight.dp)
-            .clipToBounds(),
+            .height(contentHeight),
+        // 贴底排列：预警行固定在底部，顶行向上生长
+        verticalArrangement = Arrangement.Bottom,
     ) {
-        if (hasQueue || state.moreTools.visible) {
+        if (topRowVisible) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                if (hasQueue) {
-                    QueueChip(
-                        count = state.queued.size,
-                        reveal = queueReveal,
-                        height = fabSize,
-                        onClick = { onEvent(InputAuxEvent.QueueClick) },
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
+                QueueChip(
+                    count = state.queued.size,
+                    height = queueHeight,
+                    alpha = queueReveal,
+                    onClick = { onEvent(InputAuxEvent.QueueClick) },
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(ChatInputGeometry.QueueCardGapToFab * fabReveal))
                 MoreToolsFab(
-                    spec = state.moreTools,
+                    size = fabSize,
+                    iconSize = state.moreTools.size.iconSize,
+                    slot = fabSlot,
                     reveal = fabReveal,
                     onClick = { onEvent(InputAuxEvent.MoreToolsClick) },
                 )
             }
-            Spacer(Modifier.height(ChatInputGeometry.WarningGapToCard))
+            Spacer(Modifier.height(gap))
         }
 
-        if (state.warning.visible) {
+        if (warningReveal > 0f) {
             ContextWarningRow(spec = state.warning, running = running)
         }
-        Spacer(Modifier.height(ChatInputGeometry.WarningGapToCard))
+        // 预警行与卡片顶边之间固定 8dp
+        Spacer(Modifier.height(gap))
     }
 }
 
 /**
  * 队列卡片（收起态）。
  *
- * 高度固定等于 FAB 尺寸，**点它不改变自身尺寸**：
- * 展开的全量列表由独立的浮窗承担（[FloatingCard]），
- * 卡片本身只负责「显示还有几条待发」。
+ * 高度由 FAB 尺寸与显隐进度推导，**点它不改变自身尺寸**：
+ * 展开的全量列表由独立的浮窗承担（[FloatingCard]）。
  *
- * 显隐是 view 级容器变换：整体从右下方按比例长开，
- * 不重新测量布局，因此底板不会跳动。
+ * 显隐是容器变换：高度与宽度一起从 0 长开，圆角同步插值，
+ * 所以是「从一条缝里长出一张卡」而不是淡入。
  */
 @Composable
 private fun QueueChip(
     count: Int,
-    reveal: Float,
     height: Dp,
+    alpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val progress = reveal.coerceIn(0f, 1f)
-    if (progress <= 0f) return
+    if (height <= 0.dp) return
+    val radius = minOf(ChatInputGeometry.QueueCardRadius, height / 2)
     Surface(
         modifier = modifier
             .height(height)
+            .graphicsLayer { this.alpha = alpha }
             .testTag(ChatInputTags.QUEUE_CARD)
-            .graphicsLayer {
-                scaleX = progress
-                scaleY = progress
-                transformOrigin = TransformOrigin(0f, 1f)
-                alpha = progress
-            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             ),
-        shape = RoundedCornerShape(ChatInputGeometry.QueueCardRadius),
+        shape = RoundedCornerShape(radius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             ChatInputGeometry.CardStrokeWidth,
@@ -446,56 +462,72 @@ private fun QueueChip(
 /**
  * 更多工具 FAB。
  *
- * 显隐是 view 级容器变换：整体按比例从右下角长开，不改变布局尺寸，
- * 因此不会触发重新测量。右侧固定、向左生长，队列区同步长开。
+ * [slot] 是它在布局里占的宽度：显隐与换尺寸都从这一个动画值走，
+ * 因此它收起时队列卡片是**连续**长开的，不是等它消失后瞬跳补位。
+ *
+ * 内容用 [graphicsLayer] 缩放而不是改自己的尺寸：
+ * 布局宽度由 [slot] 统一给出，避免两套尺寸各跑各的动画。
  */
 @Composable
 private fun MoreToolsFab(
-    spec: MoreToolsFabSpec,
+    size: Dp,
+    iconSize: Dp,
+    slot: Dp,
     reveal: Float,
     onClick: () -> Unit,
 ) {
+    if (slot <= 0.dp) return
     val progress = reveal.coerceIn(0f, 1f)
-    if (progress <= 0f) return
-    val size = spec.size.size
+    val radius = minOf(ChatInputGeometry.FabRadius, size / 2)
 
     Box(
         modifier = Modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = progress
-                scaleY = progress
-                transformOrigin = TransformOrigin(1f, 1f)
-                alpha = progress
-            }
-            .testTag(ChatInputTags.MORE_TOOLS_FAB)
-            .clip(RoundedCornerShape(ChatInputGeometry.FabRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+            .width(slot)
+            .height(size),
+        contentAlignment = Alignment.BottomEnd,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Handyman,
-            contentDescription = stringResource(R.string.more_tools),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(spec.size.iconSize),
-        )
+        Box(
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = progress
+                    scaleY = progress
+                    transformOrigin = TransformOrigin(1f, 1f)
+                    alpha = progress
+                }
+                .testTag(ChatInputTags.MORE_TOOLS_FAB)
+                .clip(RoundedCornerShape(radius))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Handyman,
+                contentDescription = stringResource(R.string.more_tools),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(iconSize),
+            )
+        }
     }
 }
 
 /**
  * 浮窗卡片：FAB 菜单与队列全量列表共用。
  *
- * 尺寸规则：
- * - 宽度由调用方给出（屏幕宽 − 两侧对称边距）；
- * - 高度**贴合内容**，上限 384dp，超出滚动。
+ * ## 为什么必须常驻组合
  *
- * 展开/收起是 view 级容器变换：整体从右下角按比例长开，
- * 布局尺寸一次算好，动画期间不重新测量，因此不会抖。
+ * 之前它在调用方被 `if (open) { FloatingCard(...) }` 包着：节点在展开的那一刻才第一次组合，
+ * `animateFloatAsState` 的初始值直接等于目标值 1，动画根本没有起点 —— 所以「完全没有动画」。
+ *
+ * 现在调用方**始终组合**它，由 [visible] 驱动进度：0 → 1 进场，1 → 0 退场，
+ * 完全收起后才把自己从绘制树里摘掉（状态仍然保留，下次还能重新播放）。
+ *
+ * 变换是 view 级：`graphicsLayer` 缩放 + 透明度，锚点在右下角，
+ * 也就是从 FAB 那一角长出来。布局尺寸（宽、最大高）一次算好，动画期间不重新测量。
  *
  * 没有投影阴影 —— 与输入栏其余部分一致，只用 2dp 描边区分层次。
  */
@@ -503,7 +535,6 @@ private fun MoreToolsFab(
 internal fun FloatingCard(
     visible: Boolean,
     width: Dp,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -512,8 +543,9 @@ internal fun FloatingCard(
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "floatingCardProgress",
     )
-    if (progress <= 0f) return
     val p = progress.coerceIn(0f, 1f)
+    // 完全收起：不参与布局也不绘制，但状态留在树上，下次仍从 0 开始播
+    if (p <= 0f) return
 
     Surface(
         modifier = modifier
@@ -544,6 +576,84 @@ internal fun FloatingCard(
     }
 }
 
+/**
+ * 菜单选项卡：抽屉与浮窗**共用这一个**。
+ *
+ * 两处曾经各写一份，参数一改就漂移，看起来就是「样式不一样」。
+ * 现在只有这一处定义，样式天然一致。
+ *
+ * 几何：
+ * - 高度 16 + 16 + 4 + 12 + 16；
+ * - 圆角与容器同心；
+ * - 有图标时图标 24dp 无背景，左边距与上边距各 16dp，主标题距图标右边 8dp；
+ * - 主副标题共用一条右边界（右边缘再左移 16dp），超出省略；
+ * - 副标题左边缘与主标题左边铅垂线对齐。
+ */
+@Composable
+internal fun InputMenuTab(
+    item: InputMenuItem,
+    cardWidth: Dp,
+    onClick: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier,
+) {
+    val hasIcon = item.icon != null
+    val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ChatInputGeometry.DrawerTabHeight)
+            .testTag(tag)
+            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(
+                start = ChatInputGeometry.DrawerTabTitleTop,
+                top = ChatInputGeometry.DrawerTabTitleTop,
+                end = ChatInputGeometry.DrawerTabTextEndInset,
+                bottom = ChatInputGeometry.DrawerTabTitleTop,
+            ),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (hasIcon) {
+            Box(
+                modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = item.icon!!,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+                )
+            }
+            Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
+        }
+        Column(modifier = Modifier.widthIn(max = textMaxWidth)) {
+            Text(
+                text = item.title,
+                modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
+                fontSize = ChatInputGeometry.DrawerTabTitleSize,
+                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))
+            Text(
+                text = item.subtitle,
+                modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
+                fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
+                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /** 浮窗里的菜单列表（FAB 用）。 */
 @Composable
 internal fun FloatingMenuList(
@@ -556,7 +666,7 @@ internal fun FloatingMenuList(
         verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
     ) {
         itemsIndexed(items) { index, item ->
-            FloatingCardTab(
+            InputMenuTab(
                 item = item,
                 cardWidth = cardWidth,
                 onClick = { onSelect(item) },
@@ -632,66 +742,6 @@ private fun QueueActionButton(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(ChatInputGeometry.QueueActionIconSize),
         )
-    }
-}
-
-/** 悬浮卡片里的选项卡：几何与抽屉选项卡一致。 */
-@Composable
-private fun FloatingCardTab(
-    item: InputMenuItem,
-    cardWidth: Dp,
-    onClick: () -> Unit,
-    tag: String,
-) {
-    val hasIcon = item.icon != null
-    val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(ChatInputGeometry.DrawerTabHeight)
-            .testTag(tag)
-            .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
-            .padding(
-                start = ChatInputGeometry.DrawerTabTitleTop,
-                top = ChatInputGeometry.DrawerTabTitleTop,
-                end = ChatInputGeometry.DrawerTabTextEndInset,
-                bottom = ChatInputGeometry.DrawerTabTitleTop,
-            ),
-        verticalAlignment = Alignment.Top,
-    ) {
-        if (hasIcon) {
-            Icon(
-                imageVector = item.icon!!,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
-            )
-            Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
-        }
-        Column(modifier = Modifier.widthIn(max = textMaxWidth)) {
-            Text(
-                text = item.title,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabTitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))
-            Text(
-                text = item.subtitle,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
