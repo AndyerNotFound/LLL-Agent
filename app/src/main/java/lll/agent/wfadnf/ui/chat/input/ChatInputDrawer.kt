@@ -145,6 +145,8 @@ private fun DrawerTabList(
                 cardWidth = cardWidth,
                 onClick = { onSelect(item) },
                 tag = ChatInputTags.drawerTab(index),
+                // 移除渐隐退场+下方补位，进场渐显+腾位
+                modifier = Modifier.animateItem(),
             )
         }
     }

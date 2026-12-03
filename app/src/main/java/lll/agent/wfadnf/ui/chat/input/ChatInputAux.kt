@@ -611,6 +611,8 @@ private fun QueueChip(
                             visible = true,
                             onEdit = { onEdit(item) },
                             onCancel = { onCancel(item) },
+                            // 移除渐隐退场+下方补位，进场渐显+腾位
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -719,6 +721,7 @@ private fun MoreToolsFab(
                         cardWidth = cardWidth,
                         onClick = { onSelect(item) },
                         tag = ChatInputTags.drawerTab(index),
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -744,6 +747,7 @@ private fun QueueTab(
     visible: Boolean,
     onEdit: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // 每行独立的进场进度：按索引错开 60ms，形成自上而下的浮起
     val appear by animateFloatAsState(
@@ -779,7 +783,7 @@ private fun QueueTab(
     ) - ChatInputGeometry.QueueActionBlockWidth - ChatInputGeometry.DrawerTabIconGap
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(ChatInputGeometry.DrawerTabHeight)
             .testTag(ChatInputTags.queueItem(index))
