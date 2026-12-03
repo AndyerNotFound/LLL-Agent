@@ -56,7 +56,7 @@ class ChatInputGeometryTest {
     @Test
     fun `screen insets do not scale`() {
         // 屏幕边距是版面骨架，不跟着组件缩
-        assertEquals(24.dp, ChatInputGeometry.CollapsedScreenInset)
+        assertEquals(32.dp, ChatInputGeometry.CollapsedScreenInset)
         assertEquals(8.dp, ChatInputGeometry.ExpandedScreenInset)
         assertEquals(8.dp, ChatInputGeometry.FullscreenScreenInset)
     }

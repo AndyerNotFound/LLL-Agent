@@ -195,13 +195,13 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun `cardKeepsFullWidthInsetOf24dpWhenCollapsed`() {
+    fun `cardKeepsFullWidthInsetOf32dpWhenCollapsed`() {
         composeRule.setContent { LllAgentTheme { Host() } }
         composeRule.waitForIdle()
         val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
-        // 屏幕 411dp，两侧各 24dp
-        assertEquals(24f, bounds.left.value, 1.5f)
-        assertEquals(411f - 24f, bounds.right.value, 1.5f)
+        // 屏幕 411dp，两侧各 32dp
+        assertEquals(32f, bounds.left.value, 1.5f)
+        assertEquals(411f - 32f, bounds.right.value, 1.5f)
     }
 
     @Test
