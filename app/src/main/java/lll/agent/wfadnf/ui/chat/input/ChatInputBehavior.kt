@@ -193,9 +193,22 @@ internal fun queueCardMaxHeight(): Dp = ChatInputGeometry.FloatingCardMaxHeight
  */
 internal val FullscreenDrawerReserve: Dp = 256.dp
 
-/** 全屏态卡片高度：避让状态栏，四周 8dp。 */
-internal fun fullscreenCardHeight(screenHeight: Dp, statusBarHeight: Dp): Dp =
-    (screenHeight - statusBarHeight - ChatInputGeometry.FullscreenScreenInset * 2)
+/**
+ * 全屏态卡片高度。
+ *
+ * 卡片**顶部**固定在状态栏下 [ChatInputGeometry.FullscreenScreenInset] 处，
+ * **底部**贴到屏幕底减去 [bottomOccupied]（IME / 导航栏 + 底部 inset）。
+ * 因此卡片高度 = 屏幕高 − 顶部留白 − 底部占用。
+ *
+ * 关键：底部占用必须算进去。之前只减状态栏，IME 唤起时卡片被顶上去，
+ * 但高度没跟着减，顶部就超出状态栏了。
+ */
+internal fun fullscreenCardHeight(
+    screenHeight: Dp,
+    statusBarHeight: Dp,
+    bottomOccupied: Dp,
+): Dp =
+    (screenHeight - statusBarHeight - ChatInputGeometry.FullscreenScreenInset - bottomOccupied)
         .coerceAtLeast(ChatInputGeometry.CollapsedCardHeight)
 
 /**

@@ -203,6 +203,9 @@ internal object ChatInputGeometry {
     /** 轨道厚度。 */
     val WarningTrackThickness: Dp = 4.dp
 
+    /** 波浪峰峰值上限（振幅的两倍）。别用满整行高度，否则波浪太夸张。 */
+    val WarningWaveAmplitude: Dp = 8.dp
+
     /** 进度条与右侧文字之间的边距。 */
     val WarningTextGap: Dp = 8.dp
 

@@ -245,21 +245,27 @@ fun ChatInputBar(
     val cardWidth = (configuration.screenWidthDp.dp - horizontalInset * 2)
         .coerceAtLeast(ChatInputGeometry.ButtonSize)
 
-    // ── 输入框尺寸 ───────────────────────────────────────────────
-    // 输入框实测的自然高度，是卡片高度的唯一输入
-    var fieldNaturalHeight by remember { mutableStateOf(ChatInputGeometry.FieldMinHeight) }
-    val fieldHeight by rememberContainerHeight(
-        target = if (fullscreen) {
-            ChatInputGeometry.FieldMaxHeight
+    // ── 全屏高度（提前算，输入框全屏高度依赖它）───────────────────
+    // 卡片底部距屏幕底的距离（IME / 导航栏 + 底部 inset），全屏高度要减掉它，
+    // 否则 IME 唤起时卡片顶部会超出状态栏。
+    val cardBottomFromScreen = windowBottomInset + bottomInset
+    // 全屏：吃满屏幕；抽屉唤起时让出 256dp，键盘唤起时忽略这段让位。
+    // drawerReserve 也走动画：抽屉一关它若立刻从 256 跳到 0，fullscreenHeight
+    // 会瞬间变大，和抽屉的滑出动画不同步，看起来就是「卡片瞬跳一下再消失」。
+    val drawerReserve by animateDpAsState(
+        targetValue = if (fullscreen && drawerOpen && !keyboardVisible) {
+            FullscreenDrawerReserve
         } else {
-            fieldNaturalHeight.coerceIn(
-                ChatInputGeometry.FieldMinHeight,
-                ChatInputGeometry.FieldMaxHeight,
-            )
+            0.dp
         },
+        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
+        label = "drawerReserve",
     )
+    val fullscreenHeight =
+        (fullscreenCardHeight(screenHeight, statusBarHeight, cardBottomFromScreen) - drawerReserve)
+            .coerceAtLeast(ChatInputGeometry.CollapsedCardHeight)
 
-    // 四边内边距：收起 ↔ 展开之间连续插值
+    // 四边内边距：收起 ↔ 展开之间连续插值（提前算，输入框全屏高度依赖 top/bottom）
     val fieldTop = lerp(
         ChatInputGeometry.CardEdgePadding,
         ChatInputGeometry.FieldExpandedTop,
@@ -270,6 +276,25 @@ fun ChatInputBar(
         ChatInputGeometry.FieldExpandedBottomTotal,
         morph,
     )
+
+    // ── 输入框尺寸 ───────────────────────────────────────────────
+    // 输入框实测的自然高度，是卡片高度的唯一输入
+    var fieldNaturalHeight by remember { mutableStateOf(ChatInputGeometry.FieldMinHeight) }
+    val fieldHeight by rememberContainerHeight(
+        target = if (fullscreen) {
+            // 全屏时输入框填满卡片，而不是钉死在 FieldMaxHeight。
+            // 之前钉死导致输入框只有 FieldMaxHeight（约 82dp），卡片大片空白，
+            // 点击空白区域不弹键盘，也没最大化利用空间。
+            (fullscreenHeight - fieldTop - fieldBottom)
+                .coerceAtLeast(ChatInputGeometry.FieldMinHeight)
+        } else {
+            fieldNaturalHeight.coerceIn(
+                ChatInputGeometry.FieldMinHeight,
+                ChatInputGeometry.FieldMaxHeight,
+            )
+        },
+    )
+
     val leftGroupCollapsed =
         ChatInputGeometry.ButtonSize * 2 + ChatInputGeometry.ButtonGap
     val fieldStart = lerp(
@@ -284,15 +309,6 @@ fun ChatInputBar(
     )
 
     // ── 卡片高度 ─────────────────────────────────────────────────
-    // 全屏：吃满屏幕；抽屉唤起时让出 256dp，键盘唤起时忽略这段让位
-    val drawerReserve = if (fullscreen && drawerOpen && !keyboardVisible) {
-        FullscreenDrawerReserve
-    } else {
-        0.dp
-    }
-    val fullscreenHeight =
-        (fullscreenCardHeight(screenHeight, statusBarHeight) - drawerReserve)
-            .coerceAtLeast(ChatInputGeometry.CollapsedCardHeight)
     val naturalCardHeight = fieldTop + fieldHeight + fieldBottom
     val cardHeight by rememberContainerHeight(
         target = if (fullscreen) fullscreenHeight else naturalCardHeight,
@@ -300,7 +316,6 @@ fun ChatInputBar(
     )
 
     // ── 抽屉可用高度 ─────────────────────────────────────────────
-    val cardBottomFromScreen = windowBottomInset + bottomInset
     val drawerCeiling = drawerTopLimit(statusBarHeight)
     val drawerTotalMax = (screenHeight - cardBottomFromScreen - drawerCeiling)
         .coerceAtLeast(cardHeight)

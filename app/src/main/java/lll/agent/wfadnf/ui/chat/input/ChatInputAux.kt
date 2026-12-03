@@ -175,7 +175,12 @@ internal fun ContextWarningRow(
         animationSpec = chatInputTween(ChatInputTime.MORPH),
         label = "warningAmplitude",
     )
-    val tint = warningTint(spec)
+    // 不同状态（正常/警示/错误）的颜色变化用渐变过渡，不突变
+    val tint by animateColorAsState(
+        targetValue = warningTint(spec),
+        animationSpec = chatInputTween(ChatInputTime.COLOR),
+        label = "warningTint",
+    )
     val label = spec.label ?: warningPercentLabel(spec.progress)
 
     Row(
@@ -268,8 +273,10 @@ private fun IntegratedProgressIndicator(
         var anchorX = halfWavelength
         var controlX = halfWavelength / 2f
         // 满振幅画路径，之后用 Matrix 做 Y 缩放（源码注释：quadratic 控制点
-        // 产生的峰值是控制点高度的一半，所以用 height - strokeWidth 让峰值贴边）
-        var controlY = height - strokeWidth
+        // 产生的峰值是控制点高度的一半）。振幅封顶到 WarningWaveAmplitude（8dp 峰峰值），
+        // 别用满整行高度，否则波浪太夸张。
+        val maxControlY = ChatInputGeometry.WarningWaveAmplitude.toPx()
+        var controlY = minOf(height - strokeWidth, maxControlY)
         val widthWithExtraPhase = width + wavelengthPx * 2
         while (anchorX <= widthWithExtraPhase) {
             fullPath.quadraticTo(controlX, controlY, anchorX, 0f)
@@ -415,15 +422,13 @@ internal fun InputAuxBlock(
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
         label = "auxTopRowHeight",
     )
-    val contentHeight = if (collapsed) {
-        0.dp
-    } else {
-        topRowHeight +
-            (if (topRowVisible) gap else 0.dp) +
-            warningHeight +
-            (if (warningReveal > 0f) gap else 0.dp)
-    }
-    if (contentHeight <= 0.dp) return
+    // 不再 if collapsed 直接给 0，也不提前 return：fabSlot / queueHeight / warningHeight
+    // 都是动画值，collapsed 时各自收拢到 0，contentHeight 跟着平滑到 0。
+    // 这样切换全屏时上方组件是滑入收起，不是整块瞬跳消失。
+    val contentHeight = topRowHeight +
+        (if (topRowHeight > 0.dp) gap else 0.dp) +
+        warningHeight +
+        (if (warningHeight > 0.dp) gap else 0.dp)
 
     Column(
         modifier = modifier
@@ -432,7 +437,7 @@ internal fun InputAuxBlock(
         // 贴底排列：预警行固定在底部，顶行向上生长
         verticalArrangement = Arrangement.Bottom,
     ) {
-        if (topRowVisible) {
+        if (topRowHeight > 0.dp) {
             // 用 Box + 两端对齐，而不是 Row + weight：
             // weight 子项一旦因高度归零而退出组合，槽位会瞬间消失，
             // 后面的 FAB 就会被 Row 的 Start 排列拽到左边 —— 这正是「FAB 瞬跳到左边」的原因。
@@ -484,11 +489,11 @@ internal fun InputAuxBlock(
             Spacer(Modifier.height(gap))
         }
 
-        if (warningReveal > 0f) {
+        if (warningHeight > 0.dp) {
             ContextWarningRow(spec = state.warning, running = running)
+            // 预警行与卡片顶边之间固定 8dp
+            Spacer(Modifier.height(gap))
         }
-        // 预警行与卡片顶边之间固定 8dp
-        Spacer(Modifier.height(gap))
     }
 }
 
@@ -671,7 +676,7 @@ private fun MoreToolsFab(
             .width(width)
             .height(height)
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.primaryContainer)
             .testTag(ChatInputTags.MORE_TOOLS_FAB)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -684,7 +689,7 @@ private fun MoreToolsFab(
         Icon(
             imageVector = Icons.Rounded.Handyman,
             contentDescription = stringResource(R.string.more_tools),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier
                 .size(iconSize)
                 .graphicsLayer { this.alpha = 1f - contentProgress },
