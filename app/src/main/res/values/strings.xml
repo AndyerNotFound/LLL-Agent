@@ -23,6 +23,7 @@
     <string name="more_tools">更多工具</string>
     <string name="queue_title">消息队列</string>
     <string name="queue_count">待发送的消息 %1$d 条</string>
+    <string name="queue_item_title">第 %1$d 条</string>
     <string name="queue_edit">编辑</string>
     <string name="queue_cancel">取消</string>
 </resources>

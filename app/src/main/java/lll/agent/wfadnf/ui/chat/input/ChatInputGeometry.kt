@@ -238,9 +238,17 @@ internal object ChatInputGeometry {
     val QueueCardGapToFab: Dp = 8.dp
 
     /** 单条消息右侧动作按钮的边长。 */
-    val QueueActionSize: Dp = 24.dp
+    val QueueActionSize: Dp = 28.dp
 
     val QueueActionIconSize: Dp = 16.dp
+
+    /** 联结样式：外侧圆角 4dp，内侧 1dp，两按钮间距 2dp。 */
+    val QueueActionOuterRadius: Dp = 4.dp
+    val QueueActionInnerRadius: Dp = 1.dp
+    val QueueActionGap: Dp = 2.dp
+
+    /** 两个动作按钮合起来占的宽度。 */
+    val QueueActionBlockWidth: Dp = QueueActionSize * 2 + QueueActionGap
 
     // ── 更多工具 FAB（附属区，不随输入栏缩放）────────────────────
 

@@ -554,52 +554,52 @@ fun ChatInputBar(
             }
         }
 
-        // ── 图层 5：悬浮卡片 ─────────────────────────────────────
-        // 位置：底边对齐 FAB 底边，右边对齐 FAB 右边，左边与右边对称。
-        // 宽度 = 屏幕宽 − 两侧相同边距；边距取 FAB 距屏幕右缘的距离。
-        //
-        // 关键：**始终组合**，由 visible 驱动进出场动画。
-        // 如果写成 `if (open) { FloatingCard(...) }`，节点在展开那一刻才首次组合，
-        // animateFloatAsState 的初始值直接等于目标值，动画根本没有起点，
-        // 表现就是「完全没有动画」。
+        // ── 图层 5：两个浮窗，各自独立 ───────────────────────────
+        // 关键点：
+        // 1. 都**始终组合**，由 visible 驱动进出场。写成 `if (open) {...}` 的话，
+        //    节点在展开那一刻才首次组合，动画值直接等于目标值，等于没有动画。
+        // 2. 它们是两个实例，各自持有自己的进度。共用一个实例时，
+        //    关闭队列会先把内容切成菜单再播退场，高度会瞬跳。
+        // 3. 锚点不同：菜单从 FAB 那一角（右下）长开，队列从队列卡片那一角（左下）长开。
         if (!fullscreen) {
-            // FAB 底边 = 卡片顶边 + 8 + 预警行高
+            // FAB / 队列卡片底边 = 卡片顶边 + 8 + 预警行高
             val fabBottom = cardBottomFromScreen + cardHeight +
                 ChatInputGeometry.WarningGapToCard +
                 (if (state.aux.warning.visible) ChatInputGeometry.WarningRowHeight else 0.dp)
             val sideInset = horizontalInset + ChatInputGeometry.CardEdgePadding
             val floatingWidth = (configuration.screenWidthDp.dp - sideInset * 2)
                 .coerceAtLeast(ChatInputGeometry.ButtonSize)
-            FloatingCard(
-                visible = floatingOpen || queueExpanded,
+
+            // 更多工具：底边对齐 FAB 底边，右边对齐 FAB 右边
+            MoreToolsFloatingCard(
+                visible = floatingOpen,
                 width = floatingWidth,
+                items = state.moreToolsItems,
+                onSelect = { item ->
+                    floatingOpen = false
+                    callbacks.onValueChange(appendQuickMessage(state.value, item.title))
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = sideInset, bottom = fabBottom),
-            ) {
-                // 内容随浮窗一起缩放，因此切换菜单/队列时只换内容、不重播进场
-                if (queueExpanded) {
-                    FloatingQueueList(
-                        queued = state.aux.queued,
-                        onEdit = { message ->
-                            queueExpanded = false
-                            callbacks.onAuxEvent(InputAuxEvent.EditQueued(message))
-                        },
-                        onCancel = { message ->
-                            callbacks.onAuxEvent(InputAuxEvent.CancelQueued(message))
-                        },
-                    )
-                } else {
-                    FloatingMenuList(
-                        items = state.moreToolsItems,
-                        cardWidth = floatingWidth,
-                        onSelect = { item ->
-                            floatingOpen = false
-                            callbacks.onValueChange(appendQuickMessage(state.value, item.title))
-                        },
-                    )
-                }
-            }
+            )
+
+            // 队列消息：底边对齐队列卡片底边，左边对齐卡片左边
+            QueueFloatingCard(
+                visible = queueExpanded,
+                width = floatingWidth,
+                queued = state.aux.queued,
+                onEdit = { message ->
+                    queueExpanded = false
+                    callbacks.onAuxEvent(InputAuxEvent.EditQueued(message))
+                },
+                onCancel = { message ->
+                    callbacks.onAuxEvent(InputAuxEvent.CancelQueued(message))
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = sideInset, bottom = fabBottom),
+            )
         }
 
         // ── 图层 6：Sheet ────────────────────────────────────────

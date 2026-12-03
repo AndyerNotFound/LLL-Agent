@@ -22,6 +22,7 @@
     <string name="more_tools">More tools</string>
     <string name="queue_title">Message queue</string>
     <string name="queue_count">%1$d message(s) pending</string>
+    <string name="queue_item_title">Message %1$d</string>
     <string name="queue_edit">Edit</string>
     <string name="queue_cancel">Cancel</string>
 </resources>

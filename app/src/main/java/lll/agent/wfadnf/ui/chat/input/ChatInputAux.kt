@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as dpLerp
 import kotlin.math.sin
 import lll.agent.wfadnf.R
 
@@ -516,35 +518,43 @@ private fun MoreToolsFab(
 }
 
 /**
- * 浮窗卡片：FAB 菜单与队列全量列表共用。
+
+/**
+ * 浮窗卡片底座。
  *
  * ## 为什么必须常驻组合
  *
- * 之前它在调用方被 `if (open) { FloatingCard(...) }` 包着：节点在展开的那一刻才第一次组合，
- * `animateFloatAsState` 的初始值直接等于目标值 1，动画根本没有起点 —— 所以「完全没有动画」。
+ * 之前调用方写成 `if (open) { FloatingCard(...) }`：节点在展开的那一刻才第一次组合，
+ * `animateFloatAsState` 的初始值直接等于目标值 1，动画没有起点 —— 所以「完全没有动画」。
  *
- * 现在调用方**始终组合**它，由 [visible] 驱动进度：0 → 1 进场，1 → 0 退场，
- * 完全收起后才把自己从绘制树里摘掉（状态仍然保留，下次还能重新播放）。
+ * 现在**始终组合**，由 [visible] 驱动 0 → 1 / 1 → 0；完全收起后才从绘制树摘掉，
+ * 状态留在树上，下次仍从 0 开始播。
  *
- * 变换是 view 级：`graphicsLayer` 缩放 + 透明度，锚点在右下角，
- * 也就是从 FAB 那一角长出来。布局尺寸（宽、最大高）一次算好，动画期间不重新测量。
+ * ## 从触发点长出来
  *
- * 没有投影阴影 —— 与输入栏其余部分一致，只用 2dp 描边区分层次。
+ * 变换锚点由 [originX] / [originY] 给出：
+ * - 更多工具：锚在右下角（1, 1），从 FAB 那一角向左上长开；
+ * - 队列消息：锚在左下角（0, 1），从队列卡片那一角向右上长开。
+ *
+ * 两个浮窗是**两个独立实例**，各自持有自己的进度。
+ * 之前共用一个实例，关闭队列时内容先被换成菜单、再播退场，
+ * 慢放能看到高度先跳到菜单高度才收起来。
  */
 @Composable
-internal fun FloatingCard(
+private fun FloatingSurface(
     visible: Boolean,
     width: Dp,
+    originX: Float,
+    originY: Float,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "floatingCardProgress",
+        label = "floatingSurfaceProgress",
     )
     val p = progress.coerceIn(0f, 1f)
-    // 完全收起：不参与布局也不绘制，但状态留在树上，下次仍从 0 开始播
     if (p <= 0f) return
 
     Surface(
@@ -554,7 +564,7 @@ internal fun FloatingCard(
             .graphicsLayer {
                 scaleX = p
                 scaleY = p
-                transformOrigin = TransformOrigin(1f, 1f)
+                transformOrigin = TransformOrigin(originX, originY)
                 alpha = p
             }
             .testTag(ChatInputTags.FLOATING_CARD),
@@ -577,36 +587,113 @@ internal fun FloatingCard(
 }
 
 /**
- * 菜单选项卡：抽屉与浮窗**共用这一个**。
+ * 更多工具的浮窗菜单。
  *
- * 两处曾经各写一份，参数一改就漂移，看起来就是「样式不一样」。
- * 现在只有这一处定义，样式天然一致。
- *
- * 几何：
- * - 高度 16 + 16 + 4 + 12 + 16；
- * - 圆角与容器同心；
- * - 有图标时图标 24dp 无背景，左边距与上边距各 16dp，主标题距图标右边 8dp；
- * - 主副标题共用一条右边界（右边缘再左移 16dp），超出省略；
- * - 副标题左边缘与主标题左边铅垂线对齐。
+ * 锚点在右下角：它从 FAB 那一角向左上方长开。
  */
 @Composable
-internal fun InputMenuTab(
-    item: InputMenuItem,
-    cardWidth: Dp,
-    onClick: () -> Unit,
-    tag: String,
+internal fun MoreToolsFloatingCard(
+    visible: Boolean,
+    width: Dp,
+    items: List<InputMenuItem>,
+    onSelect: (InputMenuItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasIcon = item.icon != null
-    val textMaxWidth = drawerTabTextMaxWidth(cardWidth, hasIcon)
+    FloatingSurface(
+        visible = visible,
+        width = width,
+        originX = 1f,
+        originY = 1f,
+        modifier = modifier,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
+        ) {
+            itemsIndexed(items) { index, item ->
+                InputMenuTab(
+                    item = item,
+                    cardWidth = width,
+                    onClick = { onSelect(item) },
+                    tag = ChatInputTags.drawerTab(index),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 队列消息的浮窗。
+ *
+ * 独立的 View，外观复用更多工具那一套（同宽、同圆角、同描边、同选项卡几何），
+ * 区别只有两点：
+ * 1. 锚点在左下角 —— 它从队列卡片那一角向右上方长开；
+ * 2. 每行多两个动作按钮。
+ *
+ * 因为和菜单是**两个实例**，关闭它不会先切成菜单再收起来，高度不会瞬跳。
+ */
+@Composable
+internal fun QueueFloatingCard(
+    visible: Boolean,
+    width: Dp,
+    queued: List<QueuedMessage>,
+    onEdit: (QueuedMessage) -> Unit,
+    onCancel: (QueuedMessage) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FloatingSurface(
+        visible = visible,
+        width = width,
+        originX = 0f,
+        originY = 1f,
+        modifier = modifier,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
+        ) {
+            itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
+                QueueTab(
+                    item = item,
+                    index = index,
+                    cardWidth = width,
+                    onEdit = { onEdit(item) },
+                    onCancel = { onCancel(item) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 队列里的一枚选项卡。
+ *
+ * 外观沿用 [InputMenuTab] 的几何（高度、圆角、内边距、两行文字），
+ * 但内容换成「序号 + 消息正文」，右侧并上两个动作按钮。
+ *
+ * 内容更新走纵向滚动过渡：序号与正文分别作为 key，
+ * 变化时旧内容向上退出、新内容从下方进入。
+ */
+@Composable
+private fun QueueTab(
+    item: QueuedMessage,
+    index: Int,
+    cardWidth: Dp,
+    onEdit: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val textMaxWidth = drawerTabTextMaxWidth(
+        cardWidth = cardWidth,
+        hasIcon = false,
+    ) - ChatInputGeometry.QueueActionBlockWidth - ChatInputGeometry.DrawerTabIconGap
+
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(ChatInputGeometry.DrawerTabHeight)
-            .testTag(tag)
+            .testTag(ChatInputTags.queueItem(index))
             .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
             .padding(
                 start = ChatInputGeometry.DrawerTabTitleTop,
                 top = ChatInputGeometry.DrawerTabTitleTop,
@@ -615,107 +702,78 @@ internal fun InputMenuTab(
             ),
         verticalAlignment = Alignment.Top,
     ) {
-        if (hasIcon) {
-            Box(
-                modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = item.icon!!,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(ChatInputGeometry.DrawerTabIconSize),
+        Column(modifier = Modifier.weight(1f)) {
+            // 主标题 = 消息序号
+            ScrollingContent(
+                contentKey = index + 1,
+                modifier = Modifier
+                    .height(ChatInputGeometry.DrawerTabTitleHeight)
+                    .widthIn(max = textMaxWidth),
+            ) { key ->
+                Text(
+                    text = stringResource(R.string.queue_item_title, key as Int),
+                    modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
+                    fontSize = ChatInputGeometry.DrawerTabTitleSize,
+                    lineHeight = ChatInputGeometry.DrawerTabTitleSize,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                 )
             }
-            Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
-        }
-        Column(modifier = Modifier.widthIn(max = textMaxWidth)) {
-            Text(
-                text = item.title,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabTitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabTitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabTitleSize,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
             Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))
-            Text(
-                text = item.subtitle,
-                modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
-                fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
-                lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** 浮窗里的菜单列表（FAB 用）。 */
-@Composable
-internal fun FloatingMenuList(
-    items: List<InputMenuItem>,
-    cardWidth: Dp,
-    onSelect: (InputMenuItem) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.DrawerTabGap),
-    ) {
-        itemsIndexed(items) { index, item ->
-            InputMenuTab(
-                item = item,
-                cardWidth = cardWidth,
-                onClick = { onSelect(item) },
-                tag = ChatInputTags.drawerTab(index),
-            )
-        }
-    }
-}
-
-/** 浮窗里的队列全量列表。 */
-@Composable
-internal fun FloatingQueueList(
-    queued: List<QueuedMessage>,
-    onEdit: (QueuedMessage) -> Unit,
-    onCancel: (QueuedMessage) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(ChatInputGeometry.QueueCardPadding),
-    ) {
-        itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
-            Row(
+            // 副标题 = 消息正文
+            ScrollingContent(
+                contentKey = item.content,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = ChatInputGeometry.QueueActionSize)
-                    .testTag(ChatInputTags.queueItem(index)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                    .height(ChatInputGeometry.DrawerTabSubtitleHeight)
+                    .widthIn(max = textMaxWidth),
+            ) { key ->
                 Text(
-                    text = item.content,
-                    modifier = Modifier.weight(1f),
-                    fontSize = ChatInputGeometry.QueueCardTitleSize,
-                    lineHeight = ChatInputGeometry.QueueCardTitleSize,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = key as String,
+                    modifier = Modifier.height(ChatInputGeometry.DrawerTabSubtitleHeight),
+                    fontSize = ChatInputGeometry.DrawerTabSubtitleSize,
+                    lineHeight = ChatInputGeometry.DrawerTabSubtitleSize,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                QueueActionButton(
-                    icon = Icons.Rounded.Edit,
-                    description = stringResource(R.string.queue_edit),
-                    onClick = { onEdit(item) },
-                )
-                QueueActionButton(
-                    icon = Icons.Rounded.Close,
-                    description = stringResource(R.string.queue_cancel),
-                    onClick = { onCancel(item) },
-                )
             }
         }
+        Spacer(Modifier.width(ChatInputGeometry.DrawerTabIconGap))
+        // 两个动作按钮：联结样式，外圆角 4dp、内圆角 1dp、间距 2dp
+        QueueActionGroup(onEdit = onEdit, onCancel = onCancel)
+    }
+}
+
+/**
+ * 队列行的两个动作按钮。
+ *
+ * 联结样式与输入栏按钮组同一套逻辑：外侧圆角 4dp、朝内的角 1dp、
+ * 两按钮间距 2dp，按下时圆角插值到外圆角。
+ */
+@Composable
+private fun QueueActionGroup(
+    onEdit: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ChatInputGeometry.QueueActionGap),
+    ) {
+        QueueActionButton(
+            icon = Icons.Rounded.Edit,
+            description = stringResource(R.string.queue_edit),
+            outerStart = 1f,
+            outerEnd = 0f,
+            onClick = onEdit,
+        )
+        QueueActionButton(
+            icon = Icons.Rounded.Close,
+            description = stringResource(R.string.queue_cancel),
+            outerStart = 0f,
+            outerEnd = 1f,
+            onClick = onCancel,
+        )
     }
 }
 
@@ -723,14 +781,37 @@ internal fun FloatingQueueList(
 private fun QueueActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
+    outerStart: Float,
+    outerEnd: Float,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    // 按下时四角一起插值到外圆角，与输入栏按钮同一套反馈
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "queueActionPress",
+    )
+    fun corner(outerness: Float) = dpLerp(
+        ChatInputGeometry.QueueActionInnerRadius,
+        ChatInputGeometry.QueueActionOuterRadius,
+        maxOf(outerness, press).coerceIn(0f, 1f),
+    )
     Box(
         modifier = Modifier
             .size(ChatInputGeometry.QueueActionSize)
-            .clip(RoundedCornerShape(ChatInputGeometry.ButtonInnerRadius))
+            .clip(
+                RoundedCornerShape(
+                    topStart = corner(outerStart),
+                    bottomStart = corner(outerStart),
+                    topEnd = corner(outerEnd),
+                    bottomEnd = corner(outerEnd),
+                ),
+            )
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             ),
