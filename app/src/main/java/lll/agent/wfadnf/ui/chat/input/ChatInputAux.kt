@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as dpLerp
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import lll.agent.wfadnf.R
 
 /**
@@ -730,6 +732,10 @@ internal fun QueueFloatingCard(
                     item = item,
                     index = index,
                     cardWidth = width,
+                    // 每行按索引错开进场：整块容器在长开，行自己也在长出来，
+                    // 两者叠加才有「选项一条条浮上来」的层次。
+                    // 全部用同一个进度会让整列看起来像一块贴纸被拉开。
+                    visible = visible,
                     onEdit = { onEdit(item) },
                     onCancel = { onCancel(item) },
                 )
@@ -752,9 +758,38 @@ private fun QueueTab(
     item: QueuedMessage,
     index: Int,
     cardWidth: Dp,
+    visible: Boolean,
     onEdit: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    // 每行独立的进场进度：按索引错开 60ms，形成自上而下的浮起
+    val appear by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = chatInputTween(
+            durationMillis = ChatInputTime.CONTAINER,
+        ),
+        label = "queueTabAppear",
+    )
+    val staggerDelay = (index * 60).coerceAtMost(240)
+    var started by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(visible, item.id) {
+        if (visible && !started) {
+            delay(staggerDelay.toLong())
+            started = true
+        }
+    }
+    val alpha = if (started) appear else 0f
+    if (alpha <= 0f && !visible) return
+
+    // 按下反馈：与输入栏按钮同一套节奏，缩到 0.98 并压暗一档
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = chatInputTween(ChatInputTime.MORPH),
+        label = "queueTabPress",
+    )
+
     val textMaxWidth = drawerTabTextMaxWidth(
         cardWidth = cardWidth,
         hasIcon = false,
@@ -765,8 +800,20 @@ private fun QueueTab(
             .fillMaxWidth()
             .height(ChatInputGeometry.DrawerTabHeight)
             .testTag(ChatInputTags.queueItem(index))
+            .graphicsLayer {
+                this.alpha = alpha
+                // 从下方 8dp 浮上来，与滚动过渡的方向一致
+                translationY = (1f - alpha) * 8.dp.toPx()
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(ChatInputGeometry.DrawerTabRadius))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {},
+            )
             .padding(
                 start = ChatInputGeometry.DrawerTabTitleTop,
                 top = ChatInputGeometry.DrawerTabTitleTop,
