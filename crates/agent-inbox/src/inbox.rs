@@ -121,7 +121,10 @@ impl AgentInbox {
             self.pending = None;
             return Err(InboxError::Closed);
         }
-        Ok(self.pending.as_mut().is_some_and(PendingDelivery::retry_failed))
+        Ok(self
+            .pending
+            .as_mut()
+            .is_some_and(PendingDelivery::retry_failed))
     }
 
     /// A new model request can start once any previous provider batch and its

@@ -280,7 +280,10 @@ fn a_spill_read_failure_pauses_until_the_same_payload_can_be_read() {
             Err(InboxError::SpillRead(ErrorKind::UnexpectedEof))
         ));
     }
-    assert!(matches!(inbox.try_receive(), Err(InboxError::DeliveryPaused)));
+    assert!(matches!(
+        inbox.try_receive(),
+        Err(InboxError::DeliveryPaused)
+    ));
     let failure = inbox.failed_delivery().unwrap();
     assert_eq!(failure.stage, DeliveryFailureStage::SpillRead);
     assert_eq!(failure.message_ids.as_ref(), &[id]);

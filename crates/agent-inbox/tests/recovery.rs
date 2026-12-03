@@ -60,7 +60,9 @@ fn lost_commit_acknowledgements_pause_then_resume_the_same_batch() {
     let calls = inbox.begin_tool_batch(&requests).unwrap();
     // The first reply stays resident; the second exceeds the memory budget and is
     // staged in a spill file that every attempt has to read back.
-    calls[1].complete(ToolOutcome::Succeeded, "spilled reply").unwrap();
+    calls[1]
+        .complete(ToolOutcome::Succeeded, "spilled reply")
+        .unwrap();
     calls[0].complete(ToolOutcome::Succeeded, "ok").unwrap();
     let input_id = sender.send_input("queued input").unwrap();
     inbox.finish_step().unwrap();
@@ -97,14 +99,20 @@ fn lost_commit_acknowledgements_pause_then_resume_the_same_batch() {
         assert_eq!(delivery.commit(&mut lost), Err("acknowledgement lost"));
     }
 
-    assert!(matches!(inbox.try_receive(), Err(InboxError::DeliveryPaused)));
+    assert!(matches!(
+        inbox.try_receive(),
+        Err(InboxError::DeliveryPaused)
+    ));
     assert!(matches!(inbox.receive(), Err(InboxError::DeliveryPaused)));
     assert_eq!(inbox.begin_generation(), Err(InboxError::PendingDelivery));
     let failure = inbox.failed_delivery().expect("paused delivery report");
     assert!(matches!(failure.stage, DeliveryFailureStage::HistoryCommit));
     assert_eq!(
         failure.message_ids.to_vec(),
-        expected.iter().map(|message| message.id).collect::<Vec<_>>()
+        expected
+            .iter()
+            .map(|message| message.id)
+            .collect::<Vec<_>>()
     );
 
     // The paused inbox still owns the batch and the queued input.
@@ -243,7 +251,10 @@ fn dropped_deliveries_exhaust_the_budget_until_a_manual_reset() {
         assert_eq!(delivery.messages()[0].id, id);
         drop(delivery);
     }
-    assert!(matches!(inbox.try_receive(), Err(InboxError::DeliveryPaused)));
+    assert!(matches!(
+        inbox.try_receive(),
+        Err(InboxError::DeliveryPaused)
+    ));
     let failure = inbox.failed_delivery().expect("paused delivery report");
     assert!(matches!(failure.stage, DeliveryFailureStage::Uncommitted));
     assert_eq!(failure.message_ids.to_vec(), vec![id]);
@@ -258,7 +269,10 @@ fn dropped_deliveries_exhaust_the_budget_until_a_manual_reset() {
     assert!(inbox.try_receive().unwrap().is_none());
 
     inbox.close();
-    assert!(matches!(inbox.retry_failed_delivery(), Err(InboxError::Closed)));
+    assert!(matches!(
+        inbox.retry_failed_delivery(),
+        Err(InboxError::Closed)
+    ));
 }
 
 /// Writes the selection, then reports failure for the first `remaining` commits so

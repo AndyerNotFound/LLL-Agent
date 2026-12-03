@@ -37,7 +37,12 @@ impl PendingDelivery {
         self.retry = if failures == AUTOMATIC_RETRIES {
             RetryState::Paused(DeliveryFailure {
                 stage,
-                message_ids: self.batch.messages.iter().map(|message| message.id).collect(),
+                message_ids: self
+                    .batch
+                    .messages
+                    .iter()
+                    .map(|message| message.id)
+                    .collect(),
             })
         } else {
             RetryState::Waiting {
