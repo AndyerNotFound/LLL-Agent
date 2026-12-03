@@ -55,6 +55,9 @@ internal fun ChatInputTextField(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     maxHeight: Dp = ChatInputGeometry.FieldMaxHeight,
+    /** 全屏时给这个值：输入框高度被撑到它（跟随容器的容器变换），行数也放开。
+     *  非全屏为 null，输入框高度由内容决定（min..maxHeight）。 */
+    fillHeight: Dp? = null,
     onHeightChange: (Dp) -> Unit = {},
     placeholder: (@Composable () -> Unit)? = null,
 ) {
@@ -74,7 +77,15 @@ internal fun ChatInputTextField(
         onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = ChatInputGeometry.FieldMinHeight, max = maxHeight)
+            // 全屏：高度撑满 fillHeight，内容超出时在内滚动；
+            // 非全屏：高度由内容决定，夹在 min..maxHeight 之间。
+            .then(
+                if (fillHeight != null) {
+                    Modifier.height(fillHeight)
+                } else {
+                    Modifier.heightIn(min = ChatInputGeometry.FieldMinHeight, max = maxHeight)
+                },
+            )
             // 量到的是自然高度（外层已用 unbounded 放开约束），
             // 它只作为卡片高度的输入，不反过来约束自己
             .onSizeChanged { onHeightChange(with(density) { it.height.toDp() }) }
@@ -90,7 +101,7 @@ internal fun ChatInputTextField(
             onSend = { if (sendOnEnter && value.isNotBlank()) onSubmit() },
         ),
         minLines = 1,
-        maxLines = 5,
+        maxLines = if (fillHeight != null) Int.MAX_VALUE else 5,
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier

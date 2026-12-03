@@ -496,7 +496,14 @@ fun ChatInputBar(
                             // 写回目标高度后形成自反馈，卡片再也长不开。
                             modifier = Modifier.wrapContentHeight(unbounded = true),
                             maxHeight = ChatInputGeometry.FieldMaxHeight,
-                            onHeightChange = { fieldNaturalHeight = it },
+                            // 全屏时输入框高度跟随 fieldHeight（容器变换），行数放开；
+                            // 否则它被 maxHeight=82dp 钳死，全屏了也只有一两行高。
+                            fillHeight = if (fullscreen) fieldHeight else null,
+                            // 全屏时输入框高度由 fillHeight 决定，量到的是它而非内容自然高度，
+                            // 不回写，免得污染非全屏时的 naturalCardHeight。
+                            onHeightChange = if (fullscreen) { {} } else {
+                                { fieldNaturalHeight = it }
+                            },
                             placeholder = {
                                 Text(
                                     text = stringResource(R.string.chat_input_placeholder),
