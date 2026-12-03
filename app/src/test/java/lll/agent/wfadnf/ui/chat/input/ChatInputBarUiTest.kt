@@ -229,11 +229,4 @@ class ChatInputBarUiTest {
         composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
         composeRule.onNodeWithTag(ChatInputTags.MODEL_BUTTON).assertExists()
     }
-
-    @Test
-    fun fullscreenButtonAppearsOnlyWhenExpanded() {
-        composeRule.setContent { LllAgentTheme { Host() } }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ChatInputTags.FULLSCREEN).assertDoesNotExist()
-    }
 }

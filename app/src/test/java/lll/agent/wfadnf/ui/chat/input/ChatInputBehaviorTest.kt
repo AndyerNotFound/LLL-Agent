@@ -215,26 +215,6 @@ class ChatInputBehaviorTest {
         )
     }
 
-    @Test
-    fun `fullscreen card avoids the status bar`() {
-        // 无底部占用：顶部留白 = 状态栏 + 8dp
-        assertEquals(
-            (891.dp - 24.dp - ChatInputGeometry.FullscreenScreenInset).value,
-            fullscreenCardHeight(891.dp, 24.dp, 0.dp).value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `fullscreen card shrinks when the ime occupies the bottom`() {
-        // IME 占 300dp：卡片高度要再减掉它，顶部才固定在状态栏下 8dp
-        assertEquals(
-            (891.dp - 24.dp - ChatInputGeometry.FullscreenScreenInset - 300.dp).value,
-            fullscreenCardHeight(891.dp, 24.dp, 300.dp).value,
-            0.01f,
-        )
-    }
-
     // ── 文本回填 ──────────────────────────────────────────────────
 
     @Test

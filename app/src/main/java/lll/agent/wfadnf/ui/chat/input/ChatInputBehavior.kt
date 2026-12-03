@@ -186,32 +186,6 @@ internal fun queueCardCollapsedHeight(fabSize: Dp): Dp = fabSize
 internal fun queueCardMaxHeight(): Dp = ChatInputGeometry.FloatingCardMaxHeight
 
 /**
- * 全屏态下抽屉唤起时，输入栏要让出的高度。
- *
- * 全屏卡片本身吃满屏幕，抽屉从它上面滑出来；为了给抽屉腾地方，
- * 卡片临时降低 256dp。唤起输入法时忽略这段让位。
- */
-internal val FullscreenDrawerReserve: Dp = 256.dp
-
-/**
- * 全屏态卡片高度。
- *
- * 卡片**顶部**固定在状态栏下 [ChatInputGeometry.FullscreenScreenInset] 处，
- * **底部**贴到屏幕底减去 [bottomOccupied]（IME / 导航栏 + 底部 inset）。
- * 因此卡片高度 = 屏幕高 − 顶部留白 − 底部占用。
- *
- * 关键：底部占用必须算进去。之前只减状态栏，IME 唤起时卡片被顶上去，
- * 但高度没跟着减，顶部就超出状态栏了。
- */
-internal fun fullscreenCardHeight(
-    screenHeight: Dp,
-    statusBarHeight: Dp,
-    bottomOccupied: Dp,
-): Dp =
-    (screenHeight - statusBarHeight - ChatInputGeometry.FullscreenScreenInset - bottomOccupied)
-        .coerceAtLeast(ChatInputGeometry.CollapsedCardHeight)
-
-/**
  * 把选中的候选项写回输入框。
  *
  * 保留触发符号本身：`帮我看 @src` 里选完 `src/Main.kt` 之后
@@ -260,7 +234,6 @@ internal object ChatInputTags {
     const val MODEL_BUTTON = "chat_model_button"
     const val RECORD = "chat_record_button"
     const val INTERJECT = "chat_interject_button"
-    const val FULLSCREEN = "chat_fullscreen_button"
     const val CONTEXT_WARNING = "chat_context_warning"
     const val QUEUE_CARD = "chat_queue_card"
     const val MORE_TOOLS_FAB = "chat_more_tools_fab"

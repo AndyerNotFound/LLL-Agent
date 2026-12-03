@@ -76,7 +76,6 @@ internal object ChatInputGeometry {
     val ExpandedScreenInset = 8.dp
 
     /** 全屏态四周统一 8dp。 */
-    val FullscreenScreenInset = 8.dp
 
     /** 抽屉卡片顶端与状态栏下沿之间必须保留的距离。 */
     val StatusBarGap = 8.dp
@@ -86,8 +85,14 @@ internal object ChatInputGeometry {
     /** 输入框最小高度：一行文字也撑成一颗按钮高。 */
     val FieldMinHeight: Dp = ButtonSize
 
-    /** 输入框文字区最大高度，超出后内部滚动。 */
-    val FieldMaxHeight: Dp = 128.dp * Scale
+    /**
+     * 输入框文字区最大高度，超出后内部滚动。
+     *
+     * 取消了「全屏输入」这个独立状态机，把它的高度并进这里：
+     * 展开态卡片最高长到这个值，等于原来的全屏可用高度。
+     * 这样形态只剩「收起 ↔ 展开」两种，过渡路径从 N² 降到 1 条。
+     */
+    val FieldMaxHeight: Dp = 700.dp
 
     /** 展开态输入框左边距（相对卡片外边缘）。 */
     val FieldExpandedStart: Dp = 16.dp * Scale
@@ -113,7 +118,7 @@ internal object ChatInputGeometry {
     val FieldTextSize: TextUnit = 14.sp
     val FieldLineHeight: TextUnit = 20.sp
 
-    /** 展开态输入框右边缘到卡片右边缘的距离：全屏按钮 + 两侧边距。 */
+    /** 展开态输入框右边缘到卡片右边缘的距离：内边距 + 按钮带（全屏按钮已移除）。 */
     val FieldExpandedEndTotal: Dp = CardEdgePadding + ButtonSize + FieldExpandedEnd
 
     /** 展开态输入框下边缘到卡片下边缘的距离：底边距 + 按钮带。 */

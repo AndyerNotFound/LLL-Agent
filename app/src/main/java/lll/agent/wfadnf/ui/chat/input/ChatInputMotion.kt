@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * - [MORPH]      单颗按钮自身的形变（圆角插值、图标缩放）
  * - [COLOR]      颜色渐变、图标与内容的滚动替换
  * - [CONTAINER]  尺寸 / 位置 / 显隐 / 进退场，主节拍
- * - [FULLSCREEN] 全屏进出
  * - [WAVE]       预警条波浪，只做周期，不做进度
  */
 internal object ChatInputTime {
@@ -45,7 +44,6 @@ internal object ChatInputTime {
     const val MORPH = 160
     const val COLOR = 240
     const val CONTAINER = 384
-    const val FULLSCREEN = 512
 
     /** 波浪周期；相位连续推进，不随状态重置。 */
     const val WAVE_PERIOD = 2400

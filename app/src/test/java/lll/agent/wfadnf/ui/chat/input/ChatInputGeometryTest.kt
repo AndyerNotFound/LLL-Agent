@@ -58,7 +58,6 @@ class ChatInputGeometryTest {
         // 屏幕边距是版面骨架，不跟着组件缩
         assertEquals(32.dp, ChatInputGeometry.CollapsedScreenInset)
         assertEquals(8.dp, ChatInputGeometry.ExpandedScreenInset)
-        assertEquals(8.dp, ChatInputGeometry.FullscreenScreenInset)
     }
 
     @Test
@@ -77,7 +76,7 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `expanded field end reserves the fullscreen button`() {
+    fun `expanded field end reserves the button band`() {
         assertEquals(
             (ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
                 ChatInputGeometry.FieldExpandedEnd).value,
@@ -187,7 +186,6 @@ class ChatInputGeometryTest {
         assertEquals(160, ChatInputTime.MORPH)
         assertEquals(240, ChatInputTime.COLOR)
         assertEquals(384, ChatInputTime.CONTAINER)
-        assertEquals(512, ChatInputTime.FULLSCREEN)
-        assertTrue(ChatInputTime.WAVE_PERIOD > ChatInputTime.FULLSCREEN)
+        assertTrue(ChatInputTime.WAVE_PERIOD > ChatInputTime.CONTAINER)
     }
 }
