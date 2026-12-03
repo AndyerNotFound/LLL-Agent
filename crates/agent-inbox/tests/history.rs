@@ -252,7 +252,9 @@ fn history_byte_limits_apply_to_page_reads_and_atomic_writes() {
     ));
     assert!(history.read_after(&address, 0, 10).unwrap().is_empty());
     for message in &messages {
-        history.commit(&address, std::slice::from_ref(message)).unwrap();
+        history
+            .commit(&address, std::slice::from_ref(message))
+            .unwrap();
     }
     let page = history.read_after(&address, 0, 10).unwrap();
     assert_eq!(page.len(), 1);
