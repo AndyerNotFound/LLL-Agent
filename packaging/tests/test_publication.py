@@ -5,6 +5,8 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import subprocess
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'verify_published.py'
 SPEC = importlib.util.spec_from_file_location('verify_published', SCRIPT)
@@ -27,6 +29,20 @@ class PublicationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_draft_is_resolved_by_numeric_release_id_not_public_tag_endpoint(self):
+        api = 'https://api.github.com/repos/AndyerNotFound/LLL-Agent/releases/123'
+        responses = [subprocess.CompletedProcess([], 0, api + '\n'),
+                     subprocess.CompletedProcess([], 0, '{"draft":true}')]
+        with patch.object(VERIFY.subprocess, 'run', side_effect=responses) as run:
+            self.assertEqual(VERIFY.load_metadata(TAG), {'draft': True})
+        self.assertEqual(run.call_args_list[1].args[0], ['gh', 'api', api])
+        self.assertNotIn('/releases/tags/', str(run.call_args_list))
+
+    def test_unexpected_draft_resolver_location_is_rejected(self):
+        response = subprocess.CompletedProcess([], 0, 'https://attacker.invalid/releases/1')
+        with patch.object(VERIFY.subprocess, 'run', return_value=response), self.assertRaises(ValueError):
+            VERIFY.load_metadata(TAG)
 
     def test_exact_draft_payload_passes(self):
         self.assertEqual(VERIFY.verify(self.directory, self.metadata, TAG), 2)

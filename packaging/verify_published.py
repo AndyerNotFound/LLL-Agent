@@ -46,6 +46,21 @@ def verify(directory, metadata, tag):
     return len(actual)
 
 
+def load_metadata(tag):
+    # GET /releases/tags/{tag} only finds published releases. Let gh resolve the
+    # authenticated draft, then read its stable numeric API resource instead.
+    resolved = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPOSITORY,
+                               '--json', 'apiUrl', '--jq', '.apiUrl'],
+                              check=True, capture_output=True, text=True, timeout=60)
+    api_url = resolved.stdout.strip()
+    prefix = f'https://api.github.com/repos/{REPOSITORY}/releases/'
+    if not api_url.startswith(prefix) or not api_url[len(prefix):].isdigit():
+        raise ValueError('release resolver returned an unexpected API location')
+    result = subprocess.run(['gh', 'api', api_url], check=True,
+                            capture_output=True, text=True, timeout=60)
+    return json.loads(result.stdout)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
@@ -53,9 +68,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'cli-v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?', args.tag):
         raise ValueError('unsafe release tag')
-    result = subprocess.run(['gh', 'api', f'repos/{REPOSITORY}/releases/tags/{args.tag}'],
-                            check=True, capture_output=True, text=True, timeout=60)
-    count = verify(args.directory, json.loads(result.stdout), args.tag)
+    count = verify(args.directory, load_metadata(args.tag), args.tag)
     print(f'PASS: all {count} draft attachment names, sizes and SHA256 digests match GitHub.')
 
 
