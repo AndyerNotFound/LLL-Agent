@@ -91,12 +91,10 @@ data class ChatInputCallbacks(
  * ```
  * 编辑中遮罩   —— 盖住聊天区，输入栏与抽屉在它之上，保持清晰
  * 抽屉遮罩     —— 下边贴输入栏卡片底边，卡片两侧更宽的部分不会露出来
- * 附属区       —— 预警条 / 队列卡片 / 更多工具 FAB
+ * 附属区       —— 预警条 / 队列卡片 / 更多工具 FAB（后两者自己长成浮窗）
  * 抽屉卡片     —— 底边与卡片对齐，卡片盖住它下半段
  * 输入栏卡片   —— 高度由输入框实测高度推导
  * 按钮行       —— 常驻，只跟随卡片下行
- * 全屏按钮     —— 跟随卡片顶边
- * 悬浮卡片     —— FAB 与队列的展开面板
  * ```
  *
  * ## 高度的唯一来源
@@ -105,7 +103,7 @@ data class ChatInputCallbacks(
  * 内边距都由它插值，卡片高度 = 上 + 输入框高度 + 下，三者都是动画值，
  * 因此外轮廓是一条连续曲线，不存在两套高度互相裁剪。
  *
- * 输入框实例在收起 / 展开 / 全屏之间**不重建**：焦点不会丢，
+ * 输入框实例在收起 / 展开之间**不重建**：焦点不会丢，
  * 键盘也不会因为重组而收起。
  */
 @Composable
@@ -138,10 +136,13 @@ fun ChatInputBar(
     }
 
     fun submit() {
-        hideKeyboard()
         when (sendVisual) {
+            // 中止生成不该收键盘：用户多半还要接着改这句话
             SendVisual.Stop -> callbacks.onStop()
-            SendVisual.Ready -> callbacks.onSend(state.value)
+            SendVisual.Ready -> {
+                hideKeyboard()
+                callbacks.onSend(state.value)
+            }
             SendVisual.Hidden -> Unit
         }
     }
@@ -164,13 +165,16 @@ fun ChatInputBar(
     LaunchedEffect(imeInsets, density) {
         snapshotFlow { imeInsets.getBottom(density) > 0 }.collect { visible ->
             keyboardVisible = visible
-            if (!visible) {
-                keyboardHold = true
-                delay(ChatInputTime.CONTAINER.toLong())
-                keyboardHold = false
-            } else {
-                keyboardHold = false
-            }
+            keyboardHold = !visible
+        }
+    }
+    // 压住的节拍单独计时。原先 delay 写在 collect 里，会**阻塞后续事件**：
+    // 键盘收起后 384ms 内又弹起时，keyboardVisible 一直停在 false，
+    // bottomInset 就按「键盘没开」算，卡片会被顶到错误位置一整个节拍。
+    LaunchedEffect(keyboardHold) {
+        if (keyboardHold) {
+            delay(ChatInputTime.CONTAINER.toLong())
+            keyboardHold = false
         }
     }
 
@@ -256,11 +260,11 @@ fun ChatInputBar(
     val cardWidth = (configuration.screenWidthDp.dp - horizontalInset * 2)
         .coerceAtLeast(ChatInputGeometry.ButtonSize)
 
-    // ── 全屏高度（提前算，输入框全屏高度依赖它）───────────────────
+    // ── 底部占用（提前算，输入框高度上限依赖它）───────────────────
     // 卡片底部距屏幕底的距离（IME / 导航栏 + 底部 inset）
     val cardBottomFromScreen = windowBottomInset + bottomInset
 
-    // 四边内边距：收起 ↔ 展开之间连续插值（提前算，输入框全屏高度依赖 top/bottom）
+    // 四边内边距：收起 ↔ 展开之间连续插值（提前算，输入框高度上限依赖 top/bottom）
     val fieldTop = lerp(
         ChatInputGeometry.CardEdgePadding,
         ChatInputGeometry.FieldExpandedTop,
@@ -274,7 +278,7 @@ fun ChatInputBar(
 
     // ── 输入框尺寸 ───────────────────────────────────────────────
     // 输入框上限：卡片顶边不能越过状态栏下 8dp。
-    // 内容变多时输入框自然长高、推挤卡片，最高长到这里（原全屏高度）。
+    // 内容变多时输入框自然长高、推挤卡片，最高长到这里。
     val fieldMaxHeightValue = fieldMaxHeight(
         screenHeight = screenHeight,
         statusBarHeight = statusBarHeight,
@@ -416,7 +420,7 @@ fun ChatInputBar(
                 )
             }
 
-            // ── 卡片栈：抽屉 / 卡片 / 按钮 / 全屏按钮 同底对齐 ────
+            // ── 卡片栈：抽屉 / 卡片 / 按钮 同底对齐 ────
             // 高度用动画的 drawerStackHeight，但**不在这一层裁剪**——卡片的
             // outwardStroke 是向外描边，若在卡片栈层 clip 会连描边一起裁掉。
             // 裁剪只收进抽屉自己的容器里（下面那个 Box）。
