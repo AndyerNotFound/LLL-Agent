@@ -643,8 +643,18 @@ internal fun InputAuxBlock(
     val gap = ChatInputGeometry.WarningGapToCard
     // FAB 槽位：宽高共用这一个值，隐藏时收到 0
     val fabSlot = fabSize * fabReveal
-    // 队列卡片高度与 FAB 顶边齐平，同样由 fabSize 推导
-    val queueHeight = fabSize * queueReveal
+    // 队列卡收起态要装得下「标题 + 计数」两行：直接拿 fabSize（40dp）当高度时，
+    // 内容区只剩 24dp —— 标题吃掉 16、间距吃掉 4，计数那行被 clipToBounds 裁成 4dp；
+    // 放大字号时整行都看不见。高度跟着字号走，FAB 本身的尺寸不动。
+    val queueContentMinHeight = with(LocalDensity.current) {
+        val scaled = ChatInputGeometry.QueueCardTitleLineHeight.toDp() * 2 +
+            ChatInputGeometry.QueueCardPadding * 2 + ChatInputGeometry.QueueCardTitleGap
+        maxOf(ChatInputGeometry.QueueCardContentMinHeight, scaled)
+    }
+    // 队列卡片高度 = max(FAB 高度, 内容最小高度) × 显隐进度。
+    // 比 FAB 高出来的那一截由外层 topRowHeight = max(queueRowHeight, fabRowHeight) 吸收，
+    // 队列卡与 FAB 仍然底边齐平（顶行里两者都是 Bottom 对齐），不会把底边抬起来。
+    val queueHeight = maxOf(fabSize, queueContentMinHeight) * queueReveal
     // 预警行高度跟着字号走：写死 WarningRowHeight 会在放大字号时裁掉文字；
     // 同时不低于 WarningRowHeight（那是 fontScale = 1 时的设计值）。
     val warningRowHeight = with(LocalDensity.current) {
@@ -713,7 +723,6 @@ internal fun InputAuxBlock(
                 width = queueWidth,
                 height = queueHeight,
                 alpha = queueReveal,
-                expanded = queueExpanded,
                 expandProgress = queueExpandProgress,
                 queued = state.queued,
                 floatingWidth = rowWidth,
@@ -783,7 +792,7 @@ private val FabShadowElevation: Dp = 6.dp
  * 所以是「从一条缝里长出一张卡」而不是淡入。
  *
  * 宽 / 高 / 槽位这些入参**已经是动画值**，直接当插值起点用；
- * 只有「展开 ↔ 收起」这一段由 [expanded] 驱动。
+ * 只有「展开 ↔ 收起」这一段由 [expandProgress] 驱动（父级把布尔量动画成 0..1 后下传）。
  */
 @Composable
 private fun QueueChip(
@@ -793,7 +802,6 @@ private fun QueueChip(
     alpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    expanded: Boolean = false,
     /** 展开进度：由 [InputAuxBlock] 的布尔量统一驱动后下传，父子共用同一个动画值。 */
     expandProgress: Float = 0f,
     queued: List<QueuedMessage> = emptyList(),
@@ -809,11 +817,15 @@ private fun QueueChip(
     val cardWidth = dpLerp(width, floatingWidth, expandProgress)
     val cardHeight = dpLerp(height, maxOf(floatingHeight, height), expandProgress)
     val corner = dpLerp(ChatInputGeometry.QueueCardRadius, FloatingCardRadius, expandProgress)
-    // FADE_MODE_IN（MaterialContainerTransform 默认）：只画**进场**那一层。
-    // 展开时进场的是列表（alpha = progress），收起时进场的是标题（alpha = 1 − progress）；
-    // 出场那一层不组合，所以永远不会「两层半透明叠着」。
-    val showCollapsed = !expanded || expandProgress <= 0f
-    val showList = expanded && expandProgress > 0f
+    // 过渡期间两侧内容都留在组合里，靠 alpha 交叉淡入淡出：
+    // 收起态 alpha = 1 − progress，展开态 alpha = progress。
+    // 之前是「不在场就立刻不组合」：progress 刚离开 0，收起态就被撤掉，
+    // 而展开态还没淡进来 —— 一侧在淡入、另一侧已经消失，看上去就是瞬跳；
+    // 展开的第一帧甚至两边都没有，卡片会空一下。
+    // 现在只在 progress 真正落到端点（0 或 1）时才撤掉看不见的那一侧，
+    // 不留全透明却还占位 / 可点的节点。
+    val showCollapsed = expandProgress < 1f
+    val showList = expandProgress > 0f
 
     Surface(
         modifier = modifier
@@ -838,8 +850,8 @@ private fun QueueChip(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 收起态内容：标题 + 计数。
-            // FADE_MODE_IN：展开时它是「出场」内容，progress 一离开 0 就不再组合；
-            // 收起时它是「进场」内容，alpha = 1 − progress 淡入。
+            // 展开时留在组合里淡出（alpha = 1 − progress），收起时淡入；
+            // progress 到 1 才撤掉 —— 提前撤掉就是「淡出还没结束就被抽走」的瞬跳。
             if (showCollapsed) {
                 Column(
                     modifier = Modifier
@@ -858,8 +870,11 @@ private fun QueueChip(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        // 宽度不够时省略号收尾：原来没写 overflow，
+                        // 单行文本被硬裁在卡片边上，看起来就是字被切掉半截。
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(ChatInputGeometry.QueueCardPadding / 2))
+                    Spacer(Modifier.height(ChatInputGeometry.QueueCardTitleGap))
                     Text(
                         text = stringResource(R.string.queue_count, count),
                         fontSize = ChatInputGeometry.QueueCardTitleSize,
@@ -870,7 +885,8 @@ private fun QueueChip(
                     )
                 }
             }
-            // 展开态内容：全量列表，alpha = 展开进度
+            // 展开态内容：全量列表，alpha = 展开进度；
+            // progress 回到 0 才撤掉，收起尾段能看见它淡出，而不是凭空消失。
             if (showList) {
                 LazyColumn(
                     modifier = Modifier
@@ -906,7 +922,7 @@ private fun QueueChip(
  * - 宽：从 FAB 边长插值到浮窗宽度；
  * - 高：从 FAB 边长插值到 `minOf(FloatingCardMaxHeight, availableHeight)`；
  * - 圆角：从 `MoreToolsFabSize.radius` 插值到 28dp；
- * - 内容：图标 ↔ 列表，按 FADE_MODE_IN 只淡入进场内容。
+ * - 内容：图标 ↔ 列表，过渡期间两侧同时在场，alpha 交叉淡入淡出。
  *
  * 不存在第二个对象，因此不会出现「两层叠着」。
  */
@@ -972,11 +988,12 @@ private fun MoreToolsFab(
             shadowElevation = elevation,
         ) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                // FADE_MODE_IN：只画进场那一层。
-                // 展开时进场的是列表（alpha = progress），收起时进场的是图标（alpha = 1 − progress），
-                // 出场那一层在 progress 离开起点后立刻不组合 ——
-                // 原来用互补 alpha 交叉淡出，两层会同时半透明叠着。
-                if (!expanded || expandProgress <= 0f) {
+                // 过渡期间图标与列表都留在组合里，靠 alpha 交叉淡入淡出：
+                // 图标 alpha = 1 − progress，列表 alpha = progress。
+                // 之前 progress 一离开起点就把另一侧撤掉，结果是「一侧在淡入、另一侧已经消失」，
+                // 看上去就是瞬跳；现在只在 progress 落到端点才撤掉看不见的那一侧，
+                // 不留全透明却还占位 / 可点的节点。
+                if (expandProgress < 1f) {
                     Icon(
                         imageVector = Icons.Rounded.Handyman,
                         contentDescription = stringResource(R.string.more_tools),
@@ -986,7 +1003,7 @@ private fun MoreToolsFab(
                             .graphicsLayer { this.alpha = 1f - expandProgress },
                     )
                 }
-                if (expanded && expandProgress > 0f) {
+                if (expandProgress > 0f) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1055,10 +1072,14 @@ private fun QueueTab(
     val alpha = if (started) appear else 0f
     if (alpha <= 0f && !visible) return
 
+    // 右侧并着两个动作按钮（98dp）加它们左侧的 8dp 间距，这段要从文字宽度里扣掉。
+    // 扣减交给纯函数统一做并夹到 0：之前在调用点外面又减了一次，
+    // 窄卡片时会算出负数，widthIn(max = 负数) 被 Compose 夹成 0，文字一个字都不画。
     val textMaxWidth = drawerTabTextMaxWidth(
         cardWidth = cardWidth,
         hasIcon = false,
-    ) - ChatInputGeometry.QueueActionBlockWidth - ChatInputGeometry.DrawerTabIconGap
+        endReserve = ChatInputGeometry.QueueActionBlockWidth + ChatInputGeometry.DrawerTabIconGap,
+    )
 
     Row(
         modifier = modifier
@@ -1097,6 +1118,9 @@ private fun QueueTab(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    // 宽度不够时省略号收尾：原来没写 overflow，
+                    // 单行文本被硬裁在动作按钮边上，看起来就是字被切掉半截。
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(ChatInputGeometry.DrawerTabSubtitleGap))

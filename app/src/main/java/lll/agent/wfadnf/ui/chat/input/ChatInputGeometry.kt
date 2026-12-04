@@ -41,7 +41,12 @@ internal object ChatInputGeometry {
     /** 描边粗细，向外画（不占内边距）。 */
     val CardStrokeWidth: Dp = 2.dp
 
-    /** 收起态卡片高度：圆角直径，也是「内边距 × 2 + 按钮」。 */
+    /**
+     * 收起态卡片高度：圆角直径，也是「内边距 × 2 + 按钮」。
+     *
+     * 仅供测试与推导校验，不参与运行时测量：运行时的高度由
+     * [ButtonSize] / [CardEdgePadding] 现算。
+     */
     val CollapsedCardHeight: Dp = CardRadius * 2
 
     // ── 按钮 ──────────────────────────────────────────────────────
@@ -63,6 +68,15 @@ internal object ChatInputGeometry {
 
     /** 模型 chip 展开后，文字右侧到按钮边缘的距离。 */
     val ModelChipTextEndInset: Dp = 8.dp
+
+    /**
+     * 模型 chip 展开后，文字区至少要有的宽度。
+     *
+     * 低于它就不展开：12sp 下 32dp 约两个半全角字，再窄就只剩省略号，
+     * 看起来像渲染坏了。调用方（[modelChipMaxWidth]）在这种情况下返回
+     * [ButtonSize]，chip 保持一颗圆 —— 圆本身还点得动，模型入口不会消失。
+     */
+    val ModelChipMinLabelWidth: Dp = 32.dp
 
     /** 按下时图标的缩放比例。 */
     const val PressIconScale = 0.92f
@@ -111,6 +125,20 @@ internal object ChatInputGeometry {
 
     /** 收起态输入框与左右按钮组各留的边距。 */
     val FieldCollapsedGap: Dp = 4.dp
+
+    /**
+     * 输入框左右边距开始向展开态收拢的 morph 阈值。
+     *
+     * 文字带与按钮带要到 morph ≥ 0.6 才垂直分离（算式写在 `ChatInputBar` 的
+     * `LeftButtonGroup` 那里）。在那之前输入框的左沿不能往左走：收起态那颗 48dp 的
+     * chip 圆正压在文字带的高度上，文字左沿一往左走就会钻到圆的底下被盖住
+     * （实测窗口约 90ms、最多盖住 48dp）。
+     *
+     * 所以水平滑动整体推迟到这个阈值之后；此前输入框保持收起态的左右边距。
+     * 收起方向同理：morph 掉回 0.6 以下时文字已经回到收起态的边距，
+     * 圆再压上来也碰不到字。
+     */
+    val FieldSlideStart: Float = 0.6f
 
     /**
      * 输入文字字号与行高：M3 bodyLarge（16sp / 24sp）。
@@ -211,8 +239,20 @@ internal object ChatInputGeometry {
     /** 标题底边与输入栏卡片顶边之间的距离。 */
     val EditHeaderGapToCard: Dp = 16.dp
 
-    /** 「编辑中」抽屉在卡片上方露出的高度。 */
-    val EditDrawerReveal: Dp = EditHeaderInset + EditHeaderHeight + EditHeaderGapToCard
+    /**
+     * 按字号求「编辑中」抽屉露出高度。
+     *
+     * 标题行高按 fontScale 放大（20sp 行高 = 20dp × fontScale），
+     * 再叠上标题距顶边与标题底边到卡片的间距；
+     * 字号小于 1 时不低于设计值。
+     *
+     * 纯函数：字号由调用点从 `LocalDensity` 读，这里不碰组合，
+     * 几何层保持「只有常量与纯函数」。
+     */
+    fun editDrawerReveal(fontScale: Float): Dp {
+        val titleHeight = maxOf(EditHeaderHeight, EditHeaderHeight * fontScale)
+        return EditHeaderInset + titleHeight + EditHeaderGapToCard
+    }
 
     // ── 上下文预警（附属区，与输入栏基准无关）────────────────────
 
@@ -267,6 +307,20 @@ internal object ChatInputGeometry {
     val QueueCardTitleSize: TextUnit = 12.sp
     val QueueCardTitleLineHeight: TextUnit = 16.sp
     val QueueCardTitleHeight: Dp = 16.dp
+
+    /** 标题与计数之间的间距。 */
+    val QueueCardTitleGap: Dp = 4.dp
+
+    /**
+     * 收起态装下「标题 + 计数」两行所需的最小高度。
+     *
+     * 上下内边距 + 标题行高 + 间距 + 计数行高。
+     * 卡片比它矮时，收起态那根 Column（开了 clipToBounds）会把计数那行裁掉：
+     * 高度只有 40dp 时内容区剩 24dp，标题吃掉 16、间距吃掉 4，
+     * 计数行只剩 4dp，放大字号时整行都看不见。
+     */
+    val QueueCardContentMinHeight: Dp =
+        QueueCardPadding * 2 + QueueCardTitleHeight * 2 + QueueCardTitleGap
 
     /** 队列消息与更多工具 FAB 之间的边距。 */
     val QueueCardGapToFab: Dp = 8.dp

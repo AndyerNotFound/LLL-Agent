@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -321,17 +322,27 @@ fun ChatInputBar(
         label = "fieldHeight",
     )
 
-    val leftGroupCollapsed =
-        ChatInputGeometry.ButtonSize * 2 + ChatInputGeometry.ButtonGap
+    // 模型 chip 的最大宽度要先算出来：左边留多少位取决于 chip 在不在，
+    // 而「在不在」正是由这个宽度定的（0dp = 放不下，整颗不组合）。
+    val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
+
+    // 左边只按**真的画出来的东西**留位：更多按钮 + 组内间距，
+    // chip 放不下时它整颗不画，就不能替它留一格 48dp ——
+    // 否则收起态的 placeholder 凭空少 48dp，窄屏上直接被硬切。
+    val leftGroupCollapsed = ChatInputGeometry.ButtonSize + ChatInputGeometry.ButtonGap +
+        if (chipMaxWidth > 0.dp) ChatInputGeometry.ButtonSize else 0.dp
+    // 水平滑动整体推迟到文字带与按钮带垂直分离之后（见 fieldSlideProgress）：
+    // 之前输入框保持收起态的左右边距，文字不会钻到 chip 圆 / 右组按钮的底下。
+    val fieldSlide = fieldSlideProgress(morph)
     val fieldStart = lerp(
         ChatInputGeometry.CardEdgePadding + leftGroupCollapsed + ChatInputGeometry.FieldCollapsedGap,
         ChatInputGeometry.FieldExpandedStart,
-        morph,
+        fieldSlide,
     )
     val fieldEnd = lerp(
         ChatInputGeometry.CardEdgePadding + rightWidth + ChatInputGeometry.FieldCollapsedGap,
         ChatInputGeometry.FieldExpandedEndTotal,
-        morph,
+        fieldSlide,
     )
 
     // ── 卡片高度 ─────────────────────────────────────────────────
@@ -349,16 +360,19 @@ fun ChatInputBar(
         ceiling = drawerTopLimit(statusBarHeight),
     )
     // 抽屉实际露出高度：编辑中恒为一条标题的高度，普通抽屉受可用空间限制。
+    // 编辑中那条要跟着字号长（标题行高是 sp），所以把当前字号传进去；
+    // 行为层保持纯函数，字号在调用点读。
     val drawerRevealHeight = drawerReveal(
         availableAboveCard = availableAboveCard,
         editing = displayDrawer == DrawerSource.Editing,
+        fontScale = density.fontScale,
     )
     // 卡片栈（含抽屉）的占用高度：抽屉关闭时只占卡片高，打开时露出 reveal。
     // 抽屉本体用固定全展开高度 + translationY 滑动，外层 Box 用这个高度裁剪。
     val drawerStack = drawerStackHeight(cardHeight, drawerRevealHeight, drawerProgress)
 
     // ── 模型 chip ────────────────────────────────────────────────
-    val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
+    // chipMaxWidth 在上面算好了（左边留位要用它）
     val modelLabel = buildString {
         state.thinkingLabel?.let { append(it).append(" · ") }
         append(state.modelName.orEmpty())
@@ -537,6 +551,9 @@ fun ChatInputBar(
                                     style = inputTextStyle(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    // 不给 overflow 就是 Clip：收起态可用宽度装不下整句时，
+                                    // 字形会被硬切一半（不是省略号），看着像渲染坏了。
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                         )
@@ -560,7 +577,24 @@ fun ChatInputBar(
                 ) {
                     LeftButtonGroup(
                         modelLabel = modelLabel,
-                        modelExpanded = expandedLayout,
+                        // chip 等卡片长高之后再展开。
+                        //
+                        // 按钮行画在卡片**上层**，chip 一展开就横向伸到输入文字
+                        // 那一行，surfaceContainerHigh 的不透明底色会把第一行
+                        // 左端盖掉。
+                        //
+                        // 垂直方向（单行、fieldHeight = 48dp）：
+                        //   文字带 = [fieldTop + 12, fieldTop + 36]
+                        //     fieldTop = 8 + 4 · morph
+                        //     字形在 48dp 高的输入框里垂直居中：外层 Box 的
+                        //     TopStart 只把输入框本身顶到上沿，居中由 decorationBox
+                        //     的 CenterStart 决定。
+                        //   按钮带 = [cardHeight − 56, cardHeight − 8]
+                        //     cardHeight = 16 + 64 · morph + 48
+                        //   两带分开 ⇔ 44 + 4·morph ≤ 8 + 64·morph ⇔ morph ≥ 0.6
+                        // 取 0.8 作阈值：此时文字带已高出按钮带 12dp，
+                        // chip 再怎么往右长也碰不到字。
+                        modelExpanded = expandedLayout && morph > 0.8f,
                         modelMaxWidth = chipMaxWidth,
                         moreToggled = sheetKind == SheetKind.More,
                         onMoreClick = {

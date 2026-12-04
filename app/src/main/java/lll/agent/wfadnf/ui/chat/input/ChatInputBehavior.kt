@@ -144,16 +144,36 @@ internal fun rightGroupWidth(reveal: RightGroupReveal): Dp {
 }
 
 /**
+ * 输入框左右边距向展开态收拢的进度：整体推迟到 [ChatInputGeometry.FieldSlideStart] 之后。
+ *
+ * 文字带与按钮带要到 morph ≥ 0.6 才垂直分离（算式在 `ChatInputBar` 的 `LeftButtonGroup` 处）。
+ * 在那之前输入框左沿不能往左走 —— 收起态那颗 48dp 的 chip 圆正压在文字带的高度上，
+ * 文字左沿一往左走就钻到圆的底下被盖住（实测约 90ms、最多 48dp）。
+ *
+ * 纯函数，夹到 0..1；morph 为 NaN 时当 0（与其它进度函数一致）。
+ */
+internal fun fieldSlideProgress(morph: Float): Float {
+    val start = ChatInputGeometry.FieldSlideStart
+    return progress01((morph - start) / (1f - start))
+}
+
+/**
  * 模型 chip 展开后的最大宽度。
  *
  * 左组是「更多 + 模型 chip」，右组是若干按钮；chip 展开到距右组左边缘
  * 一个 [ChatInputGeometry.ButtonGap] 处停下，右组变宽（录音、插话、发送出现）时
  * chip 实时收窄，永不重叠。
  *
- * 放不下时返回 **0dp**，调用方据此把 chip 隐藏掉。
- * 这里以前是 `coerceAtLeast(ButtonSize)`：窄窗口下剩余宽度算出来是负数
- * （例：80dp 卡宽 + 4 颗按钮 → −90.24dp），被抬成 30.72dp 后 chip 反而比可用空间还宽，
- * 压到右组上。0dp 才是「没地方」的正确答案。
+ * 三档返回值：
+ * - **0dp**：连一颗圆都放不下，调用方据此把 chip 隐藏掉。
+ *   这里以前是 `coerceAtLeast(ButtonSize)`：窄窗口下剩余宽度算出来是负数
+ *   （例：80dp 卡宽 + 4 颗按钮 → −90.24dp），被抬成 30.72dp 后 chip 反而比可用空间还宽，
+ *   压到右组上。0dp 才是「没地方」的正确答案。
+ * - **[ChatInputGeometry.ButtonSize]**：放得下圆、但展开后文字区不足
+ *   [ChatInputGeometry.ModelChipMinLabelWidth]。保持圆形 —— 之前只有 0 / 可用宽度两档，
+ *   窄窗口下模型入口会整颗消失，而右组最宽（正在跑 + 录音 + 排队）的时候
+ *   恰恰最想看模型名。
+ * - **可用宽度**：正常展开。
  *
  * @param cardWidth 卡片外宽（已扣屏幕边距）。
  * @param rightWidth 右组当前实际宽度。
@@ -163,8 +183,19 @@ internal fun modelChipMaxWidth(cardWidth: Dp, rightWidth: Dp): Dp {
     val leftFixed = ChatInputGeometry.ButtonSize + ChatInputGeometry.ButtonGap
     val reserved = leftFixed + ChatInputGeometry.ButtonGap + rightWidth
     val available = inner - reserved
-    // 连一颗按钮（chip 收起态就是一颗圆）都放不下时按「没地方」处理。
-    return if (available >= ChatInputGeometry.ButtonSize) available else 0.dp
+    // 展开后文字区至少要有这么宽，否则只是一条「两个 dp 文字 + 省略号」的缝。
+    val minLabeled = ChatInputGeometry.ButtonSize +
+        ChatInputGeometry.ModelChipTextEndInset +
+        ChatInputGeometry.ModelChipMinLabelWidth
+    return when {
+        // 连一颗按钮（chip 收起态就是一颗圆）都放不下时按「没地方」处理。
+        available < ChatInputGeometry.ButtonSize -> 0.dp
+        // 放得下圆、但展开后文字不够宽：保持圆形。
+        // 返回 ButtonSize 而不是 0 —— 之前二值化，窄窗口下模型入口会整颗消失，
+        // 而「正在跑、最想看模型名」的时候恰好就是右组最宽的时候。
+        available < minLabeled -> ChatInputGeometry.ButtonSize
+        else -> available
+    }
 }
 
 /**
@@ -239,12 +270,21 @@ internal fun drawerAvailableAboveCard(
 /**
  * 抽屉露在卡片上方的高度。
  *
- * 编辑中恒为 [ChatInputGeometry.EditDrawerReveal]（只露一条标题，与屏幕高低无关）；
- * 普通抽屉取可用空间与 [ChatInputGeometry.DrawerMaxReveal] 的较小值。
+ * 编辑中恒为一条标题的高度（[ChatInputGeometry.editDrawerReveal]，随字号走：
+ * 标题行高会变大，露出的高度必须跟着长，否则标题底边会被后画的卡片盖住），
+ * 与屏幕高低无关；普通抽屉取可用空间与 [ChatInputGeometry.DrawerMaxReveal] 的较小值。
+ *
+ * [fontScale] 由调用点从 `LocalDensity.current.fontScale` 读进来 —— 这一层保持纯函数，
+ * 不为了取字号把行为层变回 @Composable（上一轮刚把这里纯函数化，
+ * 单测也不用起组合）。默认 1f 就是设计值。
  */
-internal fun drawerReveal(availableAboveCard: Dp, editing: Boolean): Dp =
+internal fun drawerReveal(
+    availableAboveCard: Dp,
+    editing: Boolean,
+    fontScale: Float = 1f,
+): Dp =
     if (editing) {
-        ChatInputGeometry.EditDrawerReveal
+        ChatInputGeometry.editDrawerReveal(fontScale)
     } else {
         minOf(availableAboveCard.coerceAtLeast(0.dp), ChatInputGeometry.DrawerMaxReveal)
     }
@@ -308,16 +348,29 @@ internal fun stickyDrawerSource(
  *
  * 主副标题共用一条右边界：按钮右边缘再向左 16dp。
  * 有图标时再扣掉图标与它右侧的 8dp。
+ *
+ * [endReserve] 是文字右侧额外被占掉的宽度（队列行右侧并着两个动作按钮）。
+ * 扣减统一放在函数里做并夹到 0：调用方在外面再减一次会算出负数，
+ * widthIn(max = 负数) 被 Compose 夹成 0，文字一个字都不画。
+ *
+ * 左边距取 [ChatInputGeometry.DrawerTabTitleTop]（16dp，选项卡真实的左内边距），
+ * 之前用 [ChatInputGeometry.DrawerPadding]（8dp），上限会算宽 8dp。
  */
-internal fun drawerTabTextMaxWidth(cardWidth: Dp, hasIcon: Boolean): Dp {
+internal fun drawerTabTextMaxWidth(
+    cardWidth: Dp,
+    hasIcon: Boolean,
+    endReserve: Dp = 0.dp,
+): Dp {
     val inner = cardWidth - ChatInputGeometry.DrawerPadding * 2
-    val left = ChatInputGeometry.DrawerPadding +
+    val left = ChatInputGeometry.DrawerTabTitleTop +
         if (hasIcon) {
             ChatInputGeometry.DrawerTabIconSize + ChatInputGeometry.DrawerTabIconGap
         } else {
             0.dp
         }
-    return (inner - left - ChatInputGeometry.DrawerTabTextEndInset).coerceAtLeast(0.dp)
+    return (
+        inner - left - ChatInputGeometry.DrawerTabTextEndInset - endReserve
+        ).coerceAtLeast(0.dp)
 }
 
 // ── 触发词（带光标）──────────────────────────────────────────────

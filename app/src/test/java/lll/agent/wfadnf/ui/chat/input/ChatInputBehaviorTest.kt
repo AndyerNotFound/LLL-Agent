@@ -195,6 +195,23 @@ class ChatInputBehaviorTest {
     }
 
     @Test
+    fun `chip stays a circle when the label would only be a sliver`() {
+        // 放得下一颗圆、但展开后文字区不足 ModelChipMinLabelWidth：
+        // 保持圆形，不展开成「两个 dp 文字 + 省略号」的一条缝。
+        val rightWidth = btn * 4 + gap * 3
+        val sliver = btn + ChatInputGeometry.ModelChipTextEndInset +
+            ChatInputGeometry.ModelChipMinLabelWidth / 2
+        val cardWidth = edge * 2 + (btn + gap) + gap + rightWidth + sliver
+        assertDp(btn, modelChipMaxWidth(cardWidth, rightWidth))
+        // 再宽出一个最小文字区，就正常展开
+        val roomy = cardWidth + ChatInputGeometry.ModelChipMinLabelWidth
+        assertTrue(
+            "宽出最小文字区后仍然没展开：${modelChipMaxWidth(roomy, rightWidth)}",
+            modelChipMaxWidth(roomy, rightWidth) > btn,
+        )
+    }
+
+    @Test
     fun `model chip gives up only when a collapsed chip would overflow`() {
         // 边界性质：相邻两档卡宽里，前者的 chip 为 0 时后者必然放得下（宽度是连续的）
         val rightWidth = btn * 4 + gap * 3
@@ -325,12 +342,18 @@ class ChatInputBehaviorTest {
     fun `editing drawer always reveals just its header`() {
         // 编辑中与屏幕高低无关：空间再大也只露一条标题
         assertDp(
-            ChatInputGeometry.EditDrawerReveal,
+            ChatInputGeometry.editDrawerReveal(fontScale = 1f),
             drawerReveal(availableAboveCard = 2000.dp, editing = true),
         )
         assertDp(
-            ChatInputGeometry.EditDrawerReveal,
+            ChatInputGeometry.editDrawerReveal(fontScale = 1f),
             drawerReveal(availableAboveCard = 0.dp, editing = true),
+        )
+        // 字号放大时露出高度必须跟着长：1.5× 标题行高 30dp → 16 + 30 + 16 = 62dp。
+        // 写死 52dp 时标题底边会被后画的输入栏卡片盖住。
+        assertDp(
+            62.dp,
+            drawerReveal(availableAboveCard = 2000.dp, editing = true, fontScale = 1.5f),
         )
     }
 

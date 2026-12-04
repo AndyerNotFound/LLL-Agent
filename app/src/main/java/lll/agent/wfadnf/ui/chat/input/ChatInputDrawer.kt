@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -167,7 +168,9 @@ private fun EditHeader(onClose: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ChatInputGeometry.EditDrawerReveal),
+            // 露出高度跟着字号走：写死 52dp 时，放大字号会把标题挤到抽屉外，
+            // 底边被后画的输入栏卡片盖住。与行为层的 drawerReveal 用同一个纯函数。
+            .height(ChatInputGeometry.editDrawerReveal(LocalDensity.current.fontScale)),
     ) {
         Text(
             text = stringResource(R.string.editing_title),

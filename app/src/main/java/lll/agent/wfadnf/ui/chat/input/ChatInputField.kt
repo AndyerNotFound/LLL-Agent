@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
@@ -87,6 +88,9 @@ internal fun ChatInputTextField(
             style = textStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            // 默认实现同样要省略号：不写 overflow 就是 Clip，
+            // 宽度不够时字形被硬切，看起来像渲染坏了。
+            overflow = TextOverflow.Ellipsis,
         )
     }
 
