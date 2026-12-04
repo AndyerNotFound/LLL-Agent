@@ -7,6 +7,25 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("io.gitlab.arturbosch.detekt")
+}
+
+// ---------------------------------------------------------------------------
+// detekt 只开「抓死代码」那五条规则（未使用的 import / 形参 / 私有类 / 私有函数 /
+// 私有属性），配置见 config/detekt/detekt.yml。重构前那批「只被测试调用」的函数、
+// 零引用的 84 行文件、8 个未使用 import 全是靠人眼发现的，静态分析能在 CI 里挡住。
+//
+// 不 buildUponDefaultConfig：命名 / 格式 / 复杂度那些规则一次会冒出上百条与本次
+// 重构无关的噪音，混在一起就没人看了。代价是配置必须写全 —— detekt 对配置里
+// 没提到的规则视为**激活**，只写那五条等于把两百多条规则全打开。
+//
+// 这五条都不需要类型解析，所以跑的是不带 classpath 的 :app:detekt（见 ci.yml），
+// 不依赖编译产物，几秒钟出结果。
+// ---------------------------------------------------------------------------
+detekt {
+    buildUponDefaultConfig = false
+    config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
+    source.setFrom(files("src/main/java", "src/test/java"))
 }
 
 // ---------------------------------------------------------------------------

@@ -99,3 +99,27 @@ jobs:
             echo "=== $f ==="
             sed -n '/<failure/,/<\/failure>/p' "$f" | head -40
           done
+
+  static-analysis:
+    name: "detekt（死代码 / 未使用 import）"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 单独一个 job：detekt 挂了不会盖住测试的失败原因，两边同时红也分得开。
+      # 跑的是不带 classpath 的 :app:detekt —— 开的那五条规则都不需要类型解析，
+      # 所以不依赖编译产物，几秒钟出结果。
+      - name: Run detekt
+        run: ./gradlew --no-daemon :app:detekt
