@@ -20,7 +20,6 @@ import lll.agent.wfadnf.ui.theme.LllAgentTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,10 +33,15 @@ import org.robolectric.annotation.GraphicsMode
  *
  * ## 时钟
  *
- * 一律 `autoAdvance = false` + 手动 [settle]。原先 `autoAdvance` 是默认的 true，
- * `waitForIdle()` 会自己推进时钟，于是用例里那句 `advanceTimeBy(600)` 什么也没
- * 控制住（600 也不是任何一档的时长），而预警条的无限波浪动画又在旁边一直跑，
- * 「等到不动为止」这件事根本不存在。
+ * 默认保持 `autoAdvance = true`：官方在 autoAdvance 为 true 时会**主动 cancel 无限动画**
+ * （`InfiniteAnimationPolicy` 抛 `CancellationException`），并且 `waitForIdle()` 会自己
+ * 推进时钟直到 idle。原先那句 `advanceTimeBy(600)` 在这个模式下其实什么也没控制住
+ * （600 也不是任何一档的时长），但它至少不会把用例挂住。
+ *
+ * 全局关掉 autoAdvance 是错的：动画会真的挂起等帧，而 Robolectric 的 idling 策略把
+ * 「有待帧」算作 busy，超时后抛 `AppNotIdleException` —— 24 个用例里只要有几个在动画
+ * 未完成时断言，就是每个 26 秒。所以只有需要观察「动画播到一半」的那一个用例才局部
+ * 关掉它，而且用**回调断言**（节点断言会等 idle，等不到就超时）。
  *
  * ## 断言的是性质，不是实现
  *
@@ -50,11 +54,6 @@ import org.robolectric.annotation.GraphicsMode
 class ChatInputBarUiTest {
     @get:Rule
     val composeRule = createComposeRule()
-
-    @Before
-    fun takeOverTheClock() {
-        composeRule.mainClock.autoAdvance = false
-    }
 
     /** 推进到 CONTAINER 级动画（形态变换、抽屉、浮窗、面板）全部结束。 */
     private fun settle(extraMillis: Long = 0) {
@@ -84,6 +83,7 @@ class ChatInputBarUiTest {
         warningVisible: Boolean = false,
         warningProgress: Float = 0.5f,
         moreSheetSections: List<SheetSection> = emptyList(),
+        onSheetSelect: (SheetOption) -> Unit = {},
     ) {
         var text by remember { mutableStateOf(initial) }
         var recording by remember { mutableStateOf(false) }
@@ -123,6 +123,7 @@ class ChatInputBarUiTest {
                     recording = false
                     onStopRecording()
                 },
+                onSheetSelect = onSheetSelect,
             ),
         )
     }
@@ -415,21 +416,34 @@ class ChatInputBarUiTest {
                 ),
             ),
         )
+        var selected: SheetOption? = null
         composeRule.setContent {
-            LllAgentTheme { Host(initial = "x", moreSheetSections = sections) }
+            LllAgentTheme {
+                Host(
+                    initial = "x",
+                    moreSheetSections = sections,
+                    onSheetSelect = { selected = it },
+                )
+            }
         }
         composeRule.onNodeWithTag(ChatInputTags.MORE).performClick()
         settle()
         // 面板是 Dialog（独立 root），用 unmerged tree 找更稳
         composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true).assertExists()
 
+        // 要观察「退场播到一半」，所以局部关掉 autoAdvance。
+        // 动画进行中**不能做节点断言**（assertExists 会等 idle，而 pending 的帧
+        // 在 Robolectric 的 idling 策略里算 busy，等不到就是 26 秒超时），
+        // 所以改用回调断言：onSelect 是退场动画播完才触发的。
+        // performClick 只在注入前等一次 idle，注入后不等，所以这里能安全读到「还没触发」。
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithTag(ChatInputTags.sheetItem("clear"), useUnmergedTree = true)
             .performClick()
-        composeRule.waitForIdle()
-        // 退场动画期间面板必须还在组合里 —— 旧实现在这里会硬切消失
-        composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true).assertExists()
+        assertNull("退场动画还没播完，onSelect 不该已经触发", selected)
 
+        composeRule.mainClock.autoAdvance = true
         settle()
+        assertEquals("clear", selected?.id)
         composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true)
             .assertDoesNotExist()
     }
