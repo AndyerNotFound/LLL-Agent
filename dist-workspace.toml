@@ -1,0 +1,28 @@
+# CLI releases are independent of the Android APK canary channel.
+[workspace]
+members = ["cargo:crates/lll-agent-cli"]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = ["github"]
+# We own orchestration so that Android NDK builds and installer fault tests gate
+# the same release. dist still owns desktop archive/MSI generation.
+# MSI differs deliberately: non-admin per-user install with HKCU ownership.
+allow-dirty = ["ci", "msi"]
+installers = ["msi"]
+targets = [
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+]
+unix-archive = ".tar.gz"
+windows-archive = ".zip"
+checksum = "sha256"
+auto-includes = false
+include = ["LICENSE"]
+source-tarball = false
+precise-builds = true
+msvc-crt-static = true
+tag-namespace = "cli"

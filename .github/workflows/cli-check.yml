@@ -1,0 +1,38 @@
+name: Rust CLI checks
+
+on:
+  push:
+    branches: [main, core/agent-loop]
+    paths: ['crates/**', '.github/workflows/cli-check.yml']
+  pull_request:
+    paths: ['crates/**', '.github/workflows/cli-check.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/lll-agent-cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+      - name: Formatting
+        run: cargo +1.97.1 fmt --all -- --check
+      - name: Type check
+        run: cargo +1.97.1 check --locked --all-targets
+      - name: Lint
+        run: cargo +1.97.1 clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo +1.97.1 test --locked
