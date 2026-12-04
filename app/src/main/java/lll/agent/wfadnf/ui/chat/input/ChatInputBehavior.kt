@@ -146,9 +146,9 @@ internal fun rightGroupWidth(reveal: RightGroupReveal): Dp {
 /**
  * 输入框左右边距向展开态收拢的进度：整体推迟到 [ChatInputGeometry.FieldSlideStart] 之后。
  *
- * 文字带与按钮带要到 morph ≥ 0.6 才垂直分离（算式在 `ChatInputBar` 的 `LeftButtonGroup` 处）。
- * 在那之前输入框左沿不能往左走 —— 收起态那颗 48dp 的 chip 圆正压在文字带的高度上，
- * 文字左沿一往左走就钻到圆的底下被盖住（实测约 90ms、最多 48dp）。
+ * 文字带与按钮带要到 morph ≥ 0.615 才垂直分离（算式在 `ChatInputBar` 的 `LeftButtonGroup` 处）。
+ * 在那之前输入框左沿不能往左走 —— 收起态那颗 40dp 的 chip 圆正压在文字带的高度上，
+ * 文字左沿一往左走就钻到圆的底下被盖住（实测约 90ms、最多 40dp）。
  *
  * 纯函数，夹到 0..1；morph 为 NaN 时当 0（与其它进度函数一致）。
  */

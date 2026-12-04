@@ -221,13 +221,13 @@ class ChatInputBarUiTest {
     // ── 触控目标 ──────────────────────────────────────────────────
 
     @Test
-    fun sendButtonMeetsTheMaterialTouchTarget() {
+    fun sendButtonMeetsTheCompactTouchTarget() {
         composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
         settle()
         val bounds = composeRule.onNodeWithTag(ChatInputTags.SEND).getUnclippedBoundsInRoot()
         assertTrue(
-            "发送按钮 ${bounds.width.value}×${bounds.height.value}dp 低于 48dp 触控下限",
-            bounds.width.value >= 48f && bounds.height.value >= 48f,
+            "发送按钮 ${bounds.width.value}×${bounds.height.value}dp 低于 40dp 紧凑档触控目标",
+            bounds.width.value >= 40f && bounds.height.value >= 40f,
         )
     }
 
@@ -236,7 +236,8 @@ class ChatInputBarUiTest {
         composeRule.setContent { LllAgentTheme { Host(initial = "x", editing = true) } }
         settle()
         val bounds = composeRule.onNodeWithTag(ChatInputTags.EDIT_CLOSE).getUnclippedBoundsInRoot()
-        // 图标本身只有 20dp，命中区必须撑到 48dp：它是退出编辑的唯一入口
+        // 图标本身只有 20dp，命中区撑到 48dp：编辑关闭钮是写死的 48dp（不跟 ButtonSize 缩），
+        // 它是退出编辑的唯一入口，触控下限这一档保留
         assertTrue(
             "编辑中关闭钮命中区 ${bounds.width.value}×${bounds.height.value}dp 低于 48dp",
             bounds.width.value >= 48f && bounds.height.value >= 48f,

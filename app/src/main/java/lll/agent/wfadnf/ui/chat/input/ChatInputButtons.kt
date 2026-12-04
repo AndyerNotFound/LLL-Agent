@@ -59,7 +59,7 @@ internal fun standardButtonColor(): Color = MaterialTheme.colorScheme.surfaceCon
 /**
  * 拼接形状。
  *
- * [outerStart] / [outerEnd] 为 1 时该端用外缘圆角（32 − 8 = 24dp），
+ * [outerStart] / [outerEnd] 为 1 时该端用外缘圆角（24 − 4 = 20dp），
  * 为 0 时用内缘圆角（4dp）。用连续系数而不是枚举，
  * 组尾转移时圆角才能插值，不会在某一帧硬跳。
  *
@@ -97,7 +97,8 @@ internal fun SegmentGapSpacer(reveal: Float) {
 }
 
 /**
- * 48dp 图标按钮（[ChatInputGeometry.ButtonSize]，正好是 M3 触控下限）。
+ * 40dp 图标按钮（[ChatInputGeometry.ButtonSize]，M3 small FAB 那一档，
+ * 比 48dp 触控下限小一档）。
  *
  * 交互态：
  * - [toggled]：容器混入主色，走 300ms 色彩渐变，不瞬间换色；
@@ -202,7 +203,7 @@ internal fun LeftButtonGroup(
         }
         Spacer(Modifier.width(ChatInputGeometry.ButtonGap))
         // 放不下就整个不组合：chip 宽度收到 0 时若仍然组合，
-        // 它会动画到 0 宽，把 48dp 的 logo 位压扁。
+        // 它会动画到 0 宽，把 40dp 的 logo 位压扁。
         if (modelMaxWidth > 0.dp) {
             ModelChipButton(
                 label = modelLabel,
@@ -220,7 +221,8 @@ internal fun LeftButtonGroup(
 /**
  * 模型选择按钮。
  *
- * 收起：一颗 48dp 的圆（[ChatInputGeometry.ButtonSize] 就是 48dp，M3 触控下限），
+ * 收起：一颗 40dp 的圆（[ChatInputGeometry.ButtonSize] 就是 40dp，M3 small FAB 那一档，
+ * 比 48dp 触控下限小一档），
  * 只显示模型 Logo。
  * 展开：Logo 位置不动，右侧以容器变换把「思考强度 + 模型名称」滚出来，
  * 最大宽度到右组左边缘前 2dp 处；右组变宽时实时收窄。
@@ -428,7 +430,7 @@ internal fun RightButtonGroup(
 }
 
 /**
- * 0dp ↔ 48dp 的进退场槽位。
+ * 0dp ↔ 40dp 的进退场槽位。
  *
  * 宽度直接由可见进度缩放，按钮本身等比缩小保持正圆，
  * 所以它是「从 0 长出来」而不是淡入淡出。间隔由 [SegmentGapSpacer] 同源驱动：

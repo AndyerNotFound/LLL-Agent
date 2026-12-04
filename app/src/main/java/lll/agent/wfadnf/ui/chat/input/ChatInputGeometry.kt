@@ -10,12 +10,16 @@ import androidx.compose.ui.unit.sp
  *
  * ## 基准
  * ```
- * 卡片圆角半径 32dp
- * 卡片内边距   8dp
- * 按钮边长     48dp  ← 半径 32 − 8 = 24，直径即 48（同心圆）
+ * 卡片圆角半径 24dp
+ * 卡片内边距   4dp
+ * 按钮边长     40dp  ← 半径 24 − 4 = 20，直径即 40（同心圆）
  * ```
  * 所有尺寸都直接用 dp 写在这个基准上，没有任何整体缩放系数：
  * 圆角、内边距、按钮之间靠同心圆推导维持比例，改基准只改这三处。
+ *
+ * 40dp 是 M3 small FAB / chip 那一档，比 48dp 触控下限小一档：这是「紧凑优先」的取舍，
+ * 视觉上明显比 48dp 的输入栏小一圈。要找回 48dp 命中区需要把视觉与命中区分开，
+ * 而拼接按钮的设计会让 48 命中区叠在 40 视觉上、相邻按钮之间豁大缝，得重新设计按钮布局。
  *
  * ## 文字
  * 字号与行高走 Material 3 字阶（bodyLarge 16/24、labelLarge 14/20、labelMedium 12/16），
@@ -33,10 +37,10 @@ internal object ChatInputGeometry {
     // ── 卡片 ──────────────────────────────────────────────────────
 
     /** 卡片圆角半径；收起态直径即收起态高度。 */
-    val CardRadius: Dp = 32.dp
+    val CardRadius: Dp = 24.dp
 
     /** 卡片内边距：边缘到内部组件（按钮）的距离。 */
-    val CardEdgePadding: Dp = 8.dp
+    val CardEdgePadding: Dp = 4.dp
 
     /** 描边粗细，向外画（不占内边距）。 */
     val CardStrokeWidth: Dp = 2.dp
@@ -51,7 +55,7 @@ internal object ChatInputGeometry {
 
     // ── 按钮 ──────────────────────────────────────────────────────
 
-    /** 按钮边长；同心圆推导：2 × (圆角半径 − 内边距) = 48dp，正好是触控下限。 */
+    /** 按钮边长；同心圆推导：2 × (圆角半径 − 内边距) = 40dp。 */
     val ButtonSize: Dp = (CardRadius - CardEdgePadding) * 2
 
     /** 按钮朝外那侧的圆角半径，与卡片同心。 */
@@ -129,21 +133,21 @@ internal object ChatInputGeometry {
     /**
      * 输入框左右边距开始向展开态收拢的 morph 阈值。
      *
-     * 文字带与按钮带要到 morph ≥ 0.6 才垂直分离（算式写在 `ChatInputBar` 的
-     * `LeftButtonGroup` 那里）。在那之前输入框的左沿不能往左走：收起态那颗 48dp 的
-     * chip 圆正压在文字带的高度上，文字左沿一往左走就会钻到圆的底下被盖住
-     * （实测窗口约 90ms、最多盖住 48dp）。
+     * 文字带与按钮带要到 morph ≥ 0.615 才垂直分离（算式写在 `ChatInputBar` 的
+     * `LeftButtonGroup` 那里），这里取 0.62 留一点余量。在那之前输入框的左沿不能
+     * 往左走：收起态那颗 40dp 的 chip 圆正压在文字带的高度上，文字左沿一往左走
+     * 就会钻到圆的底下被盖住。
      *
      * 所以水平滑动整体推迟到这个阈值之后；此前输入框保持收起态的左右边距。
-     * 收起方向同理：morph 掉回 0.6 以下时文字已经回到收起态的边距，
+     * 收起方向同理：morph 掉回 0.615 以下时文字已经回到收起态的边距，
      * 圆再压上来也碰不到字。
      */
-    val FieldSlideStart: Float = 0.6f
+    val FieldSlideStart: Float = 0.62f
 
     /**
      * 输入文字字号与行高：M3 bodyLarge（16sp / 24sp）。
      *
-     * 24sp 行高正好落在一颗按钮（48dp）里还能留出上下各 12dp。
+     * 24sp 行高正好落在一颗按钮（40dp）里还能留出上下各 8dp。
      */
     val FieldTextSize: TextUnit = 16.sp
     val FieldLineHeight: TextUnit = 24.sp

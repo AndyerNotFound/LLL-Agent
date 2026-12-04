@@ -327,8 +327,8 @@ fun ChatInputBar(
     val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
 
     // 左边只按**真的画出来的东西**留位：更多按钮 + 组内间距，
-    // chip 放不下时它整颗不画，就不能替它留一格 48dp ——
-    // 否则收起态的 placeholder 凭空少 48dp，窄屏上直接被硬切。
+    // chip 放不下时它整颗不画，就不能替它留一格 40dp ——
+    // 否则收起态的 placeholder 凭空少 40dp，窄屏上直接被硬切。
     val leftGroupCollapsed = ChatInputGeometry.ButtonSize + ChatInputGeometry.ButtonGap +
         if (chipMaxWidth > 0.dp) ChatInputGeometry.ButtonSize else 0.dp
     // 水平滑动整体推迟到文字带与按钮带垂直分离之后（见 fieldSlideProgress）：
@@ -583,17 +583,20 @@ fun ChatInputBar(
                         // 那一行，surfaceContainerHigh 的不透明底色会把第一行
                         // 左端盖掉。
                         //
-                        // 垂直方向（单行、fieldHeight = 48dp）：
-                        //   文字带 = [fieldTop + 12, fieldTop + 36]
-                        //     fieldTop = 8 + 4 · morph
-                        //     字形在 48dp 高的输入框里垂直居中：外层 Box 的
+                        // 垂直方向（单行、fieldHeight = 40dp）：
+                        //   文字带 = [fieldTop + 8, fieldTop + 32]
+                        //     fieldTop = 4 + 8 · morph
+                        //     字形在 40dp 高的输入框里垂直居中：外层 Box 的
                         //     TopStart 只把输入框本身顶到上沿，居中由 decorationBox
                         //     的 CenterStart 决定。
-                        //   按钮带 = [cardHeight − 56, cardHeight − 8]
-                        //     cardHeight = 16 + 64 · morph + 48
-                        //   两带分开 ⇔ 44 + 4·morph ≤ 8 + 64·morph ⇔ morph ≥ 0.6
-                        // 取 0.8 作阈值：此时文字带已高出按钮带 12dp，
+                        //   按钮带 = [cardHeight − 44, cardHeight − 4]
+                        //     cardHeight = 8 + 60 · morph + 40
+                        //   两带分开 ⇔ 36 + 8·morph ≤ 4 + 60·morph ⇔ morph ≥ 0.615
+                        // 取 0.8 作阈值：此时文字带已高出按钮带约 9.6dp
+                        // （文字带底 42.4dp、按钮带顶 52dp），
                         // chip 再怎么往右长也碰不到字。
+                        // 水平滑动同理：FieldSlideStart = 0.62 > 0.615，
+                        // 输入框左沿开始往左走时两带已经分开。
                         modelExpanded = expandedLayout && morph > 0.8f,
                         modelMaxWidth = chipMaxWidth,
                         moreToggled = sheetKind == SheetKind.More,

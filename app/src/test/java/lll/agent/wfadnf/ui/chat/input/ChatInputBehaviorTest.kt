@@ -315,7 +315,7 @@ class ChatInputBehaviorTest {
 
     @Test
     fun `available space above the card fills the rest of the screen`() {
-        val card = 64.dp
+        val card = 48.dp
         val available = drawerAvailableAboveCard(
             screenHeight = 891.dp,
             cardBottomFromScreen = 32.dp,

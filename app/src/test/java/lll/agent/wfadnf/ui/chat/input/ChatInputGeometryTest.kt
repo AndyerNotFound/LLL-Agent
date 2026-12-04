@@ -13,7 +13,7 @@ import org.junit.Test
  * 改定义的人会在同一个 commit 里把断言一起改掉，等于什么也锁不住。
  *
  * 所以这里只断言那些「换一种写法也必须成立」的性质：
- * 同心圆比例、触控下限、区块之间不重叠、时间刻度的先后顺序。
+ * 同心圆比例、触控目标、区块之间不重叠、时间刻度的先后顺序。
  */
 class ChatInputGeometryTest {
 
@@ -52,11 +52,13 @@ class ChatInputGeometryTest {
         )
     }
 
-    // ── 触控下限 ──────────────────────────────────────────────────
+    // ── 触控目标 ──────────────────────────────────────────────────
 
     @Test
-    fun `primary button meets the material touch target`() {
-        assertTrue(ChatInputGeometry.ButtonSize >= 48.dp)
+    fun `primary button keeps the compact touch target`() {
+        // 紧凑档：按钮的视觉与命中区同为 40dp（M3 small FAB / chip 那一档），
+        // 故意比 48dp 触控下限小一档，命中区不额外撑大。
+        assertTrue(ChatInputGeometry.ButtonSize >= 40.dp)
     }
 
     @Test
