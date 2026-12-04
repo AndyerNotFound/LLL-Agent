@@ -429,7 +429,6 @@ internal object ChatInputTags {
     const val MORE_TOOLS_FAB = "chat_more_tools_fab"
     const val EDIT_SHIELD = "chat_edit_shield"
     const val SHEET = "chat_sheet"
-    const val SHEET_SCRIM = "chat_sheet_scrim"
     const val SHEET_CLOSE = "chat_sheet_close"
 
     fun drawerTab(index: Int): String = "chat_drawer_tab_$index"
@@ -463,11 +462,9 @@ data class SheetSection(
     val options: List<SheetOption>,
 )
 
-/** 一套 Sheet 的几何规格。 */
+/** 一套 Sheet 的内容排版规格。形状统一走 [SheetShape]，这里不再管圆角。 */
 @Immutable
 internal data class SheetSpec(
-    val id: String,
-    val radius: Dp,
     val padding: Dp,
     val itemGap: Dp,
     val itemPadding: Dp,
@@ -481,10 +478,8 @@ internal data class SheetSpec(
     val sectionTitleGap: Dp,
 )
 
-/** 样式 A：底部面板，圆角 32dp。 */
+/** 样式 A：底部面板的内容排版。形状由 [SheetShape] 统一决定（官方 CornerExtraLargeTop）。 */
 internal val SheetStyleA = SheetSpec(
-    id = "A",
-    radius = ChatInputGeometry.CardRadius,
     padding = ChatInputGeometry.CardEdgePadding,
     itemGap = ChatInputGeometry.ButtonGap * 2,
     itemPadding = 10.dp,
@@ -497,9 +492,3 @@ internal val SheetStyleA = SheetSpec(
     sectionGap = 12.dp,
     sectionTitleGap = 4.dp,
 )
-
-/** 样式 B：`更多` 用，几何先与 A 一致。 */
-internal val SheetStyleB = SheetStyleA.copy(id = "B")
-
-/** 样式 C：`模型选择` 用，几何先与 A 一致。 */
-internal val SheetStyleC = SheetStyleA.copy(id = "C")

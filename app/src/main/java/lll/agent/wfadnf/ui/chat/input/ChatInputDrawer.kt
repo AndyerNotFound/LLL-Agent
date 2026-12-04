@@ -1,7 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -11,12 +10,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,9 +37,11 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
 /**
@@ -173,27 +177,28 @@ private fun EditHeader(onClose: () -> Unit) {
                     start = ChatInputGeometry.EditHeaderInset,
                     top = ChatInputGeometry.EditHeaderInset,
                 )
-                .height(ChatInputGeometry.EditHeaderHeight)
+                .heightIn(min = ChatInputGeometry.EditHeaderHeight)
                 .testTag(ChatInputTags.EDIT_HEADER),
             fontSize = ChatInputGeometry.EditHeaderTitleSize,
-            lineHeight = ChatInputGeometry.EditHeaderTitleSize,
+            lineHeight = ChatInputGeometry.EditHeaderLineHeight,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
         )
+        // 命中区撑到 48dp（M3 触控下限）：它是退出编辑的唯一入口，
+        // 之前可点区就是图标本身（13dp → 20dp），手指几乎点不中。
+        // padding 同时收 14dp，让图标中心仍落在原来的位置（16 + 10 = 26dp）。
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(
-                    end = ChatInputGeometry.EditHeaderInset,
-                    top = ChatInputGeometry.EditHeaderInset,
-                )
-                .size(ChatInputGeometry.EditHeaderHeight)
-                .clip(RoundedCornerShape(ChatInputGeometry.ButtonInnerRadius))
+                .padding(end = 2.dp, top = 2.dp)
+                .size(48.dp)
+                .clip(CircleShape)
                 .testTag(ChatInputTags.EDIT_CLOSE)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                    indication = ripple(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                    role = Role.Button,
                     onClick = onClose,
                 ),
             contentAlignment = Alignment.Center,
@@ -206,77 +211,6 @@ private fun EditHeader(onClose: () -> Unit) {
             )
         }
     }
-}
-
-/**
- * 抽屉的底部遮罩。
- *
- * 只在抽屉展开时铺一层：范围从屏幕顶到输入栏卡片底边，
- * 因此遮罩下边与卡片底边严格贴合，卡片两侧更宽的部分不会被遮罩漏出来。
- *
- * 点击遮罩收起抽屉。
- */
-@Composable
-internal fun DrawerScrim(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-) {
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 0.32f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "drawerScrimAlpha",
-    )
-    if (alpha <= 0f) return
-    // 盖满全屏：之前 padding(bottom) 留出了卡片区域，导致抽屉打开时
-    // 输入栏卡片底部到屏幕底那一段没变暗，和编辑中遮罩（fillMaxSize）不一致。
-    // 卡片在 scrim 上层，即使 scrim 盖满，卡片依然亮。
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.scrim.copy(alpha = alpha))
-            .testTag(ChatInputTags.DRAWER_SCRIM)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-    )
-}
-
-/**
- * 「编辑中」时压在其他区域上的遮罩。
- *
- * 只负责变暗与拦截事件。**模糊不在这里**：给遮罩自身加 renderEffect
- * 只会模糊遮罩自己的绘制内容（一层纯色），看不到底下的聊天区。
- * 真正的模糊由 [editModeBlur] 施加在聊天区上。
- *
- * 低版本（API < 31）没有 RenderEffect，[editModeBlur] 会退化成纯变暗，
- * 这里相应把变暗比例提到 48%，补偿没有模糊损失的层次。
- */
-@Composable
-internal fun EditModeShield(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "editShield",
-    )
-    if (progress <= 0f) return
-    val supportsBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-    val scrimAlpha = (if (supportsBlur) 0.32f else 0.48f) * progress
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.scrim.copy(alpha = scrimAlpha))
-            .testTag(ChatInputTags.EDIT_SHIELD)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
-    )
 }
 
 /**

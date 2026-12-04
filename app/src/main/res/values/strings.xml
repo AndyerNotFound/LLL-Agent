@@ -10,6 +10,7 @@
     <string name="quick_messages_empty">无快捷消息</string>
     <string name="editing_title">编辑中</string>
     <string name="editing_close">结束编辑并清空</string>
+    <string name="input_scrim_close_drawer">收起输入菜单</string>
     <string name="interject">插话</string>
     <string name="record">录音</string>
     <string name="record_stop">停止录音</string>

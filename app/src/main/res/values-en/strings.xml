@@ -9,6 +9,7 @@
     <string name="quick_messages_empty">No quick messages</string>
     <string name="editing_title">Editing</string>
     <string name="editing_close">Finish editing and clear</string>
+    <string name="input_scrim_close_drawer">Close input menu</string>
     <string name="interject">Interject</string>
     <string name="record">Record</string>
     <string name="record_stop">Stop recording</string>

@@ -1,5 +1,7 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,12 +11,16 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import lll.agent.wfadnf.ui.theme.LllAgentTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +31,18 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * 输入栏交互测试跑在 Robolectric 上：GitHub 的 Linux runner 没有 KVM，
  * 硬件加速的模拟器起不来，而这里的断言全在语义树和回调上，不需要真机。
+ *
+ * ## 时钟
+ *
+ * 一律 `autoAdvance = false` + 手动 [settle]。原先 `autoAdvance` 是默认的 true，
+ * `waitForIdle()` 会自己推进时钟，于是用例里那句 `advanceTimeBy(600)` 什么也没
+ * 控制住（600 也不是任何一档的时长），而预警条的无限波浪动画又在旁边一直跑，
+ * 「等到不动为止」这件事根本不存在。
+ *
+ * ## 断言的是性质，不是实现
+ *
+ * 高度、边距这类断言都写成「由 Geometry 常量推出的期望值」，不写死数字；
+ * 时长一律引用 [ChatInputTime]，改节奏不用回来改测试。
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -32,6 +50,17 @@ import org.robolectric.annotation.GraphicsMode
 class ChatInputBarUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun takeOverTheClock() {
+        composeRule.mainClock.autoAdvance = false
+    }
+
+    /** 推进到 CONTAINER 级动画（形态变换、抽屉、浮窗、面板）全部结束。 */
+    private fun settle(extraMillis: Long = 0) {
+        composeRule.mainClock.advanceTimeBy(ChatInputTime.CONTAINER.toLong() + extraMillis)
+        composeRule.waitForIdle()
+    }
 
     /** 测试宿主：把输入栏的状态接到可变变量上，方便断言回调。 */
     @Composable
@@ -44,21 +73,36 @@ class ChatInputBarUiTest {
         onStopped: () -> Unit = {},
         onInterjected: () -> Unit = {},
         onValueChange: (String) -> Unit = {},
+        onStartRecording: () -> Unit = {},
+        onStopRecording: () -> Unit = {},
         quickMessages: List<QuickMessage> = emptyList(),
+        triggerItems: List<InputMenuItem> = emptyList(),
         queued: List<QueuedMessage> = emptyList(),
         moreToolsVisible: Boolean = false,
+        // 默认关掉预警条：它带一条无限波浪动画，开着会让「等 idle」变成玄学。
+        // 只有专门测预警条的用例才打开。
+        warningVisible: Boolean = false,
+        warningProgress: Float = 0.5f,
+        moreSheetSections: List<SheetSection> = emptyList(),
     ) {
         var text by remember { mutableStateOf(initial) }
+        var recording by remember { mutableStateOf(false) }
         ChatInputBar(
             state = ChatInputUiState(
                 value = text,
                 running = running,
+                recording = recording,
                 asrConfigured = asrConfigured,
                 editing = editing,
                 modelName = "Demo Model",
                 quickMessages = quickMessages,
+                triggerItems = triggerItems,
+                moreSheetSections = moreSheetSections,
                 aux = InputAuxState(
-                    warning = ContextWarningSpec(visible = true, progress = 0.5f),
+                    warning = ContextWarningSpec(
+                        visible = warningVisible,
+                        progress = warningProgress,
+                    ),
                     queued = queued,
                     moreTools = MoreToolsFabSpec(visible = moreToolsVisible),
                 ),
@@ -71,9 +115,19 @@ class ChatInputBarUiTest {
                 onSend = onSent,
                 onStop = onStopped,
                 onInterject = onInterjected,
+                onStartRecording = {
+                    recording = true
+                    onStartRecording()
+                },
+                onStopRecording = {
+                    recording = false
+                    onStopRecording()
+                },
             ),
         )
     }
+
+    // ── 发送 / 中止 / 插话 ────────────────────────────────────────
 
     @Test
     fun emptyIdleHidesSendButton() {
@@ -115,20 +169,6 @@ class ChatInputBarUiTest {
     }
 
     @Test
-    fun recordButtonIsAbsentWithoutAsr() {
-        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
-        composeRule.onNodeWithTag(ChatInputTags.RECORD).assertDoesNotExist()
-    }
-
-    @Test
-    fun recordButtonAppearsOnceAsrIsConfigured() {
-        composeRule.setContent {
-            LllAgentTheme { Host(initial = "x", asrConfigured = true) }
-        }
-        composeRule.onNodeWithTag(ChatInputTags.RECORD).assertExists()
-    }
-
-    @Test
     fun interjectNeedsRunningAndContent() {
         composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
         composeRule.onNodeWithTag(ChatInputTags.INTERJECT).assertDoesNotExist()
@@ -142,20 +182,153 @@ class ChatInputBarUiTest {
         composeRule.onNodeWithTag(ChatInputTags.INTERJECT).assertExists()
     }
 
+    // ── 录音：单击切换（原先只有长按有效，短按是空 lambda）─────────
+
     @Test
-    fun queuedMessagesShowInterjectAndQueueCard() {
+    fun recordButtonIsAbsentWithoutAsr() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
+        composeRule.onNodeWithTag(ChatInputTags.RECORD).assertDoesNotExist()
+    }
+
+    @Test
+    fun recordButtonTogglesOnSingleTap() {
+        var started = 0
+        var stopped = 0
         composeRule.setContent {
             LllAgentTheme {
                 Host(
-                    queued = listOf(QueuedMessage("q1", "下一条")),
-                    moreToolsVisible = true,
+                    initial = "x",
+                    asrConfigured = true,
+                    onStartRecording = { started++ },
+                    onStopRecording = { stopped++ },
                 )
             }
         }
-        composeRule.onNodeWithTag(ChatInputTags.INTERJECT).assertExists()
-        composeRule.onNodeWithTag(ChatInputTags.QUEUE_CARD).assertExists()
-        composeRule.onNodeWithTag(ChatInputTags.MORE_TOOLS_FAB).assertExists()
+        composeRule.onNodeWithTag(ChatInputTags.RECORD).performClick()
+        composeRule.waitForIdle()
+        assertEquals("单击应当开始录音", 1, started)
+
+        composeRule.onNodeWithTag(ChatInputTags.RECORD).performClick()
+        composeRule.waitForIdle()
+        assertEquals("再单击应当停止录音", 1, stopped)
     }
+
+    // ── 触控目标 ──────────────────────────────────────────────────
+
+    @Test
+    fun sendButtonMeetsTheMaterialTouchTarget() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.SEND).getUnclippedBoundsInRoot()
+        assertTrue(
+            "发送按钮 ${bounds.width.value}×${bounds.height.value}dp 低于 48dp 触控下限",
+            bounds.width.value >= 48f && bounds.height.value >= 48f,
+        )
+    }
+
+    @Test
+    fun editCloseButtonMeetsTheMaterialTouchTarget() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x", editing = true) } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.EDIT_CLOSE).getUnclippedBoundsInRoot()
+        // 图标本身只有 20dp，命中区必须撑到 48dp：它是退出编辑的唯一入口
+        assertTrue(
+            "编辑中关闭钮命中区 ${bounds.width.value}×${bounds.height.value}dp 低于 48dp",
+            bounds.width.value >= 48f && bounds.height.value >= 48f,
+        )
+    }
+
+    // ── 卡片几何 ──────────────────────────────────────────────────
+
+    @Test
+    fun `cardIsOneCornerDiameterTallWhenCollapsed`() {
+        composeRule.setContent { LllAgentTheme { Host() } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
+        assertEquals(
+            ChatInputGeometry.CollapsedCardHeight.value,
+            bounds.height.value,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun `cardKeepsFullWidthInsetOf32dpWhenCollapsed`() {
+        composeRule.setContent { LllAgentTheme { Host() } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
+        // 屏幕 411dp，两侧各 32dp
+        assertEquals(ChatInputGeometry.CollapsedScreenInset.value, bounds.left.value, 0.5f)
+        assertEquals(
+            411f - ChatInputGeometry.CollapsedScreenInset.value,
+            bounds.right.value,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun `cardInsetsShrinkTo8dpWhenExpanded`() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
+        assertEquals(ChatInputGeometry.ExpandedScreenInset.value, bounds.left.value, 0.5f)
+        assertEquals(
+            411f - ChatInputGeometry.ExpandedScreenInset.value,
+            bounds.right.value,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun `expandedCardIsChromePlusOneLineOfText`() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
+        // 展开态 = 上边距 + 一行输入框 + 按钮带；少算一整条按钮带这条会红
+        val expected = ChatInputGeometry.ExpandedChromeHeight.value +
+            ChatInputGeometry.FieldMinHeight.value
+        assertEquals(expected, bounds.height.value, 1f)
+    }
+
+    @Test
+    fun modelChipExistsInBothStates() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
+        composeRule.onNodeWithTag(ChatInputTags.MODEL_BUTTON).assertExists()
+    }
+
+    // ── 打字：内容推挤卡片，且顶边不越出屏幕 ───────────────────────
+
+    @Test
+    fun typingMoreLinesGrowsTheCard() {
+        composeRule.setContent { LllAgentTheme { Host() } }
+        settle()
+        val collapsed = composeRule.onNodeWithTag(ChatInputTags.CARD)
+            .getUnclippedBoundsInRoot().height.value
+
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("一\n二\n三\n四")
+        settle()
+        val grown = composeRule.onNodeWithTag(ChatInputTags.CARD)
+            .getUnclippedBoundsInRoot().height.value
+
+        assertTrue("四行内容应当把卡片撑高（收起 $collapsed → 展开 $grown）", grown > collapsed)
+    }
+
+    @Test
+    fun cardNeverGrowsPastTheTopOfTheScreen() {
+        composeRule.setContent { LllAgentTheme { Host() } }
+        settle()
+        // 塞 40 行：输入框会顶到上限，卡片顶边必须仍留在屏幕内
+        composeRule.onNodeWithTag(ChatInputTags.FIELD)
+            .performTextInput(List(40) { "第 $it 行" }.joinToString("\n"))
+        settle()
+        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
+        assertTrue(
+            "卡片顶边跑到屏幕外了：top=${bounds.top.value}dp",
+            bounds.top.value >= 0f,
+        )
+    }
+
+    // ── 抽屉：快捷消息与触发词 ────────────────────────────────────
 
     @Test
     fun quickButtonOpensDrawer() {
@@ -166,67 +339,125 @@ class ChatInputBarUiTest {
         }
         composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertDoesNotExist()
         composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
-        composeRule.mainClock.advanceTimeBy(600)
-        composeRule.waitForIdle()
+        settle()
         composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertExists()
     }
 
     @Test
-    fun editingShowsHeaderInsteadOfTabs() {
-        composeRule.setContent { LllAgentTheme { Host(initial = "x", editing = true) } }
-        composeRule.mainClock.advanceTimeBy(600)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ChatInputTags.EDIT_HEADER).assertExists()
-        composeRule.onNodeWithTag(ChatInputTags.EDIT_CLOSE).assertExists()
+    fun drawerScrimDismissesTheDrawer() {
+        composeRule.setContent {
+            LllAgentTheme {
+                Host(initial = "x", quickMessages = listOf(QuickMessage("总结", "总结成三点")))
+            }
+        }
+        composeRule.onNodeWithTag(ChatInputTags.QUICK).performClick()
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertExists()
+
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER_SCRIM).performClick()
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertDoesNotExist()
     }
 
     @Test
-    fun `cardIsOneCornerDiameterTallWhenCollapsed`() {
-        composeRule.setContent { LllAgentTheme { Host() } }
-        composeRule.waitForIdle()
-        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD)
-            .getUnclippedBoundsInRoot()
-        // 收起态高度 = 圆角直径
-        assertEquals(
-            ChatInputGeometry.CollapsedCardHeight.value,
-            bounds.height.value,
-            1.5f,
+    fun typingTriggerSymbolOpensTheDrawer() {
+        composeRule.setContent {
+            LllAgentTheme {
+                Host(triggerItems = listOf(InputMenuItem("src/Main.kt", "入口文件")))
+            }
+        }
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("帮我看 @")
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertExists()
+    }
+
+    @Test
+    fun selectingTriggerCandidateDoesNotReopenTheDrawer() {
+        var latest = ""
+        composeRule.setContent {
+            LllAgentTheme {
+                Host(
+                    triggerItems = listOf(InputMenuItem("src/Main.kt", "入口文件")),
+                    onValueChange = { latest = it },
+                )
+            }
+        }
+        composeRule.onNodeWithTag(ChatInputTags.FIELD).performTextInput("帮我看 @")
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertExists()
+
+        composeRule.onNodeWithTag(ChatInputTags.drawerTab(0)).performClick()
+        settle()
+
+        // 插入后 token 变成 @src/Main.kt，仍然以 @ 开头；
+        // 旧实现用「文字一变就复位」的布尔标志，选完抽屉会立刻弹回来。
+        assertEquals("帮我看 @src/Main.kt", latest)
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertDoesNotExist()
+    }
+
+    // ── Sheet：退场动画必须真的播 ─────────────────────────────────
+
+    @Test
+    fun selectingSheetOptionPlaysTheExitAnimation() {
+        val sections = listOf(
+            SheetSection(
+                title = "对话",
+                options = listOf(
+                    SheetOption(
+                        id = "clear",
+                        title = "清空对话",
+                        subtitle = "删除当前会话的全部消息",
+                        icon = Icons.Rounded.DeleteOutline,
+                    ),
+                ),
+            ),
         )
-    }
+        composeRule.setContent {
+            LllAgentTheme { Host(initial = "x", moreSheetSections = sections) }
+        }
+        composeRule.onNodeWithTag(ChatInputTags.MORE).performClick()
+        settle()
+        // 面板是 Dialog（独立 root），用 unmerged tree 找更稳
+        composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true).assertExists()
 
-    @Test
-    fun `cardKeepsFullWidthInsetOf32dpWhenCollapsed`() {
-        composeRule.setContent { LllAgentTheme { Host() } }
+        composeRule.onNodeWithTag(ChatInputTags.sheetItem("clear"), useUnmergedTree = true)
+            .performClick()
         composeRule.waitForIdle()
-        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
-        // 屏幕 411dp，两侧各 32dp
-        assertEquals(32f, bounds.left.value, 1.5f)
-        assertEquals(411f - 32f, bounds.right.value, 1.5f)
+        // 退场动画期间面板必须还在组合里 —— 旧实现在这里会硬切消失
+        composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true).assertExists()
+
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.SHEET, useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    // ── 附属区 ────────────────────────────────────────────────────
+
+    @Test
+    fun queuedMessagesShowInterjectAndQueueCard() {
+        composeRule.setContent {
+            LllAgentTheme {
+                Host(
+                    queued = listOf(QueuedMessage("q1", "下一条")),
+                    moreToolsVisible = true,
+                )
+            }
+        }
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.QUEUE_CARD).assertExists()
+        composeRule.onNodeWithTag(ChatInputTags.MORE_TOOLS_FAB).assertExists()
     }
 
     @Test
-    fun `cardInsertsShrinkTo8dpWhenExpanded`() {
-        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
-        composeRule.mainClock.advanceTimeBy(600)
-        composeRule.waitForIdle()
-        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
-        assertEquals(8f, bounds.left.value, 1.5f)
-        assertEquals(411f - 8f, bounds.right.value, 1.5f)
-    }
-
-    @Test
-    fun `expandedCardGrowsTallerThanCollapsed`() {
-        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
-        composeRule.mainClock.advanceTimeBy(600)
-        composeRule.waitForIdle()
-        val bounds = composeRule.onNodeWithTag(ChatInputTags.CARD).getUnclippedBoundsInRoot()
-        // 展开态 = 上边距 + 输入框 + 下边距 + 按钮带，必然高于收起态
-        assertTrue(bounds.height.value > ChatInputGeometry.CollapsedCardHeight.value)
-    }
-
-    @Test
-    fun modelChipExistsInBothStates() {
-        composeRule.setContent { LllAgentTheme { Host(initial = "x") } }
-        composeRule.onNodeWithTag(ChatInputTags.MODEL_BUTTON).assertExists()
+    fun warningLabelFollowsProgress() {
+        composeRule.setContent {
+            LllAgentTheme { Host(warningVisible = true, warningProgress = 0.95f) }
+        }
+        settle()
+        // 预警行可能被合并成语义节点，用 unmerged tree 直接找那个 Text
+        composeRule.onNodeWithText("95%", useUnmergedTree = true).assertExists()
     }
 }

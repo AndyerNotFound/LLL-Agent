@@ -225,20 +225,6 @@ internal object ChatInputGeometry {
     /** 轨道厚度。 */
     val WarningTrackThickness: Dp = 4.dp
 
-    /**
-     * 波浪的二次曲线**控制点**竖直偏移上限，8dp。
-     *
-     * 调用方（`IntegratedProgressIndicator`）直接把它当 `quadraticTo` 的
-     * 控制点 Y 用。二次曲线只走到控制点高度的一半，所以：
-     * - 单侧振幅（偏离中心线）＝ 4dp；
-     * - 相邻控制点正负交替，峰峰值 ＝ 8dp。
-     *
-     * 名字里的 Amplitude 指的是控制点偏移，不是单侧振幅。
-     * 另外绘制时还会乘一次运行态 amplitude（0..1）做 Y 缩放，动画中实际更小。
-     * 别用满整行高度，否则波浪太夸张。
-     */
-    val WarningWaveAmplitude: Dp = 8.dp
-
     /** 进度条与右侧文字之间的边距。 */
     val WarningTextGap: Dp = 8.dp
 
@@ -298,16 +284,6 @@ internal object ChatInputGeometry {
 
     /** 两个动作按钮合起来占的宽度。 */
     val QueueActionBlockWidth: Dp = QueueActionSize * 2 + QueueActionGap
-
-    // ── 更多工具 FAB（附属区，与输入栏基准无关）──────────────────
-
-    /**
-     * FAB 收起态的圆角常量。
-     *
-     * 每个尺寸档自己的圆角在 [MoreToolsFabSize.radius] 里，
-     * 这个常量只为尚未迁移到 `size.radius` 的调用方保留。
-     */
-    val FabRadius: Dp = 12.dp
 }
 
 /** 更多工具 FAB 的预设尺寸档，取 Material 3 的 FAB 规格。 */

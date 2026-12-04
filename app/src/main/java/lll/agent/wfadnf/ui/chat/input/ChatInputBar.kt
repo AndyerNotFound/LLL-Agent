@@ -3,9 +3,6 @@ package lll.agent.wfadnf.ui.chat.input
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -247,18 +242,16 @@ fun ChatInputBar(
     var sheetKind by remember { mutableStateOf(SheetKind.None) }
 
     // 系统返回键先收最上层的浮层，全收完才交还给系统（退出页面）。
-    // 之前整个输入栏没有 BackHandler：抽屉 / 浮窗 / sheet 开着时按返回，
-    // 直接把 Activity 退掉了。
-    BackHandler(
-        enabled = drawerOpen || floatingOpen || queueExpanded || sheetKind != SheetKind.None,
-    ) {
-        when {
-            sheetKind != SheetKind.None -> sheetKind = SheetKind.None
-            drawerOpen -> closeDrawer()
-            else -> {
-                floatingOpen = false
-                queueExpanded = false
-            }
+    // 之前整个输入栏没有 BackHandler：抽屉 / 浮窗开着时按返回，直接把 Activity 退掉了。
+    //
+    // Sheet 不参与：ModalBottomSheet 自带返回键处理（播完退场才回调 onDismiss），
+    // 这里再置一次 None 会把退场动画掐断。
+    BackHandler(enabled = drawerOpen || floatingOpen || queueExpanded) {
+        if (drawerOpen) {
+            closeDrawer()
+        } else {
+            floatingOpen = false
+            queueExpanded = false
         }
     }
 
@@ -375,15 +368,17 @@ fun ChatInputBar(
 
     Box(modifier = modifier.fillMaxSize()) {
         // ── 图层 -2：编辑中遮罩 ───────────────────────────────────
-        // 盖住聊天区；输入栏与抽屉后画，因此它们保持清晰
-        EditModeShield(visible = state.editing, modifier = Modifier.fillMaxSize())
+        // 盖住聊天区；输入栏与抽屉后画，因此它们保持清晰。
+        // 只拦截不关闭：点它不会结束编辑态。
+        ChatInputEditShield(visible = state.editing, modifier = Modifier.fillMaxSize())
 
         // ── 图层 -1：抽屉遮罩 ─────────────────────────────────────
-        // 下边贴输入栏卡片底边，卡片两侧更宽的部分不会被漏出来。
+        // 盖满全屏；卡片在它上层，所以卡片依然亮。
         // 抽屉展开时它同时承担「点外部关闭」，因此不必再叠一层透明层。
-        DrawerScrim(
+        ChatInputDrawerScrim(
             visible = drawerOpen && !state.editing,
             onDismiss = { closeDrawer() },
+            contentDescription = stringResource(R.string.input_scrim_close_drawer),
         )
 
         // 浮窗（队列卡片 / FAB 面板）展开时铺一层透明层接点击。
@@ -435,6 +430,9 @@ fun ChatInputBar(
                 toolsExpanded = floatingOpen,
                 queueExpanded = queueExpanded,
                 toolsItems = state.moreToolsItems,
+                // 浮窗最高只能长到「卡片顶边到状态栏下沿」这段空间，
+                // 否则横屏 / 键盘弹起时会画到状态栏上面
+                availableHeight = availableAboveCard,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -570,7 +568,13 @@ fun ChatInputBar(
                         onMoreClick = {
                             floatingOpen = false
                             queueExpanded = false
-                            sheetKind = SheetKind.More
+                            // 没内容就别开：ModalBottomSheet 会显示一条空白面板，
+                            // 而且意图留着关不掉（按钮看着是选中态却什么都没有）。
+                            // 关闭只走 scrim / 返回键 / 关闭按钮 / 选中项，
+                            // 这样退场动画才播得完。
+                            if (state.moreSheetSections.isNotEmpty()) {
+                                sheetKind = SheetKind.More
+                            }
                         },
                         onModelClick = {
                             if (state.modelSheetSections.isNotEmpty()) {
@@ -613,21 +617,24 @@ fun ChatInputBar(
         // 不再存在独立的浮窗 View，因此不会出现两层叠着。
 
         // ── 图层 6：Sheet ────────────────────────────────────────
+        // 条件以「打开意图」为准：ModalBottomSheet 的退场动画由它自己的
+        // sheetState.hide() 驱动，动画期间 composable 必须留在组合里。
+        // 旧实现只用 if (activeSections.isNotEmpty())，sheetKind 一变 None 就把它
+        // 摘出组合，退场当场断掉 —— 这正是「选完一项面板硬切消失」的根因。
+        // 再叠一个「内容非空」是为了不弹一条空白面板。
         val activeSections = when (sheetKind) {
             SheetKind.More -> state.moreSheetSections
             SheetKind.Model -> state.modelSheetSections
             SheetKind.None -> emptyList()
         }
-        if (activeSections.isNotEmpty()) {
+        if (sheetKind != SheetKind.None && activeSections.isNotEmpty()) {
             SheetStyleA(
-                visible = sheetKind != SheetKind.None,
                 sections = activeSections,
-                maxHeight = (screenHeight - statusBarHeight - 128.dp).coerceAtLeast(56.dp),
-                style = when (sheetKind) {
-                    SheetKind.More -> SheetStyleB
-                    SheetKind.Model -> SheetStyleC
-                    SheetKind.None -> SheetStyleA
-                },
+                // maxHeight 只约束内容列；官方的拖拽把手另占 48dp，要一起扣掉，
+                // 否则面板顶边比旧实现高 48dp
+                maxHeight = (
+                    screenHeight - statusBarHeight - 128.dp - SheetDragHandleHeight
+                    ).coerceAtLeast(56.dp),
                 onDismiss = { sheetKind = SheetKind.None },
                 onSelect = { option ->
                     sheetKind = SheetKind.None
