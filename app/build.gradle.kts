@@ -84,6 +84,16 @@ android {
         }
     }
 
+    lint {
+        // lifecycle 的 NullSafeMutableLiveData 检测器会让 lint 直接崩：
+        // IncompatibleClassChangeError「Found class ...KaCallableMemberCall, but interface was expected」。
+        // 升 compose-bom 2025.09.01 之后 androidx.lifecycle 被连带抬高，它带来的 lifecycle-lint
+        // 跟 AGP 8.7.3 自带的 Kotlin analysis API 版本对不上 —— 工具链不匹配，不是我们代码的问题。
+        // 本工程是纯 Compose + State，一处 LiveData 都没有，这条检测器本来也扫不出东西。
+        // 真正的修法是升 AGP（让 lint 的 analysis API 跟上），那属于结构性升级，另开单。
+        disable.add("NullSafeMutableLiveData")
+    }
+
     signingConfigs {
         create("release") {
             if (hasReleaseSigning) {
