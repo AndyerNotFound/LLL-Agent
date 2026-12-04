@@ -63,6 +63,24 @@ fn doctor_checks_real_sqlite_without_network_or_configuration() {
 }
 
 #[test]
+fn doctor_reports_unwritable_temp_storage_without_panicking() {
+    let parent = tempfile::tempdir().unwrap();
+    let nonexistent = parent.path().join("missing").join("temp");
+    let output = Command::new(env!("CARGO_BIN_EXE_lll-agent"))
+        .args(["doctor", "--json"])
+        .env("TMPDIR", &nonexistent)
+        .env("TMP", &nonexistent)
+        .env("TEMP", &nonexistent)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["success"], false);
+    assert_eq!(report["storage_check"], "failed");
+    assert!(!nonexistent.exists());
+}
+
+#[test]
 fn demo_exercises_all_approval_routes_and_final_decisions() {
     for route in ["root", "parent", "fallback"] {
         for (decision, status, count) in [

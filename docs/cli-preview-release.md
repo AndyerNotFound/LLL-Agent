@@ -13,10 +13,10 @@ This is **not a model-chat release**. Provider configuration, model calls, strea
 
 ## Install on Linux / macOS / Termux
 
-Download the pinned installer, inspect it if desired, then run it:
+Run the pinned installer directly over HTTPS (or download it to a fresh file and inspect it first):
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSLo install.sh https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.sh && sh install.sh
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.sh | sh
 ```
 
 Linux and macOS install per user, without `sudo`. Bash, Zsh and POSIX profile PATH setup is supported; open a new terminal after installation. Use `--no-modify-path` to manage PATH yourself. An existing foreign or modified binary is never overwritten. Rerun with `--version VERSION` to select a release. The installer validates SHA256 and executes the verified binary's version check before replacement.
@@ -34,7 +34,7 @@ Termux requirements: Android 7+, aarch64 userspace, standard `com.termux` prefix
 Run the downloaded PowerShell script, without changing machine execution policy permanently:
 
 ```powershell
-Invoke-WebRequest https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.ps1 -OutFile install.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.ps1).Content))
 ```
 
 The ZIP installer uses `%LOCALAPPDATA%\LLL-Agent\bin`. The optional per-user MSI uses a **separate** `%LOCALAPPDATA%\LLL-Agent-MSI\bin` directory and is managed through Windows Installed Apps. Do not mix channels; the script will not adopt an MSI installation.

@@ -85,17 +85,22 @@ LOCK=$DIR/.lll-agent-install.lock
 mkdir "$LOCK" 2>/dev/null || fail 'another install is active, or a previous lock needs manual inspection'
 cleanup() {
     status=$?
+    recovery_failed=0
     trap - EXIT HUP INT TERM
     if [ "$COMMITTED" -eq 0 ] && [ "$CHANGED" -eq 1 ]; then
         if [ "$OLD" -eq 1 ]; then
-            mv -f "$STAGE/old-bin" "$DIR/lll-agent" || status=1
-            mv -f "$STAGE/old-receipt" "$DIR/.lll-agent-receipt" || status=1
+            mv -f "$STAGE/old-bin" "$DIR/lll-agent" || recovery_failed=1
+            mv -f "$STAGE/old-receipt" "$DIR/.lll-agent-receipt" || recovery_failed=1
         else
             rm -f "$DIR/lll-agent" "$DIR/.lll-agent-receipt"
         fi
     fi
     if [ "$PROFILE_CHANGED" -eq 1 ] && [ "$COMMITTED" -eq 0 ]; then
         if [ -f "$STAGE/old-profile" ]; then cp -p "$STAGE/old-profile" "$PROFILE"; else rm -f "$PROFILE"; fi
+    fi
+    if [ "$recovery_failed" -eq 1 ]; then
+        printf 'Rollback incomplete. Recovery files and lock preserved at: %s\n' "$STAGE" >&2
+        exit 1
     fi
     if [ -n "$STAGE" ]; then
         rm -f "$STAGE/archive" "$STAGE/SHA256SUMS" "$STAGE/new-bin" "$STAGE/new-receipt" "$STAGE/old-bin" "$STAGE/old-receipt" "$STAGE/version" "$STAGE/old-profile" "$STAGE/profile" "$STAGE/block" "$STAGE/package.deb"

@@ -12,7 +12,7 @@
       <Directory Id='LocalAppDataFolder'>
         <Directory Id='APPLICATIONFOLDER' Name='LLL-Agent-MSI'>
           <Directory Id='Bin' Name='bin'>
-            <Component Id='Binary' Guid='*' Win64='yes'>
+            <Component Id='Binary' Guid='2C389FB3-EE13-4B16-9A55-A9470D46D802' Win64='yes'>
               <File Id='AgentExe' Name='lll-agent.exe' Source='$(var.CargoTargetBinDir)\lll-agent.exe'/>
               <RegistryValue Root='HKCU' Key='Software\LLL-Agent\MSI' Name='Version' Value='$(var.Version)' Type='string' KeyPath='yes'/>
               <RemoveFolder Id='RemoveBin' On='uninstall'/>
@@ -22,7 +22,7 @@
               <Environment Id='UserPath' Name='PATH' Value='[Bin]' Permanent='no' Part='last' Action='set' System='no'/>
             </Component>
           </Directory>
-          <Component Id='License' Guid='*' Win64='yes'>
+          <Component Id='License' Guid='0FDB0119-4D93-468B-91D1-2C5724F0B655' Win64='yes'>
             <File Id='LicenseFile' Name='LICENSE' Source='$(sys.SOURCEFILEDIR)..\..\..\LICENSE'/>
             <RegistryValue Root='HKCU' Key='Software\LLL-Agent\MSI' Name='License' Value='AGPL-3.0-or-later' Type='string' KeyPath='yes'/>
             <RemoveFolder Id='RemoveApp' On='uninstall'/>

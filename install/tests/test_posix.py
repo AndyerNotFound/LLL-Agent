@@ -186,6 +186,22 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(binary, (self.directory / 'lll-agent').read_bytes())
         self.assertEqual(receipt, (self.directory / '.lll-agent-receipt').read_bytes())
 
+    def test_incomplete_rollback_preserves_backups_and_lock(self):
+        self.run_installer()
+        binary = (self.directory / 'lll-agent').read_bytes()
+        self.command('mv', 'case "$*" in *new-receipt*|*old-bin*) exit 1;; *) exec /bin/mv "$@";; esac')
+        result = self.run_installer(success=False)
+        self.assertIn('Recovery files and lock preserved', result.stderr)
+        self.assertTrue((self.directory / '.lll-agent-install.lock').exists())
+        stages = [p for p in self.directory.iterdir() if p.name.startswith('.lll-agent-stage.')]
+        self.assertEqual(len(stages), 1)
+        self.assertEqual((stages[0] / 'old-bin').read_bytes(), binary)
+
+    def test_32_bit_linux_userspace_is_not_confused_with_64_bit_kernel(self):
+        self.command('getconf', 'echo 32')
+        result = self.run_installer(success=False)
+        self.assertIn('64-bit userspace', result.stderr)
+
     def test_termux_is_not_misidentified_as_linux(self):
         self.env['TERMUX_VERSION'] = 'test'
         self.env['PREFIX'] = str(self.root / 'custom-prefix')

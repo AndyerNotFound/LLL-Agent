@@ -100,9 +100,12 @@ pub fn exercise(decision: Decision, route: Route) -> Result<Report, &'static str
     let job = jobs.pop().ok_or("demo handler was not prepared")?;
     let shutdown = active.shutdown_handle();
     let (completed, done) = mpsc::sync_channel(1);
-    let worker = thread::spawn(move || {
-        let _ = completed.send(job.run());
-    });
+    let worker = thread::Builder::new()
+        .name("lll-agent-demo".to_owned())
+        .spawn(move || {
+            let _ = completed.send(job.run());
+        })
+        .map_err(|_| "could not start demo worker")?;
     let prompt = match receiver.receive_timeout(WAIT) {
         Ok(Some(prompt)) => prompt,
         _ => {

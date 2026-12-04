@@ -109,7 +109,7 @@ try {
         $Info.RedirectStandardError = $true
         $Process = [Diagnostics.Process]::Start($Info)
         try {
-            if (-not $Process.WaitForExit(10000)) { $Process.Kill(); throw 'Version check timed out.' }
+            if (-not $Process.WaitForExit(10000)) { $Process.Kill(); $null = $Process.WaitForExit(5000); throw 'Version check timed out.' }
             if ($Process.ExitCode -ne 0 -or $Process.StandardOutput.ReadToEnd().Trim() -cne "lll-agent $Version") { throw 'Binary version check failed.' }
         } finally { $Process.Dispose() }
         $NextPath = $UserPath
