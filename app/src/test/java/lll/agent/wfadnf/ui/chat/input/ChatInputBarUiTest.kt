@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import lll.agent.wfadnf.ui.theme.LllAgentTheme
@@ -355,9 +358,20 @@ class ChatInputBarUiTest {
         settle()
         composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertExists()
 
-        composeRule.onNodeWithTag(ChatInputTags.DRAWER_SCRIM).performClick()
+        // 遮罩铺满全屏，但抽屉会盖住屏幕中下部；performClick 默认点节点中心，
+        // 那一下会落在抽屉上而不是遮罩上。改点顶部空白处。
+        composeRule.onNodeWithTag(ChatInputTags.DRAWER_SCRIM)
+            .performTouchInput { click(Offset(width / 2f, 8.dp.toPx())) }
         settle()
         composeRule.onNodeWithTag(ChatInputTags.DRAWER).assertDoesNotExist()
+    }
+
+    @Test
+    fun editingShowsHeaderInsteadOfTabs() {
+        composeRule.setContent { LllAgentTheme { Host(initial = "x", editing = true) } }
+        settle()
+        composeRule.onNodeWithTag(ChatInputTags.EDIT_HEADER).assertExists()
+        composeRule.onNodeWithTag(ChatInputTags.EDIT_CLOSE).assertExists()
     }
 
     @Test
