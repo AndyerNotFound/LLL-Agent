@@ -140,4 +140,4 @@ src/main/java/lll/agent/wfadnf/
 
 ## License
 
-Apache-2.0
+GNU AGPL-3.0
