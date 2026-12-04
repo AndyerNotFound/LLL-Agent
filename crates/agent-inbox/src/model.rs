@@ -136,7 +136,20 @@ pub enum ToolOutcome {
 pub enum ReplyStatus {
     Dispatched,
     DispatchFailed,
+    Rejected(ToolRejection),
     Completed(ToolOutcome),
+}
+
+/// Why a call ended before the tool was launched. The model adapter can render
+/// this reason with the original provider call ID, without echoing arguments.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum ToolRejection {
+    #[error("the requested tool does not exist")]
+    UnknownTool,
+    #[error("approval was denied and the tool did not run")]
+    ApprovalDenied,
+    #[error("approval could not be obtained and the tool did not run")]
+    ApprovalUnavailable,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -186,6 +199,8 @@ pub enum InboxError {
     InvalidConfig,
     #[error("identifiers must contain between 1 and 256 UTF-8 bytes")]
     InvalidIdentifier,
+    #[error("a child must have a different agent ID than its parent")]
+    SameAgentId,
     #[error("tool batch must contain at least one request")]
     EmptyBatch,
     #[error("provider call IDs must be unique within a batch")]

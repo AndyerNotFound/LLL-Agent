@@ -7,8 +7,10 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    AgentAddress, AgentPhase, DeliveryFailure, DeliveryFailureStage, HistoryMessage, HistoryStore,
-    InboxConfig, InboxError, ToolCallId, ToolOutcome, ToolRequest,
+    AgentAddress, AgentPhase, ApprovalInbox, ApprovalReceiver, ChildInboxFactory, DeliveryFailure,
+    DeliveryFailureStage, HistoryMessage, HistoryStore, InboxConfig, InboxError, ToolCallId,
+    ToolOutcome, ToolRejection, ToolRequest,
+    approval::ApprovalSender,
     model::{MAX_MESSAGES, MAX_PAYLOAD_BYTES},
     pending::PendingDelivery,
     queue::Queue,
@@ -18,6 +20,7 @@ use crate::{
 struct Shared {
     queue: Mutex<Option<Queue>>,
     changed: Condvar,
+    approvals: ApprovalInbox,
 }
 
 impl Shared {
@@ -32,6 +35,9 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         self.changed.notify_one();
+        // Release the queue guard before closing the independent control
+        // channel; queue and approval mailbox locks are never held together.
+        self.approvals.close();
         drop(queue);
     }
 }
@@ -45,6 +51,7 @@ pub struct AgentInbox {
     shared: Arc<Shared>,
     pending: Option<PendingDelivery>,
     retry_delay: Duration,
+    parent: Option<ApprovalSender>,
 }
 
 impl AgentInbox {
@@ -75,10 +82,43 @@ impl AgentInbox {
             shared: Arc::new(Shared {
                 queue: Mutex::new(Some(Queue::new(config, spill_dir.as_ref().into()))),
                 changed: Condvar::new(),
+                approvals: ApprovalInbox::with_limits(config),
             }),
             pending: None,
             retry_delay: config.history_retry_delay,
+            parent: None,
         })
+    }
+
+    pub fn address(&self) -> &AgentAddress {
+        &self.address
+    }
+
+    /// Receives trusted approval prompts from this agent's direct children.
+    /// This control channel remains available in every generation/dispatch phase.
+    /// The loop/UI must service it independently of a blocking provider receive.
+    pub fn approval_receiver(&self) -> ApprovalReceiver {
+        self.shared.approvals.receiver()
+    }
+
+    /// Seals this agent as the direct approver of every inbox created by the factory.
+    /// The application must assign unique agent IDs within a session.
+    pub fn child_factory(&self) -> ChildInboxFactory {
+        ChildInboxFactory::new(self.address.clone(), self.shared.approvals.sender())
+    }
+
+    pub(crate) fn with_parent(mut self, parent: ApprovalSender) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
+    pub(crate) fn parent_approval_sender(&self) -> Option<ApprovalSender> {
+        self.parent.clone()
+    }
+
+    pub(crate) fn argument_budget(&self) -> Result<usize, InboxError> {
+        let state = self.shared.lock();
+        Ok(state.as_ref().ok_or(InboxError::Closed)?.argument_budget())
     }
 
     /// Give this sender to the trusted user input adapter. Tool workers get a
@@ -167,8 +207,10 @@ impl AgentInbox {
 
     /// Reopens delivery after generation with no tools or after all calls in a
     /// batch have been dispatched. Detached calls without a dispatch receipt or
-    /// a queued terminal result produce a dispatch failure. Workers may continue
-    /// running after this point.
+    /// a queued terminal result produce a dispatch failure, except jobs owned by
+    /// the tool dispatcher: those retain a pending launch decision while awaiting
+    /// approval and expire normally if they never start. Workers may continue
+    /// running after this point. Service approvals independently while receiving.
     pub fn finish_step(&mut self) -> Result<(), InboxError> {
         let mut state = self.shared.lock();
         let queue = state.as_mut().ok_or(InboxError::Closed)?;
@@ -315,6 +357,38 @@ pub struct ToolReplySender {
 impl ToolReplySender {
     pub fn call_id(&self) -> &ToolCallId {
         &self.call
+    }
+
+    pub(crate) fn ensure_active(&self) -> Result<(), InboxError> {
+        let shared = self.shared.upgrade().ok_or(InboxError::Closed)?;
+        let state = shared.lock();
+        state
+            .as_ref()
+            .ok_or(InboxError::Closed)?
+            .ensure_active(self.call.uid)
+    }
+
+    pub(crate) fn deadline(&self) -> Result<Instant, InboxError> {
+        let shared = self.shared.upgrade().ok_or(InboxError::Closed)?;
+        let state = shared.lock();
+        state
+            .as_ref()
+            .ok_or(InboxError::Closed)?
+            .deadline(self.call.uid)
+    }
+
+    pub(crate) fn defer_dispatch(&self) -> Result<(), InboxError> {
+        enqueue(&self.shared, |queue| queue.defer_dispatch(self.call.uid))
+    }
+
+    /// Admits one handler under the same lock as close and expiry. Closing after
+    /// admission does not forcibly stop a handler; it invalidates result delivery.
+    pub(crate) fn start(&self) -> Result<(), InboxError> {
+        enqueue(&self.shared, |queue| queue.start(self.call.uid))
+    }
+
+    pub(crate) fn reject(&self, reason: ToolRejection) -> Result<(), InboxError> {
+        enqueue(&self.shared, |queue| queue.reject(self.call.uid, reason))
     }
 
     /// Records the detached dispatch receipt. The dispatcher calls this before

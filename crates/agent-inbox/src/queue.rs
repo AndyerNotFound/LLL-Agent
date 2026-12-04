@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     HistoryMessage, InboxConfig, InboxError, MessageKind, ReplyStatus, ToolCallId, ToolMode,
-    ToolOutcome, ToolRequest,
+    ToolOutcome, ToolRejection, ToolRequest,
     model::validate_identifier,
     staging::{PayloadText, SpillFile, StagedMessage, Submission},
 };
@@ -120,6 +120,10 @@ struct Call {
     id: ToolCallId,
     deadline: Instant,
     replies: Replies,
+    // A job owns the launch decision; finish_step must not reject its pending approval.
+    managed_dispatch: bool,
+    // Admission is a one-shot decision, linearized with close and expiry by the queue lock.
+    started: bool,
 }
 
 impl Call {
@@ -182,6 +186,10 @@ impl Queue {
 
     pub fn has_provider_batch(&self) -> bool {
         !self.ordered_calls.is_empty()
+    }
+
+    pub fn argument_budget(&self) -> usize {
+        self.config.max_payload_bytes
     }
 
     fn reserve(&mut self, charge: Charge) -> Result<(), InboxError> {
@@ -332,11 +340,87 @@ impl Queue {
                         id: id.clone(),
                         deadline,
                         replies,
+                        managed_dispatch: false,
+                        started: false,
                     },
                 );
                 id
             })
             .collect())
+    }
+
+    pub fn ensure_active(&self, uid: Uuid) -> Result<(), InboxError> {
+        let call = self.calls.get(&uid).ok_or(InboxError::InactiveCall)?;
+        if Instant::now() >= call.deadline || call.started || !call.needs_completion() {
+            return Err(InboxError::InactiveCall);
+        }
+        Ok(())
+    }
+
+    pub fn deadline(&self, uid: Uuid) -> Result<Instant, InboxError> {
+        self.ensure_active(uid)?;
+        Ok(self.calls[&uid].deadline)
+    }
+
+    pub fn defer_dispatch(&mut self, uid: Uuid) -> Result<(), InboxError> {
+        self.ensure_active(uid)?;
+        self.calls
+            .get_mut(&uid)
+            .expect("active call")
+            .managed_dispatch = true;
+        Ok(())
+    }
+
+    pub fn start(&mut self, uid: Uuid) -> Result<(), InboxError> {
+        self.ensure_active(uid)?;
+        if matches!(self.calls[&uid].replies, Replies::Detached { .. }) {
+            self.record_dispatch(uid, true)?;
+        }
+        self.calls.get_mut(&uid).expect("active call").started = true;
+        Ok(())
+    }
+
+    pub fn reject(&mut self, uid: Uuid, reason: ToolRejection) -> Result<(), InboxError> {
+        self.ensure_active(uid)?;
+        self.finish_unstarted(uid, ReplyStatus::Rejected(reason))
+    }
+
+    // Rejection/expiry before a detached launch replaces both reserved events with
+    // one provider reply. Its typed status carries the reason without storing arguments.
+    fn finish_unstarted(&mut self, uid: Uuid, status: ReplyStatus) -> Result<(), InboxError> {
+        let call = self.calls.get_mut(&uid).ok_or(InboxError::InactiveCall)?;
+        if call.started {
+            return Err(InboxError::InactiveCall);
+        }
+        let message = StagedMessage::empty(MessageKind::ToolReply {
+            call: call.id.clone(),
+            status,
+        });
+        let released = match &mut call.replies {
+            Replies::Blocking(slot) if matches!(slot.state, ReplyState::Waiting) => {
+                slot.state = ReplyState::Ready(message);
+                None
+            }
+            Replies::Detached { receipt, result }
+                if matches!(receipt, Receipt::Pending)
+                    && result
+                        .as_ref()
+                        .is_some_and(|slot| matches!(slot.state, ReplyState::Waiting)) =>
+            {
+                *receipt = Receipt::Ready(message);
+                let slot = result.take().expect("unstarted result reservation");
+                Some(Charge {
+                    messages: 1,
+                    bytes: slot.bytes,
+                    resident_bytes: 0,
+                })
+            }
+            _ => return Err(InboxError::InactiveCall),
+        };
+        if let Some(charge) = released {
+            self.release(charge);
+        }
+        Ok(())
     }
 
     pub fn record_dispatch(&mut self, uid: Uuid, accepted: bool) -> Result<(), InboxError> {
@@ -377,13 +461,14 @@ impl Queue {
             .iter()
             .copied()
             .filter(|uid| {
-                matches!(
-                    self.calls[uid].replies,
-                    Replies::Detached {
-                        receipt: Receipt::Pending,
-                        ..
-                    }
-                )
+                !self.calls[uid].managed_dispatch
+                    && matches!(
+                        self.calls[uid].replies,
+                        Replies::Detached {
+                            receipt: Receipt::Pending,
+                            ..
+                        }
+                    )
             })
             .collect();
         for uid in unconfirmed {
@@ -469,6 +554,18 @@ impl Queue {
             .collect();
         expired.sort_unstable();
         for (_, uid) in expired {
+            if matches!(
+                self.calls[&uid].replies,
+                Replies::Detached {
+                    receipt: Receipt::Pending,
+                    ..
+                }
+            ) && self.calls[&uid].managed_dispatch
+            {
+                self.finish_unstarted(uid, ReplyStatus::Completed(ToolOutcome::TimedOut))
+                    .expect("expired unstarted detached call");
+                continue;
+            }
             let call = self.calls.get_mut(&uid).expect("expired pending call");
             let id = call.id.clone();
             let (slot, background) = call.completion_slot().expect("reserved timeout reply");
@@ -581,6 +678,112 @@ fn result_kind(call: ToolCallId, outcome: ToolOutcome, background: bool) -> Mess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_detached_approval_survives_finish_step_and_releases_on_rejection() {
+        let mut queue = Queue::new(InboxConfig::default(), std::env::temp_dir().into());
+        let calls = queue
+            .open_batch(&[ToolRequest {
+                provider_call_id: "needs-approval",
+                mode: ToolMode::Detached {
+                    completion_bytes: 64,
+                },
+                timeout: Duration::from_secs(30),
+            }])
+            .unwrap();
+        let uid = calls[0].uid;
+        queue.defer_dispatch(uid).unwrap();
+        queue.finish_dispatch();
+        assert!(queue.take_next(Instant::now()).is_none());
+        assert_eq!(queue.usage.messages, 2);
+        assert_eq!(queue.usage.bytes, 64);
+
+        queue.reject(uid, ToolRejection::ApprovalDenied).unwrap();
+        assert_eq!(queue.usage.messages, 1);
+        assert_eq!(queue.usage.bytes, 0);
+        let batch = queue.take_next(Instant::now()).unwrap();
+        assert_eq!(batch.messages.len(), 1);
+        assert!(matches!(
+            batch.messages[0].kind,
+            MessageKind::ToolReply {
+                status: ReplyStatus::Rejected(ToolRejection::ApprovalDenied),
+                ..
+            }
+        ));
+        queue.release(batch.charge);
+        assert!(queue.take_next(Instant::now()).is_none());
+        assert_eq!(queue.usage.messages, 0);
+        assert_eq!(queue.usage.resident_bytes, 0);
+    }
+
+    #[test]
+    fn an_unstarted_managed_detached_timeout_produces_one_terminal_provider_reply() {
+        let mut queue = Queue::new(InboxConfig::default(), std::env::temp_dir().into());
+        let calls = queue
+            .open_batch(&[ToolRequest {
+                provider_call_id: "never-approved",
+                mode: ToolMode::Detached {
+                    completion_bytes: 64,
+                },
+                timeout: Duration::from_secs(30),
+            }])
+            .unwrap();
+        let uid = calls[0].uid;
+        queue.defer_dispatch(uid).unwrap();
+        queue.finish_dispatch();
+        let deadline = queue.calls[&uid].deadline;
+        let batch = queue.take_next(deadline).unwrap();
+        assert_eq!(batch.messages.len(), 1);
+        assert!(matches!(
+            batch.messages[0].kind,
+            MessageKind::ToolReply {
+                status: ReplyStatus::Completed(ToolOutcome::TimedOut),
+                ..
+            }
+        ));
+        assert_eq!(queue.usage.messages, 1);
+        assert_eq!(queue.usage.bytes, 0);
+        queue.release(batch.charge);
+        assert!(queue.take_next(deadline).is_none());
+        assert_eq!(queue.usage.messages, 0);
+        assert_eq!(queue.start(uid), Err(InboxError::InactiveCall));
+    }
+
+    #[test]
+    fn handler_admission_is_single_use_and_cannot_be_replaced_by_a_rejection() {
+        let mut queue = Queue::new(InboxConfig::default(), std::env::temp_dir().into());
+        let calls = queue
+            .open_batch(&[ToolRequest {
+                provider_call_id: "run-once",
+                mode: ToolMode::Blocking { reply_bytes: 64 },
+                timeout: Duration::from_secs(30),
+            }])
+            .unwrap();
+        let uid = calls[0].uid;
+        queue.defer_dispatch(uid).unwrap();
+        queue.start(uid).unwrap();
+        assert_eq!(queue.start(uid), Err(InboxError::InactiveCall));
+        assert_eq!(
+            queue.reject(uid, ToolRejection::ApprovalDenied),
+            Err(InboxError::InactiveCall)
+        );
+        assert!(matches!(
+            queue.submit_completion(uid, ToolOutcome::Succeeded, "done"),
+            Ok(Submission::Ready(()))
+        ));
+        let batch = queue.take_next(Instant::now()).unwrap();
+        assert!(matches!(
+            batch.messages[0].kind,
+            MessageKind::ToolReply {
+                status: ReplyStatus::Completed(ToolOutcome::Succeeded),
+                ..
+            }
+        ));
+        queue.release(batch.charge);
+        assert_eq!(queue.usage.messages, 0);
+        assert_eq!(queue.usage.bytes, 0);
+        assert_eq!(queue.usage.resident_bytes, 0);
+    }
 
     #[test]
     fn default_memory_budget_counts_all_staged_payloads_until_commit() {

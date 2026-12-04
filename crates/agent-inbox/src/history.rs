@@ -5,7 +5,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
-    AgentAddress, HistoryMessage, MessageKind, ReplyStatus, ToolCallId, ToolOutcome,
+    AgentAddress, HistoryMessage, MessageKind, ReplyStatus, ToolCallId, ToolOutcome, ToolRejection,
     model::{MAX_MESSAGES, MAX_PAYLOAD_BYTES, validate_identifier},
 };
 
@@ -198,6 +198,9 @@ fn encode(kind: &MessageKind) -> (&'static str, Option<&ToolCallId>, Option<&'st
             let status = match status {
                 ReplyStatus::Dispatched => "dispatched",
                 ReplyStatus::DispatchFailed => "dispatch_failed",
+                ReplyStatus::Rejected(ToolRejection::UnknownTool) => "unknown_tool",
+                ReplyStatus::Rejected(ToolRejection::ApprovalDenied) => "approval_denied",
+                ReplyStatus::Rejected(ToolRejection::ApprovalUnavailable) => "approval_unavailable",
                 ReplyStatus::Completed(outcome) => encode_outcome(*outcome),
             };
             ("reply", Some(call), Some(status))
@@ -237,6 +240,9 @@ fn decode(row: &Row<'_>, sequence: i64, payload: &str) -> Result<HistoryEntry, S
             let status = match status {
                 "dispatched" => ReplyStatus::Dispatched,
                 "dispatch_failed" => ReplyStatus::DispatchFailed,
+                "unknown_tool" => ReplyStatus::Rejected(ToolRejection::UnknownTool),
+                "approval_denied" => ReplyStatus::Rejected(ToolRejection::ApprovalDenied),
+                "approval_unavailable" => ReplyStatus::Rejected(ToolRejection::ApprovalUnavailable),
                 status => ReplyStatus::Completed(decode_outcome(status).ok_or_else(invalid)?),
             };
             MessageKind::ToolReply {
