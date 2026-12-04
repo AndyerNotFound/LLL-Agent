@@ -94,8 +94,6 @@ android {
     }
 
     buildFeatures {
-        // XML 输入页暂时保留作回滚；新输入栏由 Compose 承载。
-        viewBinding = true
         compose = true
     }
 }
