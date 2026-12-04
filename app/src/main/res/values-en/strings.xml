@@ -11,6 +11,7 @@
     <string name="editing_close">Finish editing and clear</string>
     <string name="interject">Interject</string>
     <string name="record">Record</string>
+    <string name="record_stop">Stop recording</string>
     <string name="sheet_close">Close</string>
     <string name="more_tools">More tools</string>
     <string name="queue_title">Message queue</string>

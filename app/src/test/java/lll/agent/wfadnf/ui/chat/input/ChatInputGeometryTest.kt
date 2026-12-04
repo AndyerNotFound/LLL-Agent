@@ -8,8 +8,8 @@ import org.junit.Test
 /**
  * 几何的性质测试。
  *
- * 这里刻意**不抄定义式**：像 `assertEquals(ExpandedChromeHeight + FieldMaxHeight,
- * ExpandedCardMaxHeight)` 这样的断言，就是那个常量的定义本身，
+ * 这里刻意**不抄定义式**：像 `assertEquals(FieldExpandedTop + FieldExpandedBottomTotal,
+ * ExpandedChromeHeight)` 这样的断言，就是那个常量的定义本身，
  * 改定义的人会在同一个 commit 里把断言一起改掉，等于什么也锁不住。
  *
  * 所以这里只断言那些「换一种写法也必须成立」的性质：
@@ -94,13 +94,15 @@ class ChatInputGeometryTest {
 
     @Test
     fun `expanded chrome keeps the field inside the card`() {
-        // chrome 只由边距与按钮带构成，必然小于整张卡片的上限
+        // 展开态最小卡片高度 = chrome + 一行输入框，必须不低于收起态，
+        // 否则展开反而会「变矮」
         assertTrue(
-            ChatInputGeometry.ExpandedChromeHeight < ChatInputGeometry.ExpandedCardMaxHeight,
+            ChatInputGeometry.ExpandedChromeHeight + ChatInputGeometry.FieldMinHeight >=
+                ChatInputGeometry.CollapsedCardHeight,
         )
-        // 展开态上限至少要装得下收起态，否则展开会「变矮」
+        // 展开态的 chrome 比收起态整张卡片还高：按钮带从一行变成两行
         assertTrue(
-            ChatInputGeometry.ExpandedCardMaxHeight >= ChatInputGeometry.CollapsedCardHeight,
+            ChatInputGeometry.ExpandedChromeHeight > ChatInputGeometry.CollapsedCardHeight,
         )
     }
 
@@ -179,10 +181,13 @@ class ChatInputGeometryTest {
     fun `time scale stays ordered from press to container`() {
         // 只断言顺序：具体毫秒数属于调参，不锁
         assertTrue(ChatInputTime.PRESS < ChatInputTime.MORPH)
-        assertTrue(ChatInputTime.MORPH < ChatInputTime.COLOR)
+        // MORPH 与 COLOR 同档是有意的：M3 里按钮级形变与颜色过渡共用 medium2
+        assertTrue(ChatInputTime.MORPH <= ChatInputTime.COLOR)
         assertTrue(ChatInputTime.COLOR < ChatInputTime.CONTAINER)
-        // 波浪是持续动画，周期必须比任何一次形态变换都长
-        assertTrue(ChatInputTime.WAVE_PERIOD > ChatInputTime.CONTAINER)
+        // 容器变换进场 long2 比退场 medium4 长一档；
+        // 退场仍必须慢于按钮级过渡，否则收起时会出现「按钮先落、容器后落」
+        assertTrue(ChatInputTime.CONTAINER_EXIT < ChatInputTime.CONTAINER)
+        assertTrue(ChatInputTime.CONTAINER_EXIT > ChatInputTime.COLOR)
     }
 
     // ── 槽位分配 ──────────────────────────────────────────────────

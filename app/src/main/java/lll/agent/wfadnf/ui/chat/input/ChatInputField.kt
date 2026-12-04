@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,15 +19,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import lll.agent.wfadnf.R
 
-/** 输入文字的排版：16sp / 24sp 行高。 */
+/**
+ * 输入文字的排版：M3 `bodyLarge`（16sp / 24sp 行高）。
+ *
+ * 字号与行高仍从 [ChatInputGeometry] 取，`bodyLarge` 只提供字重、
+ * 字距这些几何不关心的部分 —— 两边同源，改基准不会漏掉这一处。
+ */
 @Composable
-internal fun inputTextStyle(): TextStyle = TextStyle(
+internal fun inputTextStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(
     fontSize = ChatInputGeometry.FieldTextSize,
     lineHeight = ChatInputGeometry.FieldLineHeight,
 )
@@ -43,14 +47,32 @@ internal fun inputTextStyle(): TextStyle = TextStyle(
  * 这里只负责文字与光标。因此它在三种形态之间是**同一个实例**，
  * 焦点不会丢，键盘也不会因为重组而收起。
  *
+ * ## 为什么是 [TextFieldValue] 而不是 String
+ *
+ * 上层要按**光标位置**判断触发词（`@` 提到人、`/` 选命令）：只拿到 String
+ * 时选完候选项只能整段替换，光标会跳到末尾，插在句子中间就会写错位置。
+ * 因此这里原样透传 [TextFieldValue]（含 `selection` / `composition`），
+ * 由调用方决定改完文字后把光标放到哪。
+ *
+ * ## 焦点
+ *
+ * 本组件**无状态**：不接 `focused` 参数，也不自己画焦点描边，
+ * 只用 [onFocusChange] 把焦点变化报上去。焦点态的视觉（卡片描边、
+ * 容器色）由调用方（`ChatInputBar`）决定 —— 描边画在卡片上，
+ * 输入框本身不占内边距，画在这里会被卡片裁掉。
+ *
+ * ## 回车
+ *
+ * `imeAction` 保持默认（`ImeAction.Default`）：回车就是换行，
+ * 没有「回车发送」这个分支，所以不存在 `sendOnEnter` 开关，
+ * 也不再需要 `KeyboardActions`。
+ *
  * [onHeightChange] 把实测高度回写出去，卡片高度据此推导。
  */
 @Composable
 internal fun ChatInputTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    sendOnEnter: Boolean,
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
     onFocusChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -86,10 +108,6 @@ internal fun ChatInputTextField(
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Sentences,
-            imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
-        ),
-        keyboardActions = KeyboardActions(
-            onSend = { if (sendOnEnter && value.isNotBlank()) onSubmit() },
         ),
         minLines = 1,
         // 不限行数：内容一直长到 maxHeight 后才转内部滚动。
@@ -102,7 +120,7 @@ internal fun ChatInputTextField(
                     .padding(contentPadding),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) {
+                if (value.text.isEmpty()) {
                     placeholderContent()
                 }
                 innerTextField()

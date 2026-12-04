@@ -3,9 +3,8 @@ package lll.agent.wfadnf.ui.chat.input
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -82,26 +82,32 @@ internal fun segmentShape(
     )
 }
 
-/** 组内间隔：宽度随按钮可见进度一起收缩，补位时不留缝。 */
+/**
+ * 组内间隔：宽度直接由可见进度缩放，补位时不留缝。
+ *
+ * 这里**不再自己跑动画**。传进来的 `reveal` 已经是
+ * `rememberAnimatedReveal` 的动画值，再套一层 `animateDpAsState`
+ * 等于给同一个量接了两级阻尼：间隔永远比按钮慢半拍，
+ * 展开时缝先张开、收起时缝后合上，看起来就是「先错位再对齐」。
+ * 节奏交给上游那一个进度值，这里只做乘法和夹取。
+ */
 @Composable
 internal fun SegmentGapSpacer(reveal: Float) {
-    val width by animateDpAsState(
-        targetValue = ChatInputGeometry.ButtonGap * reveal.coerceIn(0f, 1f),
-        animationSpec = chatInputTween(ChatInputTime.CONTAINER),
-        label = "segmentGap",
-    )
-    Box(Modifier.width(width))
+    Box(Modifier.width(ChatInputGeometry.ButtonGap * reveal.coerceIn(0f, 1f)))
 }
 
 /**
- * 48dp 图标按钮。
+ * 48dp 图标按钮（[ChatInputGeometry.ButtonSize]，正好是 M3 触控下限）。
  *
  * 交互态：
- * - [toggled]：容器混入主色，走 240ms 色彩渐变，不瞬间换色；
- * - 按下：四角向外缘圆角插值（160ms），图标缩到 0.92。
+ * - [toggled]：容器混入主色，走 300ms 色彩渐变，不瞬间换色；
+ * - 按下：四角向外缘圆角插值（300ms），图标缩到 0.92。
+ *
+ * 只有单击，没有长按分支：录音按钮原来把动作挂在长按上、单击是空 lambda，
+ * 短按只给涟漪不给结果，TalkBack 也读不出「长按可以录音」。
+ * 现在录音改成单击切换，`onLongClick` 参数随之删掉。
  */
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun ActionIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -109,7 +115,6 @@ internal fun ActionIconButton(
     outerStart: Float = 1f,
     outerEnd: Float = 1f,
     toggled: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
     containerColor: Color = standardButtonColor(),
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     tag: String? = null,
@@ -146,12 +151,12 @@ internal fun ActionIconButton(
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(resolvedContainer)
-            .combinedClickable(
+            .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = resolvedContent),
                 enabled = enabled,
+                role = Role.Button,
                 onClick = onClick,
-                onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -196,22 +201,27 @@ internal fun LeftButtonGroup(
             )
         }
         Spacer(Modifier.width(ChatInputGeometry.ButtonGap))
-        ModelChipButton(
-            label = modelLabel,
-            expanded = modelExpanded,
-            maxWidth = modelMaxWidth,
-            outerStart = 0f,
-            outerEnd = 1f,
-            onClick = onModelClick,
-            logo = modelLogo,
-        )
+        // 放不下就整个不组合：chip 宽度收到 0 时若仍然组合，
+        // 它会动画到 0 宽，把 48dp 的 logo 位压扁。
+        if (modelMaxWidth > 0.dp) {
+            ModelChipButton(
+                label = modelLabel,
+                expanded = modelExpanded,
+                maxWidth = modelMaxWidth,
+                outerStart = 0f,
+                outerEnd = 1f,
+                onClick = onModelClick,
+                logo = modelLogo,
+            )
+        }
     }
 }
 
 /**
  * 模型选择按钮。
  *
- * 收起：一颗 48dp 的圆，只显示模型 Logo。
+ * 收起：一颗 48dp 的圆（[ChatInputGeometry.ButtonSize] 就是 48dp，M3 触控下限），
+ * 只显示模型 Logo。
  * 展开：Logo 位置不动，右侧以容器变换把「思考强度 + 模型名称」滚出来，
  * 最大宽度到右组左边缘前 2dp 处；右组变宽时实时收窄。
  *
@@ -219,7 +229,6 @@ internal fun LeftButtonGroup(
  * 裁切才是「从 Logo 后面长出来」。
  */
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun ModelChipButton(
     label: String,
     expanded: Boolean,
@@ -262,9 +271,10 @@ internal fun ModelChipButton(
             .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(standardButtonColor())
             .testTag(ChatInputTags.MODEL_BUTTON)
-            .combinedClickable(
+            .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                role = Role.Button,
                 onClick = onClick,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -339,7 +349,6 @@ internal fun RightButtonGroup(
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onSendClick: () -> Unit,
-    onSendLongClick: (() -> Unit)?,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -385,10 +394,11 @@ internal fun RightButtonGroup(
         RevealingSlot(reveal = reveal.record) {
             val c = cornersOf(2)
             ActionIconButton(
-                onClick = { /* 短按不录音，只认长按 */ },
-                onLongClick = {
-                    if (recording) onStopRecording() else onStartRecording()
-                },
+                // 短按切换录音：点一下开始、再点一下停止。
+                // 原来单击是空 lambda、只认长按，TalkBack 读不出任何可用动作，
+                // 短按也只给涟漪不给结果。录音是「开关」而不是「按住说话」，
+                // 所以单击就是它的主操作，长按分支随之删掉。
+                onClick = { if (recording) onStopRecording() else onStartRecording() },
                 outerStart = c.first,
                 outerEnd = c.second,
                 toggled = recording,
@@ -396,7 +406,11 @@ internal fun RightButtonGroup(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Mic,
-                    contentDescription = stringResource(R.string.record),
+                    // 录音中要读成「停止录音」，否则 TalkBack 只会重复「录音」，
+                    // 用户无法判断这一下按下去会发生什么。
+                    contentDescription = stringResource(
+                        if (recording) R.string.record_stop else R.string.record,
+                    ),
                 )
             }
         }
@@ -408,7 +422,6 @@ internal fun RightButtonGroup(
                 outerStart = c.first,
                 outerEnd = c.second,
                 onClick = onSendClick,
-                onLongClick = onSendLongClick,
             )
         }
     }
@@ -418,8 +431,9 @@ internal fun RightButtonGroup(
  * 0dp ↔ 48dp 的进退场槽位。
  *
  * 宽度直接由可见进度缩放，按钮本身等比缩小保持正圆，
- * 所以它是「从 0 长出来」而不是淡入淡出。间隔由 [SegmentGapSpacer] 同源驱动，
- * 两者用同一个进度值，补位时不会错一帧。
+ * 所以它是「从 0 长出来」而不是淡入淡出。间隔由 [SegmentGapSpacer] 同源驱动：
+ * 两边读的是**同一个** `reveal` 动画值，中间没有第二级动画，
+ * 因此间隔与按钮的宽度在同一帧里同进同退。
  */
 @Composable
 private fun RowScope.RevealingSlot(
@@ -455,16 +469,14 @@ private fun RowScope.RevealingSlot(
  * - [SendVisual.Ready]：待发送，混主色；
  * - [SendVisual.Stop]：中止，混错误色。
  *
- * 状态之间换色走 240ms 渐变，图标纵向滚动替换，两者同帧起跑。
+ * 状态之间换色走 300ms 渐变（`DurationMedium2`），图标纵向滚动替换，两者同帧起跑。
  */
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun SendButton(
     visual: SendVisual,
     outerStart: Float,
     outerEnd: Float,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val isStop = visual == SendVisual.Stop
@@ -514,12 +526,12 @@ internal fun SendButton(
             .testTag(ChatInputTags.SEND)
             .clip(segmentShape(outerStart, outerEnd, cornerProgress))
             .background(container)
-            .combinedClickable(
+            .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = contentColor),
                 enabled = visual != SendVisual.Hidden,
+                role = Role.Button,
                 onClick = onClick,
-                onLongClick = onLongClick.takeIf { visual == SendVisual.Ready },
             ),
         contentAlignment = Alignment.Center,
     ) {

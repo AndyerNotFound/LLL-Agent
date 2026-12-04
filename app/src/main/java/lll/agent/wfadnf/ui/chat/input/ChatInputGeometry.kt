@@ -134,9 +134,6 @@ internal object ChatInputGeometry {
     /** 卡片高度里除去输入框之外的那一截。 */
     val ExpandedChromeHeight: Dp = FieldExpandedTop + FieldExpandedBottomTotal
 
-    /** 展开态卡片高度上限：chrome + 输入框上限。 */
-    val ExpandedCardMaxHeight: Dp = ExpandedChromeHeight + FieldMaxHeight
-
     // ── 抽屉卡片 ──────────────────────────────────────────────────
 
     /** 抽屉内边距。 */

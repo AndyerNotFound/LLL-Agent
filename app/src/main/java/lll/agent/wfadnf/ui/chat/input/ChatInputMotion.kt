@@ -4,11 +4,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,42 +21,65 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 全项目唯一的时间刻度。
  *
- * 只保留六档：再多的档位在实现时就会开始「凭手感挑一个数」，
+ * 只保留五档：再多的档位在实现时就会开始「凭手感挑一个数」，
  * 最后同一类动作在不同组件里跑着不同频率，看起来就是散的。
  *
+ * 每一档都直接落在 Material 3 的 motion token 上，不再自己编毫秒数
+ * （对应 `MotionTokens.DurationShort2/Medium2/Medium4/Long2`）。
+ *
  * 每一档只对应一类语义，选档看语义，不看「觉得快不快」：
- * - [PRESS]      点按反馈（涟漪、按下高亮）
- * - [MORPH]      单颗按钮自身的形变（圆角插值、图标缩放）
- * - [COLOR]      颜色渐变、图标与内容的滚动替换
- * - [CONTAINER]  尺寸 / 位置 / 显隐 / 进退场，主节拍
- * - [WAVE]       预警条波浪，只做周期，不做进度
+ * - [PRESS]           点按反馈（涟漪、按下高亮）
+ * - [MORPH]           单颗按钮自身的形变（圆角插值、图标缩放）
+ * - [COLOR]           颜色渐变、图标与内容的滚动替换
+ * - [CONTAINER]       尺寸 / 位置 / 显隐 / 进场，主节拍
+ * - [CONTAINER_EXIT]  同一类容器变换的退场
+ *
+ * [MORPH] 与 [COLOR] 取同一档不是笔误：M3 里按钮级形变与颜色过渡
+ * 共用 medium2，只有容器级变换才升到 long 档。进场比退场长一档
+ * 也是官方的容器变换节奏（进场 long2、退场 medium4）。
  */
 internal object ChatInputTime {
-    const val PRESS = 90
-    const val MORPH = 160
-    const val COLOR = 240
-    const val CONTAINER = 384
+    /** `DurationShort2` = 100ms。 */
+    const val PRESS = 100
 
-    /** 波浪周期；相位连续推进，不随状态重置。 */
-    const val WAVE_PERIOD = 2400
+    /** `DurationMedium2` = 300ms。 */
+    const val MORPH = 300
+
+    /** `DurationMedium2` = 300ms。 */
+    const val COLOR = 300
+
+    /** `DurationLong2` = 500ms；容器变换进场。 */
+    const val CONTAINER = 500
+
+    /**
+     * `DurationMedium4` = 400ms；容器变换退场。
+     *
+     * 退场比进场短一档：收起来要利落，展开才值得看。
+     * 方向由调用方判断，[chatInputTween] 的默认值仍是 [CONTAINER]。
+     */
+    const val CONTAINER_EXIT = 400
 }
 
 /**
- * M3 emphasized 曲线。
+ * M3 `EasingEmphasized` = cubic-bezier(0.2, 0, 0, 1)。
  *
- * 原来那套 (0.32, 0.72, 0, 1) 起手太冲：在 384ms 这个长度上，
- * 前半段像在赶、后半段像在拖。emphasized 在长时长下更稳。
+ * 起手不冲、末段拉长；在 500ms 的容器变换上不会前半段像在赶、后半段像在拖。
  */
 internal val ChatInputEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-/** 内容滚动的出入曲线：比主曲线略快，收尾才不至于钝。 */
-internal val ChatInputScrollEasing: Easing = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
+/**
+ * M3 `EasingEmphasizedDecelerate` = cubic-bezier(0.05, 0.7, 0.1, 1)。
+ *
+ * 只给「内容替换」用：起手就把位移走掉大半、末段拉长减速。
+ * 原来那条 (0.3, 0, 0.1, 1) 不在 M3 曲线表里，而且整段都比主曲线**慢**
+ * （x = 0.25 时进度 0.434，主曲线 0.607），和同一段 slide 抢节拍。
+ */
+internal val ChatInputScrollEasing: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 
 internal fun <T> chatInputTween(
     durationMillis: Int,
@@ -66,7 +87,7 @@ internal fun <T> chatInputTween(
 ): TweenSpec<T> = tween(durationMillis = durationMillis, easing = easing)
 
 /**
- * 容器变换的尺寸节流器。
+ * 容器变换的浮点节流器，用于 0..1 的进度量。
  *
  * 语义是「每 [durationMillis] 内只重新计算一次」：
  * - 目标变化时立刻从当前值开始变换；
@@ -77,25 +98,6 @@ internal fun <T> chatInputTween(
  * `animateTo` 时新值只会覆盖待取值，跑完才被消费 —— 正好是节流，
  * 而且不需要任何墙上时钟，测试里跟着 compose 时钟走。
  */
-@Composable
-internal fun rememberContainerHeight(
-    target: Dp,
-    durationMillis: Int = ChatInputTime.CONTAINER,
-): State<Dp> {
-    val animatable = remember { Animatable(target, Dp.VectorConverter) }
-    val flow = remember { MutableStateFlow(target to durationMillis) }
-    SideEffect { flow.value = target to durationMillis }
-    LaunchedEffect(Unit) {
-        flow.collect { (goal, duration) ->
-            if (goal != animatable.value) {
-                animatable.animateTo(goal, chatInputTween(duration))
-            }
-        }
-    }
-    return animatable.asState()
-}
-
-/** 浮点版容器变换节流器，用于 0..1 的进度量。 */
 @Composable
 internal fun rememberContainerProgress(
     target: Float,
@@ -156,12 +158,12 @@ internal fun verticalScrollTransform(
     slideInVertically(
         animationSpec = tween(durationMillis, easing = ChatInputScrollEasing),
         initialOffsetY = { it },
-    ) + fadeIn(tween(durationMillis))
+    ) + fadeIn(tween(durationMillis, easing = ChatInputScrollEasing))
     ) togetherWith (
     slideOutVertically(
         animationSpec = tween(durationMillis, easing = ChatInputScrollEasing),
         targetOffsetY = { -it },
-    ) + fadeOut(tween(durationMillis))
+    ) + fadeOut(tween(durationMillis, easing = ChatInputScrollEasing))
     )
 
 /** 用滚动过渡替换内容的容器；高度变化由 [SizeTransform] 吸收，避免换行时硬跳。 */

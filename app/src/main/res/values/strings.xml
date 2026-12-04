@@ -12,6 +12,7 @@
     <string name="editing_close">结束编辑并清空</string>
     <string name="interject">插话</string>
     <string name="record">录音</string>
+    <string name="record_stop">停止录音</string>
     <string name="sheet_close">关闭</string>
     <string name="more_tools">更多工具</string>
     <string name="queue_title">消息队列</string>

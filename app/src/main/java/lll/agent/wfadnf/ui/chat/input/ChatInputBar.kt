@@ -1,5 +1,6 @@
 package lll.agent.wfadnf.ui.chat.input
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -45,6 +46,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.delay
@@ -99,7 +102,7 @@ data class ChatInputCallbacks(
  *
  * ## 高度的唯一来源
  *
- * `morph` 是「收起 / 展开」的连续进度（384ms）。输入框的上、下、左、右
+ * `morph` 是「收起 / 展开」的连续进度（CONTAINER = 500ms）。输入框的上、下、左、右
  * 内边距都由它插值，卡片高度 = 上 + 输入框高度 + 下，三者都是动画值，
  * 因此外轮廓是一条连续曲线，不存在两套高度互相裁剪。
  *
@@ -118,6 +121,19 @@ fun ChatInputBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+
+    // 输入框的真实状态：文字来自 state.value，光标位置只存在这里。
+    // 触发词要按「光标前那个 token」判断，选完候选项要插在光标处，
+    // 所以必须用 TextFieldValue —— String 拿不到光标。
+    var fieldValue by remember { mutableStateOf(TextFieldValue(state.value)) }
+    // 外部改了文字（发送清空、回填队列消息）时同步过来，光标落在末尾
+    LaunchedEffect(state.value) {
+        if (fieldValue.text != state.value) {
+            fieldValue = TextFieldValue(state.value, TextRange(state.value.length))
+        }
+    }
+    // 焦点态由输入框上报，卡片描边据此变色（M3 的焦点指示）
+    var fieldFocused by remember { mutableStateOf(false) }
 
     val action = InputActionState(
         hasContent = state.value.isNotEmpty(),
@@ -153,7 +169,7 @@ fun ChatInputBar(
     val imeBottomPx = imeInsets.getBottom(density)
     val targetWindowBottom = with(density) { maxOf(imeBottomPx, navBottomPx).toDp() }
     // imePadding() 是瞬间归零的：键盘一收，输入栏硬切下移，与卡片形变对不上。
-    // 这里自己把 IME 高度做成 384ms 动画，收起键盘也走同一段过渡。
+    // 这里自己把 IME 高度做成 CONTAINER 动画，收起键盘也走同一段过渡。
     val windowBottomInset by animateDpAsState(
         targetValue = if (applyWindowInsets) targetWindowBottom else 0.dp,
         animationSpec = chatInputTween(ChatInputTime.CONTAINER),
@@ -169,7 +185,7 @@ fun ChatInputBar(
         }
     }
     // 压住的节拍单独计时。原先 delay 写在 collect 里，会**阻塞后续事件**：
-    // 键盘收起后 384ms 内又弹起时，keyboardVisible 一直停在 false，
+    // 键盘收起后 CONTAINER 内又弹起时，keyboardVisible 一直停在 false，
     // bottomInset 就按「键盘没开」算，卡片会被顶到错误位置一整个节拍。
     LaunchedEffect(keyboardHold) {
         if (keyboardHold) {
@@ -180,19 +196,21 @@ fun ChatInputBar(
 
     // ── 抽屉 ─────────────────────────────────────────────────────
     var drawerSource by remember { mutableStateOf(DrawerSource.None) }
-    var triggerDismissed by remember { mutableStateOf(false) }
-    LaunchedEffect(state.value) { triggerDismissed = false }
-    val trigger = if (triggerDismissed) null else menuTriggerFor(state.value)
+    // 选完候选项后那个 token 视为「已解析」，抽屉不再为它重开。
+    // 记 token 而不是布尔：光标挪走或 token 变了，触发词重新生效；
+    // 用布尔 +「文字一变就复位」的话，插入候选本身就会把抽屉弹回来。
+    var dismissedToken by remember { mutableStateOf<String?>(null) }
+    val tokenBeforeCaret = triggerTokenBeforeCaret(fieldValue)
+    val trigger = if (tokenBeforeCaret == dismissedToken) null else menuTriggerFor(fieldValue)
     // 编辑中优先级最高；其次是 @ / 触发；最后是手动点开
-    val resolvedDrawer = when {
-        state.editing -> DrawerSource.Editing
-        trigger != null -> DrawerSource.Trigger
-        drawerSource == DrawerSource.Quick -> DrawerSource.Quick
-        else -> DrawerSource.None
-    }
+    val resolvedDrawer = resolveDrawerSource(
+        editing = state.editing,
+        trigger = trigger,
+        manual = drawerSource,
+    )
     val drawerOpen = resolvedDrawer != DrawerSource.None
     // 抽屉展开进度。
-    // 用 rememberContainerProgress（384ms 节流）而不是 animateFloatAsState：
+    // 用 rememberContainerProgress（容器节流）而不是 animateFloatAsState：
     // 抽屉是「容器变换」，节流才能保证被打断时以当前形状变换到新形状。
     val drawerProgress by rememberContainerProgress(
         target = if (drawerOpen) 1f else 0f,
@@ -200,11 +218,13 @@ fun ChatInputBar(
     // 粘性抽屉类型：收起动画期间（progress > 0）保持最后显示的内容。
     // 否则关闭编辑中时 editing 先变 false、抽屉内容瞬跳成空快捷消息列表
     // （"No Quick Message"），然后才收起。
+    // 先算 displayDrawer 再更新 lastDrawer：本帧有新来源时新来源压过粘性值，
+    // 否则从快捷消息切到 @ 的那一帧会闪一下旧内容。
     var lastDrawer by remember { mutableStateOf(DrawerSource.None) }
-    if (resolvedDrawer != DrawerSource.None) {
-        lastDrawer = resolvedDrawer
+    val displayDrawer = stickyDrawerSource(resolvedDrawer, lastDrawer, drawerProgress)
+    if (displayDrawer != DrawerSource.None) {
+        lastDrawer = displayDrawer
     }
-    val displayDrawer = if (drawerProgress > 0f) lastDrawer else resolvedDrawer
     val drawerItems = when (displayDrawer) {
         DrawerSource.Quick -> state.quickMessages.map { InputMenuItem(it.title, it.content) }
         DrawerSource.Trigger -> state.triggerItems
@@ -213,7 +233,7 @@ fun ChatInputBar(
 
     fun closeDrawer() {
         drawerSource = DrawerSource.None
-        triggerDismissed = true
+        dismissedToken = tokenBeforeCaret
         if (state.editing) {
             // 关闭编辑中：结束编辑并清空输入框
             callbacks.onValueChange("")
@@ -225,6 +245,22 @@ fun ChatInputBar(
     var floatingOpen by remember { mutableStateOf(false) }
     var queueExpanded by remember { mutableStateOf(false) }
     var sheetKind by remember { mutableStateOf(SheetKind.None) }
+
+    // 系统返回键先收最上层的浮层，全收完才交还给系统（退出页面）。
+    // 之前整个输入栏没有 BackHandler：抽屉 / 浮窗 / sheet 开着时按返回，
+    // 直接把 Activity 退掉了。
+    BackHandler(
+        enabled = drawerOpen || floatingOpen || queueExpanded || sheetKind != SheetKind.None,
+    ) {
+        when {
+            sheetKind != SheetKind.None -> sheetKind = SheetKind.None
+            drawerOpen -> closeDrawer()
+            else -> {
+                floatingOpen = false
+                queueExpanded = false
+            }
+        }
+    }
 
     val expandedLayout = keyboardVisible || state.value.isNotEmpty() ||
         keyboardHold || state.editing
@@ -264,15 +300,11 @@ fun ChatInputBar(
     // 卡片底部距屏幕底的距离（IME / 导航栏 + 底部 inset）
     val cardBottomFromScreen = windowBottomInset + bottomInset
 
-    // 四边内边距：收起 ↔ 展开之间连续插值（提前算，输入框高度上限依赖 top/bottom）
+    // 上边距：收起 ↔ 展开之间连续插值（提前算，输入框高度上限依赖它）。
+    // 下边距不再单独插值：卡片高度走 cardChrome(morph)，它已经含了上下两边。
     val fieldTop = lerp(
         ChatInputGeometry.CardEdgePadding,
         ChatInputGeometry.FieldExpandedTop,
-        morph,
-    )
-    val fieldBottom = lerp(
-        ChatInputGeometry.CardEdgePadding,
-        ChatInputGeometry.FieldExpandedBottomTotal,
         morph,
     )
 
@@ -286,10 +318,9 @@ fun ChatInputBar(
     )
     // 输入框实测的自然高度，是卡片高度的唯一输入
     var fieldNaturalHeight by remember { mutableStateOf(ChatInputGeometry.FieldMinHeight) }
-    // 用 animateDpAsState 而不是 rememberContainerHeight：
-    // 后者是 384ms 节流（每 384ms 才重算一次目标），打字时每敲一个字符
-    // 就重起一段动画，尺寸永远滞后一截，手感不跟手。
-    // 打字场景要的是连续跟手，这里不能用容器变换的节流器。
+    // 打字场景要连续跟手，所以用 animateDpAsState 而不是容器变换的节流器：
+    // 节流器每 CONTAINER 才重算一次目标，每敲一个字符就重起一段动画，
+    // 尺寸永远滞后一截。
     val fieldHeight by animateDpAsState(
         targetValue = fieldNaturalHeight.coerceIn(
             ChatInputGeometry.FieldMinHeight,
@@ -313,33 +344,27 @@ fun ChatInputBar(
     )
 
     // ── 卡片高度 ─────────────────────────────────────────────────
-    // 卡片高度由输入框推导，也要跟手：打字时它若走 384ms 节流，
-    // 卡片会比输入框慢一截，看起来就是「输入框先长、卡片后撑」。
-    val naturalCardHeight = fieldTop + fieldHeight + fieldBottom
-    val cardHeight by animateDpAsState(
-        targetValue = naturalCardHeight,
-        animationSpec = chatInputTween(ChatInputTime.MORPH),
-        label = "cardHeight",
-    )
+    // chrome 由 morph 插值（纯函数 cardChrome），输入框高度已经是动画值，
+    // 两者相加就是卡片高度 —— **不再套第二层动画**：原先 fieldHeight 缓动一次、
+    // cardHeight 再缓动一次，卡片会比输入框慢整整一拍，看起来就是
+    //「输入框先长、卡片后撑」。
+    val cardHeight = cardChrome(morph) + fieldHeight
 
     // ── 抽屉可用高度 ─────────────────────────────────────────────
-    val drawerCeiling = drawerTopLimit(statusBarHeight)
-    val drawerTotalMax = (screenHeight - cardBottomFromScreen - drawerCeiling)
-        .coerceAtLeast(cardHeight)
-    val availableAboveCard = (drawerTotalMax - cardHeight).coerceAtLeast(0.dp)
-
-    // 抽屉实际露出高度。
-    // 编辑中抽屉永远只露一条标题（EditDrawerReveal），与是否全屏无关——
-    // 之前非全屏时它退化成 minOf(availableAboveCard, DrawerMaxReveal)，
-    // 和普通抽屉一样占 256/327dp，所以编辑中也「占位很高」。
-    // 普通抽屉：全屏用固定值（与 drawerReserve 一致），非全屏受可用空间限制。
-    val drawerReveal = when (displayDrawer) {
-        DrawerSource.Editing -> ChatInputGeometry.EditDrawerReveal
-        else -> minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal)
-    }
+    val availableAboveCard = drawerAvailableAboveCard(
+        screenHeight = screenHeight,
+        cardBottomFromScreen = cardBottomFromScreen,
+        cardHeight = cardHeight,
+        ceiling = drawerTopLimit(statusBarHeight),
+    )
+    // 抽屉实际露出高度：编辑中恒为一条标题的高度，普通抽屉受可用空间限制。
+    val drawerRevealHeight = drawerReveal(
+        availableAboveCard = availableAboveCard,
+        editing = displayDrawer == DrawerSource.Editing,
+    )
     // 卡片栈（含抽屉）的占用高度：抽屉关闭时只占卡片高，打开时露出 reveal。
     // 抽屉本体用固定全展开高度 + translationY 滑动，外层 Box 用这个高度裁剪。
-    val drawerStackHeight = cardHeight + drawerReveal * drawerProgress
+    val drawerStack = drawerStackHeight(cardHeight, drawerRevealHeight, drawerProgress)
 
     // ── 模型 chip ────────────────────────────────────────────────
     val chipMaxWidth = modelChipMaxWidth(cardWidth, rightWidth)
@@ -347,12 +372,6 @@ fun ChatInputBar(
         state.thinkingLabel?.let { append(it).append(" · ") }
         append(state.modelName.orEmpty())
     }
-
-    // ── 附属区是否需要出现 ───────────────────────────────────────
-    // 高度由 InputAuxBlock 自己按容器变换收放，这里只决定要不要组合它
-    val auxVisible = state.aux.queued.isNotEmpty() ||
-        state.aux.moreTools.visible ||
-        state.aux.warning.visible
 
     Box(modifier = modifier.fillMaxSize()) {
         // ── 图层 -2：编辑中遮罩 ───────────────────────────────────
@@ -391,77 +410,82 @@ fun ChatInputBar(
             verticalArrangement = Arrangement.Bottom,
         ) {
             // ── 图层 0：卡片上方附属区 ────────────────────────────
-            // 全屏时传 collapsed，让它自己收拢到 0 高度，
-            // 这样卡片顶边的位移是连续的，而不是整块突然消失
-            if (auxVisible) {
-                InputAuxBlock(
-                    state = state.aux,
-                    running = state.running,
-                    collapsed = false,
-                    onEvent = { event ->
-                        when (event) {
-                            InputAuxEvent.QueueClick -> {
-                                queueExpanded = !queueExpanded
-                                if (queueExpanded) floatingOpen = false
-                            }
-
-                            InputAuxEvent.MoreToolsClick -> {
-                                floatingOpen = !floatingOpen
-                                if (floatingOpen) queueExpanded = false
-                            }
-
-                            else -> callbacks.onAuxEvent(event)
+            // 始终组合：附属区的高度由 InputAuxBlock 自己按容器变换收放。
+            // 之前这里用 if (auxVisible) 决定要不要组合，结果附属区一隐藏
+            // 就被摘出组合，它自己的收起动画永远跑不到，整块瞬跳消失。
+            InputAuxBlock(
+                state = state.aux,
+                running = state.running,
+                collapsed = false,
+                onEvent = { event ->
+                    when (event) {
+                        InputAuxEvent.QueueClick -> {
+                            queueExpanded = !queueExpanded
+                            if (queueExpanded) floatingOpen = false
                         }
-                    },
-                    toolsExpanded = floatingOpen,
-                    queueExpanded = queueExpanded,
-                    toolsItems = state.moreToolsItems,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+
+                        InputAuxEvent.MoreToolsClick -> {
+                            floatingOpen = !floatingOpen
+                            if (floatingOpen) queueExpanded = false
+                        }
+
+                        else -> callbacks.onAuxEvent(event)
+                    }
+                },
+                toolsExpanded = floatingOpen,
+                queueExpanded = queueExpanded,
+                toolsItems = state.moreToolsItems,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             // ── 卡片栈：抽屉 / 卡片 / 按钮 同底对齐 ────
-            // 高度用动画的 drawerStackHeight，但**不在这一层裁剪**——卡片的
+            // 高度用动画的 drawerStack，但**不在这一层裁剪**——卡片的
             // outwardStroke 是向外描边，若在卡片栈层 clip 会连描边一起裁掉。
             // 裁剪只收进抽屉自己的容器里（下面那个 Box）。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(drawerStackHeight),
+                    .height(drawerStack),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 // 图层 1：抽屉单独的裁剪容器（抽屉滑出部分只在这里被裁）
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .height(drawerStackHeight)
+                        .height(drawerStack)
                         .clipToBounds(),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     ChatInputDrawer(
                         progress = drawerProgress,
-                        reveal = drawerReveal,
+                        reveal = drawerRevealHeight,
                         items = drawerItems,
                         cardWidth = cardWidth,
                         cardHeight = cardHeight,
                         editing = displayDrawer == DrawerSource.Editing,
                         onDismiss = { closeDrawer() },
                         onSelect = { item ->
-                            when (resolvedDrawer) {
-                                DrawerSource.Quick -> callbacks.onValueChange(
-                                    appendQuickMessage(state.value, item.subtitle),
-                                )
+                            // 用 displayDrawer 而不是 resolvedDrawer：收起动画期间
+                            // 用户仍可能点中列表项，那时 resolvedDrawer 已经是 None，
+                            // 原来的 when 会静默吞掉这次点击。
+                            val next = when (displayDrawer) {
+                                DrawerSource.Quick ->
+                                    appendQuickMessage(fieldValue, item.subtitle)
 
-                                DrawerSource.Trigger -> callbacks.onValueChange(
-                                    insertTriggerSelection(state.value, item.title),
-                                )
+                                DrawerSource.Trigger ->
+                                    insertTriggerSelection(fieldValue, item.title)
 
-                                else -> Unit
+                                else -> null
+                            }
+                            if (next != null) {
+                                fieldValue = next
+                                callbacks.onValueChange(next.text)
+                                // 记下插入后的 token：抽屉不再为它重开
+                                dismissedToken = triggerTokenBeforeCaret(next)
                             }
                             drawerSource = DrawerSource.None
-                            triggerDismissed = true
                         },
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
 
@@ -473,7 +497,13 @@ fun ChatInputBar(
                         .height(cardHeight)
                         .outwardStroke(
                             radius = ChatInputGeometry.CardRadius,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            // 焦点指示：聚焦时描边换成主色（M3 的文字栏聚焦时
+                            // indicator 必须变色），失焦回到 outlineVariant
+                            color = if (fieldFocused) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            },
                             width = ChatInputGeometry.CardStrokeWidth,
                         )
                         .testTag(ChatInputTags.CARD),
@@ -493,11 +523,12 @@ fun ChatInputBar(
                         contentAlignment = Alignment.TopStart,
                     ) {
                         ChatInputTextField(
-                            value = state.value,
-                            onValueChange = callbacks.onValueChange,
-                            onSubmit = ::submit,
-                            sendOnEnter = false,
-                            onFocusChange = {},
+                            value = fieldValue,
+                            onValueChange = { next ->
+                                fieldValue = next
+                                callbacks.onValueChange(next.text)
+                            },
+                            onFocusChange = { fieldFocused = it },
                             // 显示高度由外层 Box 裁切，这里按内容自然测量；
                             // 若把动画高度当约束传下去，量到的就是被夹过的值，
                             // 写回目标高度后形成自反馈，卡片再也长不开。
@@ -557,7 +588,9 @@ fun ChatInputBar(
                         sendVisual = sendVisual,
                         quickToggled = resolvedDrawer == DrawerSource.Quick,
                         onQuickClick = {
-                            triggerDismissed = true
+                            // 手动开关抽屉时把当前 token 记成「已解析」，
+                            // 否则点一下关掉会立刻被触发词再弹开
+                            dismissedToken = tokenBeforeCaret
                             drawerSource = if (resolvedDrawer == DrawerSource.Quick) {
                                 DrawerSource.None
                             } else {
@@ -570,7 +603,6 @@ fun ChatInputBar(
                         onStartRecording = callbacks.onStartRecording,
                         onStopRecording = callbacks.onStopRecording,
                         onSendClick = ::submit,
-                        onSendLongClick = null,
                     )
                 }
 

@@ -2,10 +2,23 @@ package lll.agent.wfadnf.ui.chat.input
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+
+/**
+ * 进度量统一夹到 0..1，NaN 视为 0。
+ *
+ * `Float.coerceIn` 对 NaN 两个比较都是 false，会原样把 NaN 返回；
+ * 一个 NaN 传进 Dp 乘法会把整条尺寸链污染成 NaN，布局直接塌掉。
+ * 所有吃「进度」的函数都过这一道，防御策略保持一致。
+ */
+private fun progress01(value: Float): Float =
+    if (value.isNaN()) 0f else value.coerceIn(0f, 1f)
 
 /** 一条快捷消息。 */
 @Immutable
@@ -19,7 +32,7 @@ data class QuickMessage(
 data class InputMenuItem(
     val title: String,
     val subtitle: String,
-    /** 有图标时主标题右边距图标 8dp；为 null 时主标题直接贴左内边距。 */
+    /** 有图标时，主标题与它左侧图标之间留 8dp；为 null 时主标题直接贴左内边距。 */
     val icon: ImageVector? = null,
 )
 
@@ -113,10 +126,19 @@ internal fun rightGroupRevealFor(state: InputActionState): RightGroupReveal = Ri
     send = if (state.sendVisible) 1f else 0f,
 )
 
-/** 右组当前宽度：可见按钮 + 它们之间的 2dp 间隔，按进度连续缩放。 */
+/**
+ * 右组当前宽度：可见按钮 + 它们之间的 [ChatInputGeometry.ButtonGap]，按进度连续缩放。
+ *
+ * 三个 reveal 各自夹在 0..1：传进越界或 NaN 的进度只当作「全隐藏 / 全显现」，
+ * 不会算出负宽度（邻居 `outerEdgeFactors` 也是这么夹的，两处防御策略一致）。
+ * 结果因此恒在「一颗按钮」到「四颗按钮 + 三个间隔」之间。
+ */
 internal fun rightGroupWidth(reveal: RightGroupReveal): Dp {
-    val visible = 1f + reveal.interject + reveal.record + reveal.send
-    val gaps = reveal.interject + reveal.record + reveal.send
+    val interject = progress01(reveal.interject)
+    val record = progress01(reveal.record)
+    val send = progress01(reveal.send)
+    val visible = 1f + interject + record + send
+    val gaps = interject + record + send
     return ChatInputGeometry.ButtonSize * visible +
         ChatInputGeometry.ButtonGap * gaps
 }
@@ -124,8 +146,14 @@ internal fun rightGroupWidth(reveal: RightGroupReveal): Dp {
 /**
  * 模型 chip 展开后的最大宽度。
  *
- * 左组是「更多 + 模型 chip」，右组是若干按钮；chip 展开到距右组左边缘 2dp 处停下，
- * 右组变宽（录音、插话、发送出现）时 chip 实时收窄，永不重叠。
+ * 左组是「更多 + 模型 chip」，右组是若干按钮；chip 展开到距右组左边缘
+ * 一个 [ChatInputGeometry.ButtonGap] 处停下，右组变宽（录音、插话、发送出现）时
+ * chip 实时收窄，永不重叠。
+ *
+ * 放不下时返回 **0dp**，调用方据此把 chip 隐藏掉。
+ * 这里以前是 `coerceAtLeast(ButtonSize)`：窄窗口下剩余宽度算出来是负数
+ * （例：80dp 卡宽 + 4 颗按钮 → −90.24dp），被抬成 30.72dp 后 chip 反而比可用空间还宽，
+ * 压到右组上。0dp 才是「没地方」的正确答案。
  *
  * @param cardWidth 卡片外宽（已扣屏幕边距）。
  * @param rightWidth 右组当前实际宽度。
@@ -134,17 +162,17 @@ internal fun modelChipMaxWidth(cardWidth: Dp, rightWidth: Dp): Dp {
     val inner = cardWidth - ChatInputGeometry.CardEdgePadding * 2
     val leftFixed = ChatInputGeometry.ButtonSize + ChatInputGeometry.ButtonGap
     val reserved = leftFixed + ChatInputGeometry.ButtonGap + rightWidth
-    return (inner - reserved).coerceAtLeast(ChatInputGeometry.ButtonSize)
+    val available = inner - reserved
+    // 连一颗按钮（chip 收起态就是一颗圆）都放不下时按「没地方」处理。
+    return if (available >= ChatInputGeometry.ButtonSize) available else 0.dp
 }
 
 /**
- * 输入框高度上限：卡片顶边不能越过状态栏下 8dp。
+ * 输入框高度上限：卡片顶边不能越过状态栏下 [ChatInputGeometry.StatusBarGap]。
  *
- * 卡片高度 = 上边距 + 输入框 + 下边距（按钮带），
+ * 卡片高度 = chrome（见 [cardChrome]）+ 输入框高度，
  * 卡片底边距屏幕底 = 底部占用（IME / 导航栏 + inset），
- * 所以输入框上限 = 屏幕高 − 状态栏 − 8dp 安全距 − 底部占用 − 上下边距。
- *
- * 原「全屏输入」高度就是这个值，现在并进展开态上限。
+ * 所以输入框上限 = 屏幕高 − 状态栏 − 安全距 − 底部占用 − chrome。
  */
 internal fun fieldMaxHeight(
     screenHeight: Dp,
@@ -155,29 +183,125 @@ internal fun fieldMaxHeight(
         ChatInputGeometry.ExpandedChromeHeight
     ).coerceAtLeast(ChatInputGeometry.FieldMinHeight)
 
-/**
- * 展开态卡片的目标高度。
- *
- * 输入框可用高度被夹在 [fieldMaxHeight] 以内，因此卡片最高到屏幕可用高度；再高也不会超过它。
- */
-internal fun expandedCardHeight(fieldHeight: Dp): Dp =
-    (ChatInputGeometry.ExpandedChromeHeight + fieldHeight)
-        .coerceIn(ChatInputGeometry.CollapsedCardHeight, ChatInputGeometry.ExpandedCardMaxHeight)
+// ── 形态与卡片 ──────────────────────────────────────────────────
 
 /**
- * 抽屉卡片的完整高度。
+ * 卡片高度里除去输入框的那一截（chrome）。
  *
- * 抽屉底边与输入栏卡片底边对齐，卡片会盖住最下面 [cardHeight] 那一段，
- * 因此露在卡片上方的高度取「可用空间」与 512dp 的较小值。
+ * 收起态 = 上下各一个 [ChatInputGeometry.CardEdgePadding]；
+ * 展开态 = [ChatInputGeometry.ExpandedChromeHeight]；中间按 [morph] 线性插值。
  *
- * @param availableAboveCard 卡片顶边之上真正可用的空间（已扣状态栏与 8dp 安全距）。
+ * 这是「几何是进度的纯函数」的入口：调用方只交出进度，不再自己插值边距。
+ *
+ * @param morph 0 = 收起，1 = 展开；越界夹取，NaN 视为 0。
  */
-internal fun drawerHeight(cardHeight: Dp, availableAboveCard: Dp): Dp =
-    minOf(availableAboveCard, ChatInputGeometry.DrawerMaxReveal) + cardHeight
+internal fun cardChrome(morph: Float): Dp = lerp(
+    ChatInputGeometry.CardEdgePadding * 2,
+    ChatInputGeometry.ExpandedChromeHeight,
+    progress01(morph),
+)
 
-/** 抽屉顶边能到哪：状态栏下沿再留 8dp。 */
+/**
+ * 卡片高度 = chrome + 输入框高度。
+ *
+ * 输入框高度是唯一的外部输入（实测高度，已夹在 [fieldMaxHeight] 以内），
+ * 卡片高度由它和 [morph] 推导，不反过来约束输入框。
+ */
+internal fun cardHeight(morph: Float, fieldHeight: Dp): Dp = cardChrome(morph) + fieldHeight
+
+// ── 抽屉 ────────────────────────────────────────────────────────
+
+/** 抽屉顶边能到哪：状态栏下沿再留 [ChatInputGeometry.StatusBarGap]。 */
 internal fun drawerTopLimit(statusBarHeight: Dp): Dp =
     statusBarHeight + ChatInputGeometry.StatusBarGap
+
+/**
+ * 卡片顶边之上真正可用的空间。
+ *
+ * 抽屉底边与卡片底边对齐，卡片自己占掉 [cardHeight] 那一段，
+ * 所以可用高度 = 屏幕可用总高 − 卡片高。屏幕可用总高以 [ceiling]（[drawerTopLimit]）为上限。
+ *
+ * 卡片比整屏可用高度还高时返回 0dp 而不是负数——负高度会让抽屉翻到卡片下面去。
+ *
+ * @param cardBottomFromScreen 卡片底边距屏幕底的距离（IME / 导航栏 + inset）。
+ * @param ceiling 卡片顶边能到达的最高位置。
+ */
+internal fun drawerAvailableAboveCard(
+    screenHeight: Dp,
+    cardBottomFromScreen: Dp,
+    cardHeight: Dp,
+    ceiling: Dp,
+): Dp {
+    val total = (screenHeight - cardBottomFromScreen - ceiling).coerceAtLeast(cardHeight)
+    return (total - cardHeight).coerceAtLeast(0.dp)
+}
+
+/**
+ * 抽屉露在卡片上方的高度。
+ *
+ * 编辑中恒为 [ChatInputGeometry.EditDrawerReveal]（只露一条标题，与屏幕高低无关）；
+ * 普通抽屉取可用空间与 [ChatInputGeometry.DrawerMaxReveal] 的较小值。
+ */
+internal fun drawerReveal(availableAboveCard: Dp, editing: Boolean): Dp =
+    if (editing) {
+        ChatInputGeometry.EditDrawerReveal
+    } else {
+        minOf(availableAboveCard.coerceAtLeast(0.dp), ChatInputGeometry.DrawerMaxReveal)
+    }
+
+/**
+ * 卡片栈高度 = 卡片高 + 露出高度 × 进度。
+ *
+ * progress = 0 时正好等于卡片高（抽屉完全收在卡片后面），
+ * progress = 1 时等于 cardHeight + reveal。越界夹取，NaN 视为 0。
+ */
+internal fun drawerStackHeight(cardHeight: Dp, reveal: Dp, progress: Float): Dp =
+    cardHeight + reveal * progress01(progress)
+
+/**
+ * 当前应当显示哪个抽屉。
+ *
+ * 优先级：编辑中 > 触发词 > 手动（快捷消息）> 收起。
+ * 从 composable 里的 `when { }` 搬出来，是为了让这条顺序能单独测。
+ *
+ * [manual] 只认 [DrawerSource.Quick]：其余值（None / Trigger / Editing）都不算「手动打开」，
+ * 否则调用方传错一个枚举就能盖过触发词。
+ */
+internal fun resolveDrawerSource(
+    editing: Boolean,
+    trigger: MenuTrigger?,
+    manual: DrawerSource,
+): DrawerSource = when {
+    editing -> DrawerSource.Editing
+    trigger != null -> DrawerSource.Trigger
+    manual == DrawerSource.Quick -> DrawerSource.Quick
+    else -> DrawerSource.None
+}
+
+/**
+ * 粘性来源：收起动画期间保持上一份来源，进度归零才换成当前值。
+ *
+ * 没有这一层，关闭编辑中时 `editing` 先变 false、抽屉内容会瞬跳成空列表
+ * （「暂无快捷消息」）再收起。
+ *
+ * 正在打开时（[resolved] 非 None）以 [resolved] 为准：这一帧要显示的就是新内容，
+ * 粘住的只可能是「正在关掉的那一份」。上一份来源为 [DrawerSource.None] 时
+ * 没有可粘的东西，同样跟随 [resolved]，避免「刚打开却显示空内容」。
+ *
+ * @param resolved 这一帧解析出来的来源。
+ * @param last 上一份非空来源，由调用方在 [resolved] 非 None 时更新。
+ * @param progress 抽屉展开进度。
+ */
+internal fun stickyDrawerSource(
+    resolved: DrawerSource,
+    last: DrawerSource,
+    progress: Float,
+): DrawerSource = when {
+    progress01(progress) <= 0f -> resolved
+    resolved != DrawerSource.None -> resolved
+    last != DrawerSource.None -> last
+    else -> resolved
+}
 
 /**
  * 选项卡里文字的可用宽度。
@@ -196,47 +320,96 @@ internal fun drawerTabTextMaxWidth(cardWidth: Dp, hasIcon: Boolean): Dp {
     return (inner - left - ChatInputGeometry.DrawerTabTextEndInset).coerceAtLeast(0.dp)
 }
 
-/** 队列卡片收起时的高度：与 FAB 顶边齐平。 */
-internal fun queueCardCollapsedHeight(fabSize: Dp): Dp = fabSize
-
-/** 队列卡片展开时的高度上限。 */
-internal fun queueCardMaxHeight(): Dp = ChatInputGeometry.FloatingCardMaxHeight
+// ── 触发词（带光标）──────────────────────────────────────────────
 
 /**
- * 把选中的候选项写回输入框。
+ * 光标前 token 的起始下标：从光标往回找到第一个空白为止。
  *
- * 保留触发符号本身：`帮我看 @src` 里选完 `src/Main.kt` 之后
- * 应当变成 `帮我看 @src/Main.kt`，而不是把 `@` 一起吃掉。
+ * 有选区时「光标」取选区右端（[TextRange.max]）：那是用户已经写到的地方，
+ * 这样无论从哪个方向选，结果都一样。
  */
-internal fun insertTriggerSelection(text: String, selection: String): String {
-    val tokenStart = text.indexOfLast { it.isWhitespace() } + 1
-    val head = text.substring(0, tokenStart)
-    val token = text.substring(tokenStart)
-    val symbol = token.firstOrNull()?.takeIf { ch -> MenuTrigger.entries.any { it.symbol == ch } }
-    return if (symbol == null) head + selection else head + symbol + selection
+private fun triggerTokenStart(text: String, selection: TextRange): Int {
+    var start = selection.max.coerceIn(0, text.length)
+    while (start > 0 && !text[start - 1].isWhitespace()) start--
+    return start
 }
 
 /**
- * 查看光标前的词是否由特殊符号触发。
+ * 光标前的那一个 token：从光标往回找到第一个空白为止。
  *
- * 只认「词首符号 + 其后没有空白」的情况，正文里的 @ 或 / 不会误触。
+ * 只看光标前，因为光标后面的文字是用户已经写好的内容，
+ * 触发词判定与回填都不该碰它。
  */
-internal fun menuTriggerFor(text: String): MenuTrigger? {
-    val token = text.takeLastWhile { !it.isWhitespace() }
+internal fun triggerTokenBeforeCaret(value: TextFieldValue): String {
+    val text = value.text
+    val caret = value.selection.max.coerceIn(0, text.length)
+    return text.substring(triggerTokenStart(text, value.selection), caret)
+}
+
+/**
+ * 光标前的 token 是否由触发符号开头；是则返回对应 [MenuTrigger]。
+ *
+ * 只认 token 首字符，所以正文里的 @ 或 / 不会误触（`a@b` 不是触发词）。
+ * 已经选完的 `@src/Main.kt` 仍然返回触发器——「选完不重开」是 Bar 的
+ * dismissedToken 职责，这里保持纯函数，不记任何历史。
+ */
+internal fun menuTriggerFor(value: TextFieldValue): MenuTrigger? {
+    val token = triggerTokenBeforeCaret(value)
     if (token.isEmpty()) return null
     return MenuTrigger.entries.firstOrNull { it.symbol == token.first() }
 }
 
-/** 追加快捷消息：非空且未以换行结尾时补一个换行。 */
-internal fun appendQuickMessage(current: String, addition: String): String = when {
-    current.isBlank() -> addition
-    current.endsWith('\n') -> current + addition
-    else -> current + '\n' + addition
+/**
+ * 用「符号 + 选中的候选项」替换光标前那个 token，光标落在插入内容末尾。
+ *
+ * 光标之后的文本原样保留：`帮我看 @src 然後` 在 `@src` 后选 `src/Main.kt`
+ * 得到 `帮我看 @src/Main.kt 然後`，而不是把「然後」一起吃掉。
+ *
+ * 有选区时以选区右端为「光标」：被替换的区间从 token 开头一直到光标，
+ * 选区方向不影响结果，选区右侧文本仍然原样保留。
+ *
+ * token 没有触发符号时（抽屉正在收起、文本已经被改掉的竞态）只插入不替换：
+ * 那个 token 是用户自己打的字，吞掉它比多打一个字符糟得多。
+ */
+internal fun insertTriggerSelection(value: TextFieldValue, selection: String): TextFieldValue {
+    val text = value.text
+    val caret = value.selection.max.coerceIn(0, text.length)
+    val tokenStart = triggerTokenStart(text, value.selection)
+    val token = text.substring(tokenStart, caret)
+    val symbol = token.firstOrNull()
+        ?.takeIf { ch -> MenuTrigger.entries.any { it.symbol == ch } }
+    val start = if (symbol == null) caret else tokenStart
+    val inserted = if (symbol == null) selection else symbol + selection
+    val newText = text.substring(0, start) + inserted + text.substring(caret)
+    return TextFieldValue(newText, TextRange(start + inserted.length))
 }
 
-/** 预警文字：默认显示百分比，调用方也可以直接给一段自定义文字。 */
-internal fun warningPercentLabel(progress: Float): String =
-    "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
+/**
+ * 追加快捷消息：当前为空则直接放，否则保证之间有一个换行；光标落在末尾。
+ *
+ * 判空用 [String.isEmpty] 而不是 isBlank：用户手打的空白是他写的内容，不能当没写。
+ * 已经以换行结尾时不再补第二个，否则连点两条快捷消息会多出一行空白。
+ */
+internal fun appendQuickMessage(value: TextFieldValue, addition: String): TextFieldValue {
+    val current = value.text
+    val appended = when {
+        current.isEmpty() -> addition
+        current.endsWith('\n') -> current + addition
+        else -> current + '\n' + addition
+    }
+    return TextFieldValue(appended, TextRange(appended.length))
+}
+
+/**
+ * 预警文字：默认显示百分比，调用方也可以直接给一段自定义文字。
+ *
+ * NaN 显示 `—`：`Float.coerceIn` 对 NaN 两个比较都是 false，会原样返回 NaN，
+ * 而 `(NaN).toInt()` 是 0，于是「算不出来」被显示成「0%」——那是谎报，比留白更糟。
+ */
+internal fun warningPercentLabel(progress: Float): String {
+    if (progress.isNaN()) return "—"
+    return "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
+}
 
 internal object ChatInputTags {
     const val FIELD = "chat_input"
@@ -254,13 +427,16 @@ internal object ChatInputTags {
     const val CONTEXT_WARNING = "chat_context_warning"
     const val QUEUE_CARD = "chat_queue_card"
     const val MORE_TOOLS_FAB = "chat_more_tools_fab"
-    const val FLOATING_CARD = "chat_floating_card"
     const val EDIT_SHIELD = "chat_edit_shield"
     const val SHEET = "chat_sheet"
     const val SHEET_SCRIM = "chat_sheet_scrim"
     const val SHEET_CLOSE = "chat_sheet_close"
 
     fun drawerTab(index: Int): String = "chat_drawer_tab_$index"
+
+    /** FAB 展开菜单里的一行。与 [drawerTab] 分开，否则两处会撞同一个 tag。 */
+    fun fabTab(index: Int): String = "chat_fab_tab_$index"
+
     fun queueItem(index: Int): String = "chat_queue_item_$index"
     fun sheetItem(index: String): String = "chat_sheet_item_$index"
 }
