@@ -6,165 +6,186 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 几何推导的回归测试。
+ * 几何的性质测试。
  *
- * 这里的断言不看「写的是不是这个数」，而看「这个数是不是由那几条设定推出来的」。
- * 改 [ChatInputGeometry.Scale] 或圆角、内边距时，这些用例仍然成立，
- * 但任何一处脱离推导、写死数字的地方都会被它们抓出来。
+ * 这里刻意**不抄定义式**：像 `assertEquals(ExpandedChromeHeight + FieldMaxHeight,
+ * ExpandedCardMaxHeight)` 这样的断言，就是那个常量的定义本身，
+ * 改定义的人会在同一个 commit 里把断言一起改掉，等于什么也锁不住。
+ *
+ * 所以这里只断言那些「换一种写法也必须成立」的性质：
+ * 同心圆比例、触控下限、区块之间不重叠、时间刻度的先后顺序。
  */
 class ChatInputGeometryTest {
 
-    private val scale = ChatInputGeometry.Scale
+    // ── 同心圆 ────────────────────────────────────────────────────
 
     @Test
-    fun `collapsed card height equals corner diameter`() {
-        // 圆角直径，同时等于「内边距 × 2 + 按钮」
+    fun `button and padding add up to the collapsed card height`() {
+        assertEquals(
+            ChatInputGeometry.CollapsedCardHeight.value,
+            (ChatInputGeometry.ButtonSize + ChatInputGeometry.CardEdgePadding * 2).value,
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `collapsed card is one corner diameter tall`() {
         assertEquals(
             (ChatInputGeometry.CardRadius * 2).value,
             ChatInputGeometry.CollapsedCardHeight.value,
             0.01f,
         )
-        assertEquals(
-            ChatInputGeometry.CollapsedCardHeight.value,
-            (ChatInputGeometry.CardEdgePadding * 2 + ChatInputGeometry.ButtonSize).value,
-            0.01f,
-        )
     }
 
     @Test
-    fun `button size follows concentric circle rule`() {
+    fun `button outer corner is concentric with the card`() {
         assertEquals(
             (ChatInputGeometry.CardRadius - ChatInputGeometry.CardEdgePadding).value,
             ChatInputGeometry.ButtonOuterRadius.value,
             0.01f,
         )
+        // 同心圆推出来的边长必须是直径，不是半径
         assertEquals(
-            (ChatInputGeometry.ButtonOuterRadius * 2).value,
             ChatInputGeometry.ButtonSize.value,
+            (ChatInputGeometry.ButtonOuterRadius * 2).value,
             0.01f,
         )
     }
 
+    // ── 触控下限 ──────────────────────────────────────────────────
+
     @Test
-    fun `design tokens scale down but keep proportions`() {
-        // 32dp / 8dp / 48dp 是 100% 基准，实际值按 Scale 缩
-        assertEquals((32.dp * scale).value, ChatInputGeometry.CardRadius.value, 0.01f)
-        assertEquals((8.dp * scale).value, ChatInputGeometry.CardEdgePadding.value, 0.01f)
-        assertEquals((48.dp * scale).value, ChatInputGeometry.ButtonSize.value, 0.01f)
+    fun `primary button meets the material touch target`() {
+        assertTrue(ChatInputGeometry.ButtonSize >= 48.dp)
     }
 
     @Test
-    fun `screen insets do not scale`() {
-        // 屏幕边距是版面骨架，不跟着组件缩
-        assertEquals(32.dp, ChatInputGeometry.CollapsedScreenInset)
-        assertEquals(8.dp, ChatInputGeometry.ExpandedScreenInset)
+    fun `queue action buttons meet the material touch target`() {
+        assertTrue(ChatInputGeometry.QueueActionSize >= 48.dp)
+        // 图标必须比按钮小，才留得出边距
+        assertTrue(ChatInputGeometry.QueueActionIconSize < ChatInputGeometry.QueueActionSize)
     }
 
     @Test
-    fun `expanded card max height is chrome plus field`() {
-        assertEquals(
-            (ChatInputGeometry.ExpandedChromeHeight + ChatInputGeometry.FieldMaxHeight).value,
-            ChatInputGeometry.ExpandedCardMaxHeight.value,
-            0.01f,
-        )
-        assertEquals(
-            (ChatInputGeometry.FieldExpandedTop +
-                ChatInputGeometry.FieldExpandedBottomTotal).value,
-            ChatInputGeometry.ExpandedChromeHeight.value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `expanded field end reserves the button band`() {
-        // 按钮行横跨整个卡片宽度，右侧必须留出按钮带，
-        // 否则输入框会压到发送按钮上。全屏按钮移除后不再多留一个按钮位。
-        assertEquals(
-            (ChatInputGeometry.CardEdgePadding + ChatInputGeometry.ButtonSize +
-                ChatInputGeometry.FieldExpandedEnd).value,
-            ChatInputGeometry.FieldExpandedEndTotal.value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `drawer tab height fits both lines`() {
-        assertEquals(
-            ChatInputGeometry.DrawerTabHeight.value,
-            (ChatInputGeometry.DrawerTabTitleTop +
-                ChatInputGeometry.DrawerTabTitleHeight +
-                ChatInputGeometry.DrawerTabSubtitleGap +
-                ChatInputGeometry.DrawerTabSubtitleHeight +
-                ChatInputGeometry.DrawerTabTitleTop).value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `drawer tab radius is concentric with the card`() {
-        assertEquals(
-            (ChatInputGeometry.CardRadius - ChatInputGeometry.DrawerPadding).value,
-            ChatInputGeometry.DrawerTabRadius.value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `edit drawer reveal is header plus gaps`() {
-        assertEquals(
-            (ChatInputGeometry.EditHeaderInset + ChatInputGeometry.EditHeaderHeight +
-                ChatInputGeometry.EditHeaderGapToCard).value,
-            ChatInputGeometry.EditDrawerReveal.value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `warning row height wraps the text with padding`() {
-        assertEquals(
-            (ChatInputGeometry.WarningTextHeight + ChatInputGeometry.WarningPadding * 2).value,
-            ChatInputGeometry.WarningRowHeight.value,
-            0.01f,
-        )
-    }
-
-    @Test
-    fun `aux area keeps its original size`() {
-        // 附属区（预警条 / 队列卡片 / FAB）不跟随输入栏缩放
-        assertEquals(8.dp, ChatInputGeometry.QueueCardRadius)
-        assertEquals(8.dp, ChatInputGeometry.QueueCardPadding)
-        assertEquals(4.dp, ChatInputGeometry.WarningTrackThickness)
-        assertEquals(8.dp, ChatInputGeometry.WarningGapToCard)
-        assertEquals(8.dp, ChatInputGeometry.QueueCardGapToFab)
-        assertEquals(12.dp, ChatInputGeometry.FabRadius)
-        assertEquals(48.dp, MoreToolsFabSize.Small.size)
-        assertEquals(60.dp, MoreToolsFabSize.Medium.size)
-        assertEquals(72.dp, MoreToolsFabSize.Big.size)
-        assertEquals(384.dp, ChatInputGeometry.FloatingCardMaxHeight)
-    }
-
-    @Test
-    fun `model chip text keeps an 8dp right inset`() {
-        assertEquals((8.dp * scale).value, ChatInputGeometry.ModelChipTextEndInset.value, 0.01f)
-    }
-
-    @Test
-    fun `concentric radius never goes negative`() {
-        assertEquals(0.dp, concentricInnerRadius(4.dp, 8.dp))
-    }
-
-    @Test
-    fun `fab presets keep the specified icon sizes`() {
-        assertEquals(24.dp, MoreToolsFabSize.Small.iconSize)
-        assertEquals(32.dp, MoreToolsFabSize.Medium.iconSize)
-        assertEquals(48.dp, MoreToolsFabSize.Big.iconSize)
-        // 图标始终小于容器，留得出边距
+    fun `every fab preset is a legal material fab size`() {
         MoreToolsFabSize.entries.forEach { preset ->
-            assertTrue(preset.iconSize < preset.size)
+            assertTrue("$preset 小于 40dp", preset.size >= 40.dp)
+            assertTrue("$preset 的图标不小于容器", preset.iconSize < preset.size)
+            assertTrue("$preset 的圆角超过半边长", preset.radius <= preset.size / 2)
         }
-        // 圆角恒为 12dp，不随尺寸变
-        assertEquals(12.dp, ChatInputGeometry.FabRadius)
     }
+
+    // ── 不重叠 ────────────────────────────────────────────────────
+
+    @Test
+    fun `expanded field leaves the button band on the right`() {
+        // 按钮行横跨整张卡片宽度，右侧必须整段让出来
+        assertTrue(
+            ChatInputGeometry.FieldExpandedEndTotal >= ChatInputGeometry.ButtonSize,
+        )
+    }
+
+    @Test
+    fun `expanded field leaves the button band at the bottom`() {
+        assertTrue(
+            ChatInputGeometry.FieldExpandedBottomTotal >= ChatInputGeometry.ButtonSize,
+        )
+    }
+
+    @Test
+    fun `expanded chrome keeps the field inside the card`() {
+        // chrome 只由边距与按钮带构成，必然小于整张卡片的上限
+        assertTrue(
+            ChatInputGeometry.ExpandedChromeHeight < ChatInputGeometry.ExpandedCardMaxHeight,
+        )
+        // 展开态上限至少要装得下收起态，否则展开会「变矮」
+        assertTrue(
+            ChatInputGeometry.ExpandedCardMaxHeight >= ChatInputGeometry.CollapsedCardHeight,
+        )
+    }
+
+    @Test
+    fun `warning row can hold the text plus its padding`() {
+        assertTrue(ChatInputGeometry.WarningRowHeight > ChatInputGeometry.WarningTextHeight)
+        assertTrue(ChatInputGeometry.WarningTrackThickness <= ChatInputGeometry.WarningRowHeight)
+    }
+
+    // ── 抽屉 ──────────────────────────────────────────────────────
+
+    @Test
+    fun `drawer tab fits inside the card`() {
+        assertTrue(ChatInputGeometry.DrawerTabRadius <= ChatInputGeometry.CardRadius)
+        assertTrue(ChatInputGeometry.DrawerTabHeight > 0.dp)
+        // 选项卡高度要装得下两行文字加两段上边距
+        assertTrue(
+            ChatInputGeometry.DrawerTabHeight >
+                ChatInputGeometry.DrawerTabTitleHeight + ChatInputGeometry.DrawerTabSubtitleHeight,
+        )
+    }
+
+    // ── 文字 ──────────────────────────────────────────────────────
+
+    @Test
+    fun `each text height equals its line height at font scale one`() {
+        // *Height 是 fontScale = 1 的行高假设：dp 值与 sp 行高必须一致，
+        // 否则布局按一个数推导、文字按另一个数排版，行会互相压
+        assertEquals(
+            ChatInputGeometry.DrawerTabTitleLineHeight.value,
+            ChatInputGeometry.DrawerTabTitleHeight.value,
+            0.01f,
+        )
+        assertEquals(
+            ChatInputGeometry.DrawerTabSubtitleLineHeight.value,
+            ChatInputGeometry.DrawerTabSubtitleHeight.value,
+            0.01f,
+        )
+        assertEquals(
+            ChatInputGeometry.EditHeaderLineHeight.value,
+            ChatInputGeometry.EditHeaderHeight.value,
+            0.01f,
+        )
+        assertEquals(
+            ChatInputGeometry.WarningTextLineHeight.value,
+            ChatInputGeometry.WarningTextHeight.value,
+            0.01f,
+        )
+        assertEquals(
+            ChatInputGeometry.QueueCardTitleLineHeight.value,
+            ChatInputGeometry.QueueCardTitleHeight.value,
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `field text keeps a comfortable line height`() {
+        // 行高必须大于字号，否则多行会挤在一起
+        assertTrue(
+            ChatInputGeometry.FieldLineHeight.value > ChatInputGeometry.FieldTextSize.value,
+        )
+        // 一行文字还得装得进最小高度里
+        assertTrue(
+            ChatInputGeometry.FieldLineHeight.value <= ChatInputGeometry.FieldMinHeight.value,
+        )
+    }
+
+    @Test
+    fun `title text is larger than subtitle text`() {
+        assertTrue(ChatInputGeometry.DrawerTabTitleSize > ChatInputGeometry.DrawerTabSubtitleSize)
+    }
+
+    // ── 时间刻度 ──────────────────────────────────────────────────
+
+    @Test
+    fun `time scale stays ordered from press to container`() {
+        // 只断言顺序：具体毫秒数属于调参，不锁
+        assertTrue(ChatInputTime.PRESS < ChatInputTime.MORPH)
+        assertTrue(ChatInputTime.MORPH < ChatInputTime.COLOR)
+        assertTrue(ChatInputTime.COLOR < ChatInputTime.CONTAINER)
+        // 波浪是持续动画，周期必须比任何一次形态变换都长
+        assertTrue(ChatInputTime.WAVE_PERIOD > ChatInputTime.CONTAINER)
+    }
+
+    // ── 槽位分配 ──────────────────────────────────────────────────
 
     @Test
     fun `slot assignment keeps ends rounded`() {
@@ -175,19 +196,60 @@ class ChatInputGeometryTest {
     }
 
     @Test
-    fun `outer edge factors interpolate instead of switching`() {
-        assertEquals(1f, outerEdgeFactors(emptyList(), listOf(0f, 0f)).second, 0.001f)
-        assertEquals(0f, outerEdgeFactors(emptyList(), listOf(1f, 1f)).second, 0.001f)
-        val mid = outerEdgeFactors(emptyList(), listOf(0.5f)).second
-        assertTrue(mid > 0f && mid < 1f)
+    fun `empty group falls back to the single slot`() {
+        assertEquals(ButtonSlot.SINGLE, slotForIndex(0, 0))
+        assertEquals(ButtonSlot.SINGLE, slotForIndex(3, 0))
     }
 
     @Test
-    fun `time scale stays in six steps`() {
-        assertEquals(90, ChatInputTime.PRESS)
-        assertEquals(160, ChatInputTime.MORPH)
-        assertEquals(240, ChatInputTime.COLOR)
-        assertEquals(384, ChatInputTime.CONTAINER)
-        assertTrue(ChatInputTime.WAVE_PERIOD > ChatInputTime.CONTAINER)
+    fun `negative index still lands on the start slot`() {
+        assertEquals(ButtonSlot.START, slotForIndex(-1, 3))
+        assertEquals(ButtonSlot.START, slotForIndex(-5, 2))
+    }
+
+    @Test
+    fun `index past the group still lands on the end slot`() {
+        assertEquals(ButtonSlot.END, slotForIndex(3, 3))
+        assertEquals(ButtonSlot.END, slotForIndex(99, 4))
+    }
+
+    // ── 外缘系数 ──────────────────────────────────────────────────
+
+    @Test
+    fun `outer edge factors stay open when nobody is visible`() {
+        assertEquals(1f, outerEdgeFactors(emptyList(), emptyList()).first, 0.001f)
+        assertEquals(1f, outerEdgeFactors(emptyList(), emptyList()).second, 0.001f)
+    }
+
+    @Test
+    fun `one fully revealed neighbour squares off that edge`() {
+        // 生产代码里每个非首颗按钮都会走 before 非空的这条路
+        assertEquals(0f, outerEdgeFactors(listOf(1f), emptyList()).first, 0.001f)
+        assertEquals(0f, outerEdgeFactors(listOf(0.4f, 1f), emptyList()).first, 0.001f)
+        // 另一端不受影响
+        assertEquals(1f, outerEdgeFactors(listOf(1f), emptyList()).second, 0.001f)
+    }
+
+    @Test
+    fun `partially revealed neighbours interpolate instead of switching`() {
+        val half = outerEdgeFactors(listOf(0.5f), emptyList()).first
+        assertTrue("半程应当介于 0 和 1 之间，实际 $half", half > 0f && half < 1f)
+        // 两颗各走一半，比一颗走一半更接近直角
+        val two = outerEdgeFactors(listOf(0.5f, 0.5f), emptyList()).first
+        assertTrue("两颗应当更小，实际 $two", two < half)
+    }
+
+    @Test
+    fun `out of range progress is clamped`() {
+        // 1.5f 视为完全显现，-0.5f 视为完全隐藏
+        assertEquals(0f, outerEdgeFactors(listOf(1.5f), emptyList()).first, 0.001f)
+        assertEquals(1f, outerEdgeFactors(listOf(-0.5f), emptyList()).first, 0.001f)
+    }
+
+    @Test
+    fun `before and after are evaluated independently`() {
+        val (start, end) = outerEdgeFactors(listOf(1f), listOf(0.5f))
+        assertEquals(0f, start, 0.001f)
+        assertEquals(0.5f, end, 0.001f)
     }
 }

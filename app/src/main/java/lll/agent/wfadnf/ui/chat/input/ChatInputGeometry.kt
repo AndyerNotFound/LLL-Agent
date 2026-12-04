@@ -8,58 +8,61 @@ import androidx.compose.ui.unit.sp
 /**
  * 输入栏的全部几何常量，是整个组件的单一事实源。
  *
- * 基准设计（100%）：
+ * ## 基准
  * ```
  * 卡片圆角半径 32dp
  * 卡片内边距   8dp
  * 按钮边长     48dp  ← 半径 32 − 8 = 24，直径即 48（同心圆）
  * ```
+ * 所有尺寸都直接用 dp 写在这个基准上，没有任何整体缩放系数：
+ * 圆角、内边距、按钮之间靠同心圆推导维持比例，改基准只改这三处。
  *
- * 实际尺寸按 [Scale] 收到 64%：屏幕边距保持原值不动，
- * 卡片、按钮、圆角、间距、抽屉、预警条全部等比缩小，
- * 圆角仍按同心圆重新推导，所以比例关系不变。
+ * ## 文字
+ * 字号与行高走 Material 3 字阶（bodyLarge 16/24、labelLarge 14/20、labelMedium 12/16），
+ * 不参与几何推导，也不会跟着卡片尺寸缩。
  *
- * 文字不跟着等比缩：10.24sp 已经读不清了。标题类保底 13sp、辅助类保底 10sp，
- * 容器高度按「边距 + 实际文字高度」重算，因此比严格的 64% 略高几 dp。
+ * ## `*Height` 的语义
+ * 带 `Height` 后缀的 dp 常量是**该行文字在 fontScale = 1 时的行高**，
+ * 只用来做布局推导（例如 [DrawerTabHeight]）。
+ * 调用方不要用 `Modifier.height(...)` 把文字框死在这个值上，
+ * 应使用 `Modifier.heightIn(min = ...)`：系统放大字号时行高会变大，
+ * 写死 height 会裁字。
  */
 internal object ChatInputGeometry {
-
-    /** 整体缩放比例。屏幕边距不受影响，见下方的 [CollapsedScreenInset] 等。 */
-    const val Scale = 0.64f
 
     // ── 卡片 ──────────────────────────────────────────────────────
 
     /** 卡片圆角半径；收起态直径即收起态高度。 */
-    val CardRadius: Dp = 32.dp * Scale
+    val CardRadius: Dp = 32.dp
 
     /** 卡片内边距：边缘到内部组件（按钮）的距离。 */
-    val CardEdgePadding: Dp = 8.dp * Scale
+    val CardEdgePadding: Dp = 8.dp
 
     /** 描边粗细，向外画（不占内边距）。 */
-    val CardStrokeWidth: Dp = 2.dp * Scale
+    val CardStrokeWidth: Dp = 2.dp
 
     /** 收起态卡片高度：圆角直径，也是「内边距 × 2 + 按钮」。 */
     val CollapsedCardHeight: Dp = CardRadius * 2
 
     // ── 按钮 ──────────────────────────────────────────────────────
 
-    /** 按钮边长；同心圆推导：2 × (圆角半径 − 内边距)。 */
+    /** 按钮边长；同心圆推导：2 × (圆角半径 − 内边距) = 48dp，正好是触控下限。 */
     val ButtonSize: Dp = (CardRadius - CardEdgePadding) * 2
 
     /** 按钮朝外那侧的圆角半径，与卡片同心。 */
     val ButtonOuterRadius: Dp = CardRadius - CardEdgePadding
 
     /** 按钮朝内那侧的圆角半径（方角）。 */
-    val ButtonInnerRadius: Dp = 4.dp * Scale
+    val ButtonInnerRadius: Dp = 4.dp
 
     /** 同一组内相邻按钮之间的边距。 */
-    val ButtonGap: Dp = 2.dp * Scale
+    val ButtonGap: Dp = 2.dp
 
     /** 按钮内图标边长。 */
-    val ButtonIconSize: Dp = 24.dp * Scale
+    val ButtonIconSize: Dp = 24.dp
 
     /** 模型 chip 展开后，文字右侧到按钮边缘的距离。 */
-    val ModelChipTextEndInset: Dp = 8.dp * Scale
+    val ModelChipTextEndInset: Dp = 8.dp
 
     /** 按下时图标的缩放比例。 */
     const val PressIconScale = 0.92f
@@ -67,18 +70,16 @@ internal object ChatInputGeometry {
     /** Toggle 态容器混入主色的比例。 */
     const val ToggleTintAlpha = 0.16f
 
-    // ── 屏幕边距（不缩放）────────────────────────────────────────
+    // ── 屏幕边距（版面骨架）──────────────────────────────────────
 
     /** 收起态：左 / 右 / 下三边到屏幕的距离。 */
-    val CollapsedScreenInset = 32.dp
+    val CollapsedScreenInset: Dp = 32.dp
 
     /** 展开且键盘唤起：左 / 右 / 下缩到 8dp。 */
-    val ExpandedScreenInset = 8.dp
-
-    /** 全屏态四周统一 8dp。 */
+    val ExpandedScreenInset: Dp = 8.dp
 
     /** 抽屉卡片顶端与状态栏下沿之间必须保留的距离。 */
-    val StatusBarGap = 8.dp
+    val StatusBarGap: Dp = 8.dp
 
     // ── 输入框 ────────────────────────────────────────────────────
 
@@ -91,40 +92,39 @@ internal object ChatInputGeometry {
      * 实际运行时用 [fieldMaxHeight]，按屏幕高、状态栏、底部占用算出来
      * （卡片顶边不能越过状态栏下 8dp）。这里只给测试与无窗口环境兜底。
      *
-     * 取消了「全屏输入」这个独立状态机，把它的高度并进展开态上限：
-     * 形态只剩「收起 ↔ 展开」两种，过渡路径从 N² 降到 1 条。
+     * 输入框没有「撑满整屏」这种独立形态：形态只有「收起 ↔ 展开」两种，
+     * 展开态的输入框在这个上限内随内容长高，卡片高度同步推导。
      */
     val FieldMaxHeight: Dp = 700.dp
 
     /** 展开态输入框左边距（相对卡片外边缘）。 */
-    val FieldExpandedStart: Dp = 16.dp * Scale
+    val FieldExpandedStart: Dp = 16.dp
 
     /** 展开态输入框上边距（相对卡片外边缘）。 */
-    val FieldExpandedTop: Dp = 12.dp * Scale
+    val FieldExpandedTop: Dp = 12.dp
 
     /** 展开态输入框右边距（相对卡片外边缘），与左边距对称。 */
     val FieldExpandedEnd: Dp = FieldExpandedStart
 
     /** 展开态输入框下边距底部按钮的距离。 */
-    val FieldExpandedBottom: Dp = 12.dp * Scale
+    val FieldExpandedBottom: Dp = 12.dp
 
     /** 收起态输入框与左右按钮组各留的边距。 */
-    val FieldCollapsedGap: Dp = 4.dp * Scale
+    val FieldCollapsedGap: Dp = 4.dp
 
     /**
-     * 输入文字字号与行高。
+     * 输入文字字号与行高：M3 bodyLarge（16sp / 24sp）。
      *
-     * 16sp 等比缩到 10.24sp 读不清，这里保底 14sp；
-     * 行高按 1.4 倍给，收起态一行正好落在按钮高度里。
+     * 24sp 行高正好落在一颗按钮（48dp）里还能留出上下各 12dp。
      */
-    val FieldTextSize: TextUnit = 14.sp
-    val FieldLineHeight: TextUnit = 20.sp
+    val FieldTextSize: TextUnit = 16.sp
+    val FieldLineHeight: TextUnit = 24.sp
 
     /**
      * 展开态输入框右边缘到卡片右边缘的距离：按钮带 + 边距。
      *
      * 按钮行横跨整个卡片宽度，所以右侧必须留出按钮带，
-     * 否则输入框会压到发送按钮上。全屏按钮移除后不再多留一个按钮位。
+     * 否则输入框会压到发送按钮上。
      */
     val FieldExpandedEndTotal: Dp = CardEdgePadding + ButtonSize + FieldExpandedEnd
 
@@ -140,30 +140,41 @@ internal object ChatInputGeometry {
     // ── 抽屉卡片 ──────────────────────────────────────────────────
 
     /** 抽屉内边距。 */
-    val DrawerPadding: Dp = 8.dp * Scale
+    val DrawerPadding: Dp = 8.dp
 
     /** 抽屉内选项卡之间的间距。 */
-    val DrawerTabGap: Dp = 8.dp * Scale
+    val DrawerTabGap: Dp = 8.dp
 
     /** 选项卡圆角：与卡片同心。 */
     val DrawerTabRadius: Dp = CardRadius - DrawerPadding
 
     /** 选项卡图标边长（无背景）。 */
-    val DrawerTabIconSize: Dp = 24.dp * Scale
+    val DrawerTabIconSize: Dp = 24.dp
 
     /** 主标题距选项卡上边距。 */
-    val DrawerTabTitleTop: Dp = 16.dp * Scale
+    val DrawerTabTitleTop: Dp = 16.dp
 
-    /** 主标题字号与高度。 */
-    val DrawerTabTitleSize: TextUnit = 13.sp
-    val DrawerTabTitleHeight: Dp = 13.dp
+    /**
+     * 主标题字号与行高：M3 labelLarge（14sp / 20sp）。
+     *
+     * [DrawerTabTitleHeight] 是 fontScale = 1 时的行高，
+     * 只用于 [DrawerTabHeight] 推导；调用方应用 heightIn(min = …) 而非固定 height。
+     */
+    val DrawerTabTitleSize: TextUnit = 14.sp
+    val DrawerTabTitleLineHeight: TextUnit = 20.sp
+    val DrawerTabTitleHeight: Dp = 20.dp
 
     /** 主标题与副标题之间的上下边距。 */
-    val DrawerTabSubtitleGap: Dp = 4.dp * Scale
+    val DrawerTabSubtitleGap: Dp = 4.dp
 
-    /** 副标题字号与高度。 */
-    val DrawerTabSubtitleSize: TextUnit = 10.sp
-    val DrawerTabSubtitleHeight: Dp = 10.dp
+    /**
+     * 副标题字号与行高：M3 labelMedium（12sp / 16sp）。
+     *
+     * [DrawerTabSubtitleHeight] 同上，是 fontScale = 1 的假设。
+     */
+    val DrawerTabSubtitleSize: TextUnit = 12.sp
+    val DrawerTabSubtitleLineHeight: TextUnit = 16.sp
+    val DrawerTabSubtitleHeight: Dp = 16.dp
 
     /** 选项卡高度：上边距 + 两行 + 下边距。 */
     val DrawerTabHeight: Dp =
@@ -171,40 +182,42 @@ internal object ChatInputGeometry {
             DrawerTabSubtitleHeight + DrawerTabTitleTop
 
     /** 两行文字右侧必须留出的空白。 */
-    val DrawerTabTextEndInset: Dp = 16.dp * Scale
+    val DrawerTabTextEndInset: Dp = 16.dp
 
     /** 有图标时，主标题左边距图标右边的距离。 */
-    val DrawerTabIconGap: Dp = 8.dp * Scale
+    val DrawerTabIconGap: Dp = 8.dp
 
     /** 抽屉滚动区底边与卡片顶边之间的距离。 */
-    val DrawerContentGapToCard: Dp = 8.dp * Scale
+    val DrawerContentGapToCard: Dp = 8.dp
 
     /** 抽屉在卡片顶边之上最多露出的高度。 */
-    val DrawerMaxReveal: Dp = 512.dp * Scale
+    val DrawerMaxReveal: Dp = 512.dp
 
     /** 浮动卡片（FAB / 队列）最大高度。 */
     val FloatingCardMaxHeight: Dp = 384.dp
 
-
     // ── 编辑中 ────────────────────────────────────────────────────
 
     /** 「编辑中」标题距抽屉左上边距。 */
-    val EditHeaderInset: Dp = 16.dp * Scale
+    val EditHeaderInset: Dp = 16.dp
 
-    /** 「编辑中」标题字号与高度。 */
-    val EditHeaderTitleSize: TextUnit = 13.sp
-    val EditHeaderHeight: Dp = 13.dp
+    /**
+     * 「编辑中」标题字号与行高：M3 labelLarge（14sp / 20sp）。
+     *
+     * [EditHeaderHeight] 是 fontScale = 1 时的行高，
+     * 调用方（标题行与关闭按钮）应用 heightIn(min = …) 而非固定 height。
+     */
+    val EditHeaderTitleSize: TextUnit = 14.sp
+    val EditHeaderLineHeight: TextUnit = 20.sp
+    val EditHeaderHeight: Dp = 20.dp
 
     /** 标题底边与输入栏卡片顶边之间的距离。 */
-    val EditHeaderGapToCard: Dp = 16.dp * Scale
-
-    /** 关闭按钮的可点区边长，与标题同高。 */
-    val EditCloseSize: Dp = EditHeaderHeight
+    val EditHeaderGapToCard: Dp = 16.dp
 
     /** 「编辑中」抽屉在卡片上方露出的高度。 */
     val EditDrawerReveal: Dp = EditHeaderInset + EditHeaderHeight + EditHeaderGapToCard
 
-    // ── 上下文预警（附属区，不随输入栏缩放）──────────────────────
+    // ── 上下文预警（附属区，与输入栏基准无关）────────────────────
 
     /** 预警条与卡片顶边之间的距离。 */
     val WarningGapToCard: Dp = 8.dp
@@ -215,15 +228,32 @@ internal object ChatInputGeometry {
     /** 轨道厚度。 */
     val WarningTrackThickness: Dp = 4.dp
 
-    /** 波浪峰峰值上限（振幅的两倍）。别用满整行高度，否则波浪太夸张。 */
+    /**
+     * 波浪的二次曲线**控制点**竖直偏移上限，8dp。
+     *
+     * 调用方（`IntegratedProgressIndicator`）直接把它当 `quadraticTo` 的
+     * 控制点 Y 用。二次曲线只走到控制点高度的一半，所以：
+     * - 单侧振幅（偏离中心线）＝ 4dp；
+     * - 相邻控制点正负交替，峰峰值 ＝ 8dp。
+     *
+     * 名字里的 Amplitude 指的是控制点偏移，不是单侧振幅。
+     * 另外绘制时还会乘一次运行态 amplitude（0..1）做 Y 缩放，动画中实际更小。
+     * 别用满整行高度，否则波浪太夸张。
+     */
     val WarningWaveAmplitude: Dp = 8.dp
 
     /** 进度条与右侧文字之间的边距。 */
     val WarningTextGap: Dp = 8.dp
 
-    /** 文字字号与高度。 */
+    /**
+     * 文字字号与行高：M3 labelMedium（12sp / 16sp）。
+     *
+     * [WarningTextHeight] 是 fontScale = 1 时的行高；
+     * 调用方应用 heightIn(min = …) 而非固定 height，避免放大字号时裁字。
+     */
     val WarningTextSize: TextUnit = 12.sp
-    val WarningTextHeight: Dp = 12.dp
+    val WarningTextLineHeight: TextUnit = 16.sp
+    val WarningTextHeight: Dp = 16.dp
 
     /** 文字部分最大宽度，超出省略。 */
     val WarningTextMaxWidth: Dp = 128.dp
@@ -237,7 +267,7 @@ internal object ChatInputGeometry {
     /** 占用超过这个比例换成错误色。 */
     const val WarningCriticalThreshold = 0.9f
 
-    // ── 队列消息卡片（附属区，不随输入栏缩放）────────────────────
+    // ── 队列消息卡片（附属区，与输入栏基准无关）──────────────────
 
     /** 内边距。 */
     val QueueCardPadding = 8.dp
@@ -245,17 +275,24 @@ internal object ChatInputGeometry {
     /** 圆角。 */
     val QueueCardRadius = 8.dp
 
-    /** 卡片标题「消息队列」的字号与高度。 */
-    val QueueCardTitleSize: TextUnit = 10.sp
-    val QueueCardTitleHeight: Dp = 10.dp
+    /**
+     * 卡片标题「消息队列」的字号与行高：M3 labelMedium（12sp / 16sp）。
+     *
+     * [QueueCardTitleHeight] 是 fontScale = 1 时的行高；
+     * 调用方应用 heightIn(min = …) 而非固定 height。
+     */
+    val QueueCardTitleSize: TextUnit = 12.sp
+    val QueueCardTitleLineHeight: TextUnit = 16.sp
+    val QueueCardTitleHeight: Dp = 16.dp
 
     /** 队列消息与更多工具 FAB 之间的边距。 */
     val QueueCardGapToFab: Dp = 8.dp
 
-    /** 单条消息右侧动作按钮的边长。 */
-    val QueueActionSize: Dp = 28.dp
+    /** 单条消息右侧动作按钮的边长；48dp 是 Material 3 的触控下限。 */
+    val QueueActionSize: Dp = 48.dp
 
-    val QueueActionIconSize: Dp = 16.dp
+    /** 动作按钮内图标边长。 */
+    val QueueActionIconSize: Dp = 20.dp
 
     /** 联结样式：外侧圆角 4dp，内侧 1dp，两按钮间距 2dp。 */
     val QueueActionOuterRadius: Dp = 4.dp
@@ -265,19 +302,27 @@ internal object ChatInputGeometry {
     /** 两个动作按钮合起来占的宽度。 */
     val QueueActionBlockWidth: Dp = QueueActionSize * 2 + QueueActionGap
 
-    // ── 更多工具 FAB（附属区，不随输入栏缩放）────────────────────
+    // ── 更多工具 FAB（附属区，与输入栏基准无关）──────────────────
 
+    /**
+     * FAB 收起态的圆角常量。
+     *
+     * 每个尺寸档自己的圆角在 [MoreToolsFabSize.radius] 里，
+     * 这个常量只为尚未迁移到 `size.radius` 的调用方保留。
+     */
     val FabRadius: Dp = 12.dp
-
-    /** 图标与文字之间的常规边距。 */
-    val ContentGap: Dp = 8.dp
 }
 
-/** 更多工具 FAB 的预设尺寸。圆角恒为 [ChatInputGeometry.FabRadius]。 */
-enum class MoreToolsFabSize(val size: Dp, val iconSize: Dp) {
-    Small(48.dp, 24.dp),
-    Medium(60.dp, 32.dp),
-    Big(72.dp, 48.dp),
+/** 更多工具 FAB 的预设尺寸档，取 Material 3 的 FAB 规格。 */
+enum class MoreToolsFabSize(val size: Dp, val iconSize: Dp, val radius: Dp) {
+    /** M3 small FAB：40dp。 */
+    Small(40.dp, 24.dp, 12.dp),
+
+    /** M3 regular FAB：56dp。 */
+    Medium(56.dp, 24.dp, 16.dp),
+
+    /** M3 large FAB：96dp。 */
+    Big(96.dp, 36.dp, 28.dp),
 }
 
 /** 按钮在拼接组里的位置，决定四个角各自用外缘半径还是内缘半径。 */
@@ -318,14 +363,12 @@ internal fun slotForIndex(index: Int, visibleCount: Int): ButtonSlot = when {
  *
  * 用连续系数而不是槽位枚举，是为了让组尾转移时圆角能插值，
  * 而不是在某一帧突然从内圆角跳成外圆角。
+ *
+ * 每颗兄弟按钮贡献 `1 − progress`（进度夹在 0..1），全乘起来即这一端的系数：
+ * 组里任何一颗完全显现，这一端就是直角（0）。
  */
 internal fun outerEdgeFactors(before: List<Float>, after: List<Float>): Pair<Float, Float> {
     fun product(list: List<Float>) =
         list.fold(1f) { acc, progress -> acc * (1f - progress.coerceIn(0f, 1f)) }
     return product(before) to product(after)
 }
-
-/** 同心圆内半径：外半径减去间距。间距大于半径时退化为 0（直角）。 */
-internal fun concentricInnerRadius(outerRadius: Dp, gap: Dp): Dp =
-    (outerRadius - gap).coerceAtLeast(0.dp)
-
