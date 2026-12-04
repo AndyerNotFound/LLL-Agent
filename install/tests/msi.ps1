@@ -28,5 +28,19 @@ try {
     if (Test-Path -LiteralPath $Binary) { Run-Msi '/x' }
 }
 if (Test-Path -LiteralPath $Binary) { throw 'MSI uninstall left its executable.' }
-if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $OriginalPath) { throw 'MSI uninstall did not restore user PATH.' }
+# Windows Installer may normalize case, trailing slashes or an empty delimiter.
+# Compare ordered effective entries, not formatting, and still reject every
+# added/removed/reordered directory. Never print PATH contents into CI logs.
+function Normalize-Entries([string]$Value) {
+    @($Value -split ';' | Where-Object { $_.Trim() } | ForEach-Object {
+        [Environment]::ExpandEnvironmentVariables($_).Trim().TrimEnd('\').ToLowerInvariant()
+    })
+}
+$AfterPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$Before = @(Normalize-Entries $OriginalPath)
+$After = @(Normalize-Entries $AfterPath)
+if (($Before -join ';') -cne ($After -join ';')) {
+    Write-Output "PATH integrity mismatch: original entries=$($Before.Count), remaining entries=$($After.Count). Values withheld."
+    throw 'MSI uninstall changed effective user PATH entries.'
+}
 Write-Output 'PASS: actual per-user MSI install/version/SQLite diagnostics/uninstall/PATH restoration.'
