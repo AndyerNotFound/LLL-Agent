@@ -39,7 +39,7 @@ def build(binary, version, output_dir):
     version_deb = deb_version(version)
     verify_android(binary)
     output_dir.mkdir(parents=True, exist_ok=True)
-    output = output_dir / f'lll-agent_{version_deb}_aarch64.deb'
+    output = output_dir / f'lll-agent_{version}_aarch64.deb'
     if output.exists() or output.is_symlink():
         raise ValueError('refusing to overwrite an existing package')
     with tempfile.TemporaryDirectory(prefix='lll-agent-deb-') as temporary:

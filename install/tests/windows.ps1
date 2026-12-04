@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
 $Root = Join-Path ([IO.Path]::GetTempPath()) ('lll-agent-test-' + [Guid]::NewGuid().ToString('N'))
-$Release = Join-Path $Root 'source\cli-v0.1.0-preview.1'
+$Release = Join-Path $Root 'source\cli-v0.1.0-preview.2'
 $Source = Split-Path -Parent $Release
 $Directory = Join-Path $Root 'install with spaces'
 $null = New-Item -ItemType Directory -Path $Release -Force

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Standalone verified installer. Never sources receipts or invokes a compiler.
 set -eu
-VERSION=0.1.0-preview.1
+VERSION=0.1.0-preview.2
 SHELL=${SHELL:-}
 OWNER=AndyerNotFound/LLL-Agent
 DIR=
@@ -68,8 +68,9 @@ else
 fi
 case "$DIR" in /*) :;; *) fail 'installation directory must be absolute';; esac
 # Receipt/profile formats are line-oriented. Shell metacharacters are quoted.
+CR=$(printf '\r')
 case "$DIR$BASE${HOME:-}" in *'
-'*|*''*) fail 'control characters in paths are unsupported';; esac
+'*|*"$CR"*) fail 'control characters in paths are unsupported';; esac
 DIR=${DIR%/}
 [ -n "$DIR" ] && [ "$DIR" != / ] || fail 'unsafe installation directory'
 check_path() {
@@ -133,8 +134,7 @@ if [ "$TERMUX" -eq 1 ]; then
     if [ -e "$DIR/lll-agent" ] || [ -L "$DIR/lll-agent" ]; then
         dpkg-query -S "$DIR/lll-agent" 2>/dev/null | grep -q '^lll-agent:' || fail 'foreign binary would be overwritten by APT'
     fi
-    DEB_VERSION=$(printf '%s' "$VERSION" | sed 's/-/~/')
-    ASSET=lll-agent_${DEB_VERSION}_aarch64.deb
+    ASSET=lll-agent_${VERSION}_aarch64.deb
     fetch SHA256SUMS "$STAGE/SHA256SUMS"
     fetch "$ASSET" "$STAGE/package.deb"
     verify_download "$ASSET" "$STAGE/package.deb"

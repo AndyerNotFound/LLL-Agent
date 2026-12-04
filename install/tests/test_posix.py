@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 INSTALLER = Path(__file__).resolve().parents[1] / 'install.sh'
-VERSION = '0.1.0-preview.1'
+VERSION = '0.1.0-preview.2'
 TARGET = 'x86_64-unknown-linux-musl'
 
 

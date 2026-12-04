@@ -19,8 +19,10 @@ def main():
     version = tomllib.loads((ROOT / 'crates/lll-agent-cli/Cargo.toml').read_text())['package']['version']
     expected = [f'lll-agent-{t}' + ('.zip' if 'windows' in t else '.tar.gz') for t in TARGETS]
     expected += ['lll-agent-x86_64-pc-windows-msvc.msi',
-                 f'lll-agent_{version.replace("-", "~", 1)}_aarch64.deb']
+                 f'lll-agent_{version}_aarch64.deb']
     for name in expected:
+        if any(character not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-' for character in name):
+            raise ValueError('release filename would be normalized by GitHub')
         path = args.directory / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f'missing or unsafe target output: {name}')

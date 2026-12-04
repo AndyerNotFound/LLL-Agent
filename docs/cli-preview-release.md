@@ -1,4 +1,6 @@
-# LLL-Agent CLI 0.1.0-preview.1
+# LLL-Agent CLI 0.1.0-preview.2
+
+This corrects the withdrawn preview.1's Termux attachment naming: GitHub normalizes `~` in attachment names. The DEB now uses a GitHub-safe filename while retaining Debian's `0.1.0~preview.2` package Version. Publication is gated on the actual draft's attachment names, sizes and SHA256 digests.
 
 **Native installation preview:** run offline diagnostics and exercise real hierarchical tool approval without installing Rust, Java, Node, or a compiler.
 
@@ -16,7 +18,7 @@ This is **not a model-chat release**. Provider configuration, model calls, strea
 Run the pinned installer directly over HTTPS (or download it to a fresh file and inspect it first):
 
 ```sh
-curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.sh | sh
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.2/install.sh | sh
 ```
 
 Linux and macOS install per user, without `sudo`. Bash, Zsh and POSIX profile PATH setup is supported; open a new terminal after installation. Use `--no-modify-path` to manage PATH yourself. An existing foreign or modified binary is never overwritten. Rerun with `--version VERSION` to select a release. The installer validates SHA256 and executes the verified binary's version check before replacement.
@@ -24,7 +26,7 @@ Linux and macOS install per user, without `sudo`. Bash, Zsh and POSIX profile PA
 **Termux uses APT**, not a Linux executable. The convenience installer downloads and verifies the Android/Bionic DEB, then runs `apt install`. To install a downloaded package directly:
 
 ```sh
-apt install ./lll-agent_0.1.0~preview.1_aarch64.deb
+apt install ./lll-agent_0.1.0-preview.2_aarch64.deb
 ```
 
 Termux requirements: Android 7+, aarch64 userspace, standard `com.termux` prefix, and the APT package manager. Custom Termux forks, 32-bit userspace, and Pacman bootstraps are not supported in this preview. There is no APT repository yet: download a new DEB to upgrade; `apt upgrade` alone will not discover these GitHub releases.
@@ -34,7 +36,7 @@ Termux requirements: Android 7+, aarch64 userspace, standard `com.termux` prefix
 Run the downloaded PowerShell script, without changing machine execution policy permanently:
 
 ```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.1/install.ps1).Content))
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://github.com/AndyerNotFound/LLL-Agent/releases/download/cli-v0.1.0-preview.2/install.ps1).Content))
 ```
 
 The ZIP installer uses `%LOCALAPPDATA%\LLL-Agent\bin`. The optional per-user MSI uses a **separate** `%LOCALAPPDATA%\LLL-Agent-MSI\bin` directory and is managed through Windows Installed Apps. Do not mix channels; the script will not adopt an MSI installation.

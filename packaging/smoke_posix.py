@@ -19,7 +19,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='lll-native-smoke-') as temporary:
         root = Path(temporary).resolve()
-        source = root / 'source/cli-v0.1.0-preview.1'
+        source = root / 'source/cli-v0.1.0-preview.2'
         source.mkdir(parents=True)
         shutil.copyfile(args.archive, source / args.archive.name)
         (source / 'SHA256SUMS').write_text(f'{hashlib.sha256(args.archive.read_bytes()).hexdigest()}  {args.archive.name}\n')

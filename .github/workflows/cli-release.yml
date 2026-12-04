@@ -215,8 +215,13 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: release-assets/*
-      - name: Publish immutable-version preview (never APK canary/latest)
+      - name: Stage a draft and validate actual GitHub attachment names
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --prerelease --latest=false --title "LLL-Agent CLI ${GITHUB_REF_NAME#cli-v}" --notes-file docs/cli-preview-release.md
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft --prerelease --latest=false --title "LLL-Agent CLI ${GITHUB_REF_NAME#cli-v}" --notes-file docs/cli-preview-release.md
+          python3 packaging/verify_published.py release-assets "$GITHUB_REF_NAME"
+      - name: Publish only the verified draft (never APK canary/latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false

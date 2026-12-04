@@ -21,7 +21,7 @@ function Run-Msi([string]$Operation) {
 try {
     Run-Msi '/i'
     $Version = & $Binary --version
-    if ($LASTEXITCODE -ne 0 -or $Version -cne 'lll-agent 0.1.0-preview.1') { throw 'MSI installed binary version is wrong.' }
+    if ($LASTEXITCODE -ne 0 -or $Version -cne 'lll-agent 0.1.0-preview.2') { throw 'MSI installed binary version is wrong.' }
     $Report = & $Binary doctor --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or -not $Report.success) { throw 'MSI diagnostics failed.' }
 } finally {
