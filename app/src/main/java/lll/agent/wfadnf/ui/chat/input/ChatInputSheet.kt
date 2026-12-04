@@ -66,22 +66,13 @@ private val SheetShape = RoundedCornerShape(
 )
 
 /**
- * 官方拖拽把手占的高度，48dp。
- *
- * 依据 material3 `SheetDefaults.kt:603-620` 的 `BottomSheetDefaults.DragHandle`：
- * 把手本体 4dp 高（`SheetBottomTokens.DockedDragHandleHeight`），
- * 上下各 22dp 内边距（`DragHandleVerticalPadding`）= 4 + 22 × 2 = 48dp。
- *
- * 面板顶端到屏幕顶的距离 = [SheetStyleA] 的 `maxHeight` + 这个常量。
- * 需要「顶端不高于状态栏下 128dp」时，调用方传 `屏幕高 − 状态栏 − 128dp − SheetDragHandleHeight`。
- */
-internal val SheetDragHandleHeight: Dp = 48.dp
-
-/**
  * 通用样式 A：底部弹出面板。
  *
- * 用官方 [ModalBottomSheet] 承担全部「面板行为」：进退场动画、返回键、拖拽把手、
- * 手势下拉、scrim、焦点与无障碍遍历。这里只负责内容排版。
+ * 用官方 [ModalBottomSheet] 承担全部「面板行为」：进退场动画、返回键、scrim、
+ * 焦点与无障碍遍历。这里只负责内容排版。
+ *
+ * 顶部不画官方拖拽把手，下拉关闭的手势也一并关掉（见 [ModalBottomSheet] 调用处的
+ * `dragHandle` / `sheetGesturesEnabled`）。
  *
  * 为什么必须换掉手写版：旧实现把「是否显示」交给调用点的一个 `if`，
  * 而 `sheetKind == None` 时选项列表恒为空 → 整个 composable 直接离开组合，
@@ -89,7 +80,8 @@ internal val SheetDragHandleHeight: Dp = 48.dp
  * [ModalBottomSheet] 的退场由它自己的 `sheetState.hide()` 驱动，动画期间
  * composable 仍在组合里，所以退场是真的会播的。
  *
- * 关闭有四条路，全部收敛到 [onDismiss]：点 scrim、返回键、右上角关闭按钮、向下拖拽。
+ * 关闭有三条路，全部收敛到 [onDismiss]：点 scrim、返回键、右上角关闭按钮。
+ * 向下拖拽已关掉（`sheetGesturesEnabled = false`），手指下拉不会带走面板。
  * 选中一项时先 `hide()` 再回调 [onSelect]，让面板滑下去的同时把选择交出去。
  *
  * 调用约定（很重要）：**不要再用 `if (sections.isNotEmpty())` 包住本 composable**。
@@ -105,8 +97,8 @@ internal val SheetDragHandleHeight: Dp = 48.dp
  * @param maxHeight 选项区最大高度，必填。旧版默认 [Dp.Unspecified] 等于「不限高」，
  *   KDoc 里那句「屏幕高 − 状态栏 − 128dp」在默认值下静默失效，是个坑；
  *   现在不给默认值，编译器替你把关。它约束的是**内容列**（关闭行 + 列表），
- *   官方拖拽把手在它上方另占 [SheetDragHandleHeight]（48dp），需要精确控制顶边时
- *   把这部分减掉。调用方若确实要「不限高」，请显式传 [Dp.Unspecified]，
+ *   面板顶边就是内容列顶边 —— 官方拖拽把手已移除，不再有额外占高，
+ *   调用方不必再为它扣掉任何高度。调用方若确实要「不限高」，请显式传 [Dp.Unspecified]，
  *   让这个决定留在调用点上、看得见。
  * @param style 只影响内容排版（内边距、行距、图标尺寸、分组标题字号）。
  *   圆角已统一走 [SheetShape]，样式之间不再有形状差异。
@@ -159,6 +151,16 @@ internal fun SheetStyleA(
         // 默认 640dp 上限会让平板上的面板缩成居中的一块；
         // 旧实现是 fillMaxWidth，这里传 Unspecified 保持整宽。
         sheetMaxWidth = Dp.Unspecified,
+        // 顶部不画官方拖拽把手：dragHandle 传 null 即不渲染
+        //（这个可空签名从 material3 1.3.1 起就是这样，不是新 API）。
+        dragHandle = null,
+        // 把手去掉后，官方仍会保留整块面板的下拉拖拽：手指按住面板往下拖，
+        // 面板照样能被拖走。「去把手」和「禁拖动」必须一起做，只做前者等于没做。
+        // sheetGesturesEnabled 是 material3 1.4.0 才引入的参数（1.3.1 没有），
+        // 这也是本次把 compose-bom 升到 2025.09.01 的原因。
+        // 它只关掉拖拽手势，不影响 scrim / 返回键 / 关闭按钮：
+        // 那三条都走 onDismissRequest，与本参数无关。
+        sheetGesturesEnabled = false,
         shape = SheetShape,
         // 对齐 SheetBottomTokens.DockedContainerColor = SurfaceContainerLow
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

@@ -662,10 +662,10 @@ fun ChatInputBar(
         if (sheetKind != SheetKind.None && activeSections.isNotEmpty()) {
             SheetStyleA(
                 sections = activeSections,
-                // maxHeight 只约束内容列；官方的拖拽把手另占 48dp，要一起扣掉，
-                // 否则面板顶边比旧实现高 48dp
+                // maxHeight 只约束内容列；面板顶边就是内容列顶边 ——
+                // 官方拖拽把手已移除，不再有那 48dp 要扣。
                 maxHeight = (
-                    screenHeight - statusBarHeight - 128.dp - SheetDragHandleHeight
+                    screenHeight - statusBarHeight - 128.dp
                     ).coerceAtLeast(56.dp),
                 onDismiss = { sheetKind = SheetKind.None },
                 onSelect = { option ->

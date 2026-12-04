@@ -142,7 +142,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    // 2025.09.01 → material3 1.4.0 / compose 1.9.2。
+    // 必须到 material3 1.4.0：ModalBottomSheet 的 sheetGesturesEnabled
+    // （禁掉下拉关闭）是 1.4.0 才有的参数，1.3.1 没有。
+    val composeBom = platform("androidx.compose:compose-bom:2025.09.01")
 
     implementation("com.google.android.material:material:1.12.0")
 
