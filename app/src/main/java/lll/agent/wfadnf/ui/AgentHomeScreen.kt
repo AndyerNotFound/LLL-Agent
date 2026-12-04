@@ -274,10 +274,6 @@ fun AgentHomeScreen() {
                     onSheetSelect = { lastAction = "面板：${it.title}" },
                     onAuxEvent = { event ->
                         when (event) {
-                            is InputAuxEvent.WarningClick -> lastAction = "看上下文占用"
-                            is InputAuxEvent.MoreToolsClick -> lastAction = "打开更多工具"
-                            is InputAuxEvent.QueueClick -> lastAction = "展开队列"
-                            is InputAuxEvent.Dismiss -> lastAction = "点外部关闭"
                             is InputAuxEvent.ToolSelected -> lastAction = "工具：${event.item.title}"
                             is InputAuxEvent.EditQueued -> {
                                 input = event.message.content
@@ -289,6 +285,12 @@ fun AgentHomeScreen() {
                                 queue = queue.filterNot { it.id == event.message.id }
                                 lastAction = "取消队列消息"
                             }
+
+                            // QueueClick / MoreToolsClick 被输入栏自己拦下（展开浮窗），
+                            // 预警条与 Dismiss 目前没有任何地方发出。原先这里给这四个
+                            // 各写了一条 lastAction，但它们永远触发不到；留 else 是为了
+                            // 以后给 InputAuxEvent 加成员时这里不会编译不过。
+                            else -> Unit
                         }
                     },
                 ),
