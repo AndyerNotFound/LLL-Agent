@@ -314,10 +314,24 @@ fn background_subagent_is_a_poll_task() {
     );
     // The parent loop already returned, so the single completion message must still be
     // waiting in the inbox, untouched.
-    assert!(
-        wait_until(|| runtime.inbox().pending_message_count() > 0),
-        "the sub-agent result must be queued"
-    );
+    let queued = wait_until(|| runtime.inbox().pending_message_count() > 0);
+    if !queued {
+        let unfiltered = runtime.inbox().drain_messages();
+        panic!(
+            "no queued message; unfiltered={:?} tasks={:?} status_pending={}",
+            unfiltered
+                .iter()
+                .map(|message| (message.agent_id.clone(), message.content.clone()))
+                .collect::<Vec<_>>(),
+            runtime
+                .tasks()
+                .of_session("session")
+                .into_iter()
+                .map(|task| (task.uid, task.parent_agent_id, task.state, task.mode))
+                .collect::<Vec<_>>(),
+            runtime.inbox().pending_status_count()
+        );
+    }
     assert_eq!(
         runtime.inbox().pending_message_count(),
         1,
