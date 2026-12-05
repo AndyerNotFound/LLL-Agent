@@ -4,9 +4,10 @@ pub use self::turn::RunStreamEvent;
 
 use crate::config::AgentConfig;
 use crate::feedback::Feedback;
-use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
+use crate::inbox::{Inbox, TaskSnapshot};
 use crate::model::{Message, ModelClient, Role, Usage};
 use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
+use crate::optimization::{GoalReport, GoalState, Optimizer};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
 use std::collections::{HashMap, VecDeque};
@@ -677,6 +678,7 @@ pub struct AgentLoop {
     observed_tokens: usize,
     turn_id: u64,
     cancellation: CancellationToken,
+    optimizer: Option<Optimizer>,
 }
 
 impl AgentLoop {
@@ -705,6 +707,7 @@ impl AgentLoop {
         foreground: bool,
         cancellation: CancellationToken,
     ) -> Self {
+        let optimizer = runtime.config().self_optimization.then(Optimizer::default);
         Self {
             runtime,
             session_id,
@@ -718,6 +721,7 @@ impl AgentLoop {
             observed_tokens: 0,
             turn_id: 0,
             cancellation,
+            optimizer,
         }
     }
 
@@ -725,6 +729,25 @@ impl AgentLoop {
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
         self.has_system_prompt = true;
+        if let Some(optimizer) = &mut self.optimizer {
+            optimizer.mark_history_gap();
+        }
+    }
+
+    /// Track one goal across runs and context compactions. The read-only host probe runs
+    /// on the agent thread outside inbox locks. Returns false if optimization is disabled.
+    pub fn track_goal(&mut self, probe: impl Fn() -> GoalState + Send + Sync + 'static) -> bool {
+        if let Some(optimizer) = &mut self.optimizer {
+            optimizer.track_goal(self.runtime.config().max_world_states, probe);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The first verified achievement of the current goal, if any.
+    pub fn goal_report(&self) -> Option<&GoalReport> {
+        self.optimizer.as_ref().and_then(Optimizer::report)
     }
 
     pub fn messages(&self) -> &[Message] {
@@ -752,36 +775,14 @@ impl AgentLoop {
     }
 }
 
-/// Render an in-flight linear update as a system message.
-///
-/// It is explicitly labelled as progress so the model cannot mistake it for a finished
-/// task result.
-fn render_status_update(update: &TaskStatusUpdate) -> String {
-    let mut text = format!(
-        "[background task progress] uid={} agent={} status={} revision={}",
-        update.uid,
-        update.agent_id,
-        update.state.as_str(),
-        update.revision
-    );
-    if let Some(note) = update.note.as_deref() {
-        text.push_str(&format!("\nprogress: {note}"));
-    }
-    if let Some(error) = update.error.as_deref() {
-        text.push_str(&format!("\nerror: {error}"));
-    } else if !update.result.is_empty() {
-        text.push_str(&format!("\nlatest: {}", update.result));
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::feedback::{FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec};
-    use crate::model::{ModelFailure, Reply};
+    use crate::model::{FunctionCall, ModelFailure, Reply, ToolCall};
     use crate::tool::ToolRegistry;
     use serde_json::Value;
+    use std::collections::VecDeque;
     use std::sync::Mutex;
     use std::thread;
 
@@ -827,6 +828,45 @@ mod tests {
 
     fn runtime_with(model: Arc<RecordingModel>, config: AgentConfig) -> AgentRuntime {
         AgentRuntime::new(config, model, ToolRegistry::new())
+    }
+
+    struct SchemaRecordingModel {
+        schemas: Mutex<Vec<Vec<Value>>>,
+        replies: Mutex<VecDeque<Message>>,
+    }
+
+    impl SchemaRecordingModel {
+        fn new(replies: impl IntoIterator<Item = Message>) -> Self {
+            Self {
+                schemas: Mutex::new(Vec::new()),
+                replies: Mutex::new(replies.into_iter().collect()),
+            }
+        }
+
+        fn schemas(&self) -> Vec<Vec<Value>> {
+            self.schemas.lock().unwrap().clone()
+        }
+    }
+
+    impl ModelClient for SchemaRecordingModel {
+        fn complete(
+            &self,
+            _: &[Message],
+            schemas: &[Value],
+            _: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            self.schemas.lock().unwrap().push(schemas.to_vec());
+            let message = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Message::assistant("done"));
+            Ok(Reply {
+                message,
+                usage: Usage::default(),
+            })
+        }
     }
 
     #[test]
@@ -1279,5 +1319,169 @@ mod tests {
         assert!(runtime
             .spawn_subagent(&context, "do it".into(), "helper".into())
             .is_err());
+    }
+
+    fn tool_call(id: &str, name: &str, arguments: Value) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            kind: "function".into(),
+            function: FunctionCall {
+                name: name.into(),
+                arguments: arguments.to_string(),
+            },
+        }
+    }
+
+    fn find_description<'a>(schemas: &'a [Value], tool_name: &str) -> &'a str {
+        schemas
+            .iter()
+            .find(|schema| schema["function"]["name"].as_str() == Some(tool_name))
+            .and_then(|schema| schema["function"]["description"].as_str())
+            .expect("schema description")
+    }
+
+    #[test]
+    fn optimization_schemas_keep_a_stable_prefix_until_history_is_compacted() {
+        let schemas_model = Arc::new(SchemaRecordingModel::new([
+            Message::assistant("first answer"),
+            Message::assistant("second answer"),
+        ]));
+        let config = AgentConfig {
+            self_optimization: true,
+            ..AgentConfig::default()
+        };
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(config, schemas_model.clone(), tools);
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        agent.set_system_prompt("stable system prefix");
+
+        assert_eq!(agent.run(Some("first request")).status, RunStatus::Completed);
+        assert_eq!(agent.run(Some("second request")).status, RunStatus::Completed);
+        let schemas = schemas_model.schemas();
+        assert_eq!(schemas.len(), 2);
+        assert_eq!(schemas[0], schemas[1]);
+        assert!(find_description(&schemas[0], "echo").contains("Return the provided text"));
+        assert!(!find_description(&schemas[0], "echo").contains("Measured call cost"));
+        assert!(schemas[0]
+            .iter()
+            .any(|schema| schema["function"]["name"] == "review_tool_cost"));
+    }
+
+    #[test]
+    fn compaction_refreshes_tool_schema_only_after_discarding_history() {
+        let model = Arc::new(SchemaRecordingModel::new([
+            Message::assistant_calls(
+                None,
+                vec![tool_call("call-1", "echo", serde_json::json!({"text":"done"}))],
+            ),
+            Message::assistant_calls(
+                None,
+                vec![tool_call(
+                    "review-1",
+                    "review_tool_cost",
+                    serde_json::json!({"call_id":"call-1", "estimated_cost":5}),
+                )],
+            ),
+            Message::assistant("finished"),
+        ]));
+        let config = AgentConfig {
+            self_optimization: true,
+            keep_recent_messages: 1,
+            context_token_limit: 25,
+            ..AgentConfig::default()
+        };
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(config, model.clone(), tools);
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        agent.set_system_prompt("system");
+        agent.run(Some("x"));
+
+        let schemas = model.schemas();
+        assert_eq!(schemas.len(), 3);
+        assert_eq!(schemas[0], schemas[1]);
+        assert!(!find_description(&schemas[0], "echo").contains("Measured call cost"));
+        assert!(!find_description(&schemas[1], "echo").contains("Measured call cost"));
+        assert!(find_description(&schemas[2], "echo").contains("Measured call cost 100"));
+        assert!(find_description(&schemas[2], "echo").contains("Model estimate 5/8"));
+        assert_ne!(schemas[1], schemas[2]);
+
+        let memory_at = agent
+            .messages()
+            .iter()
+            .position(crate::optimization::is_memory)
+            .expect("automatic compaction must persist optimization memory");
+        assert!(memory_at > 0);
+        assert_eq!(agent.messages()[memory_at - 1].role, Role::System);
+    }
+
+    #[test]
+    fn goal_tracking_records_shortcuts_and_omitted_calls() {
+        use crate::optimization::{Checkpoint, GoalState};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let model = Arc::new(SchemaRecordingModel::new([
+            Message::assistant_calls(
+                None,
+                vec![tool_call("call-1", "echo", serde_json::json!({"text":"one"}))],
+            ),
+            Message::assistant_calls(
+                None,
+                vec![tool_call("call-2", "echo", serde_json::json!({"text":"two"}))],
+            ),
+            Message::assistant_calls(
+                None,
+                vec![tool_call("call-3", "echo", serde_json::json!({"text":"three"}))],
+            ),
+            Message::assistant("goal reached"),
+        ]));
+        let config = AgentConfig {
+            self_optimization: true,
+            max_steps: 4,
+            ..AgentConfig::default()
+        };
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(config, model, tools);
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        let states = Arc::new(AtomicUsize::new(0));
+        let probe_states = states.clone();
+        assert!(agent.track_goal(move || {
+            let index = probe_states.fetch_add(1, Ordering::SeqCst);
+            match index {
+                0 => GoalState::Pending(Some(Checkpoint {
+                    environment_revision: 1,
+                    state: [1; 32],
+                })),
+                1 => GoalState::Pending(Some(Checkpoint {
+                    environment_revision: 1,
+                    state: [2; 32],
+                })),
+                2 => GoalState::Pending(Some(Checkpoint {
+                    environment_revision: 1,
+                    state: [2; 32],
+                })),
+                3 => GoalState::Pending(Some(Checkpoint {
+                    environment_revision: 1,
+                    state: [1; 32],
+                })),
+                4 => GoalState::Pending(Some(Checkpoint {
+                    environment_revision: 1,
+                    state: [1; 32],
+                })),
+                _ => GoalState::Reached,
+            }
+        }));
+
+        assert_eq!(agent.run(Some("goal")).status, RunStatus::Completed);
+        let report = agent.goal_report().expect("goal was verified");
+        assert_eq!(report.executed_calls, 3);
+        assert_eq!(report.shortest_observed_calls, Some(1));
+        assert_eq!(
+            report.omitted_call_ids,
+            vec!["call-1".to_owned(), "call-2".to_owned()]
+        );
+        assert!(report.reached_after_tool_batch);
     }
 }

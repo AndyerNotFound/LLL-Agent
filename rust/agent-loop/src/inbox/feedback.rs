@@ -137,6 +137,16 @@ impl PriorityInbox {
         ToolBlocked::check(lanes.get(&address), cancellation)
     }
 
+    pub(crate) fn has_running_tools(&self, session_id: &str, agent_id: &str) -> bool {
+        let address = (session_id.to_owned(), agent_id.to_owned());
+        self.0
+            .lanes
+            .lock()
+            .expect("feedback inbox poisoned")
+            .get(&address)
+            .is_some_and(|lane| lane.running_tools != 0)
+    }
+
     /// Recheck after approval and serialize tool admission with feedback delivery.
     pub(crate) fn admit_tool(
         &self,

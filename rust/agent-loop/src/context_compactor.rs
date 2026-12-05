@@ -1,6 +1,7 @@
 use crate::config::AgentConfig;
 use crate::feedback::FeedbackEvent;
 use crate::model::{Message, Role, Usage};
+use crate::optimization;
 
 const FEEDBACK_SUMMARY_NAME: &str = "feedback_summary";
 
@@ -26,10 +27,21 @@ impl ContextCompactor {
     }
 
     pub fn compact(messages: &[Message], config: &AgentConfig) -> Vec<Message> {
-        if messages.is_empty() {
-            return Vec::new();
-        }
-        let keep_recent = config.keep_recent_messages.max(1).min(messages.len());
+        Self::discard_history(messages, config, 0).unwrap_or_else(|| messages.to_vec())
+    }
+
+    /// Returns a replacement only if at least one committed history message was removed.
+    /// `pending` protects a request's uncommitted suffix during provider-overflow retries.
+    pub(crate) fn discard_history(
+        messages: &[Message],
+        config: &AgentConfig,
+        pending: usize,
+    ) -> Option<Vec<Message>> {
+        let keep_recent = config
+            .keep_recent_messages
+            .max(1)
+            .max(pending)
+            .min(messages.len());
         let mut split = messages.len().saturating_sub(keep_recent);
         while split > 0 && split < messages.len() && messages[split].role == Role::Tool {
             split -= 1;
@@ -37,12 +49,17 @@ impl ContextCompactor {
         let mut output = Vec::new();
         let mut index = 0;
         while index < split
-            && (messages[index].role == Role::System || is_feedback_summary(&messages[index]))
+            && (messages[index].role == Role::System
+                || is_feedback_summary(&messages[index])
+                || optimization::is_memory(&messages[index]))
         {
             output.push(messages[index].clone());
             index += 1;
         }
-        if index < split {
+        if index == split {
+            return None;
+        }
+        {
             let old = &messages[index..split];
             let tool_calls: usize = old.iter().map(|message| message.tool_calls.len()).sum();
             let errors = old
@@ -58,6 +75,11 @@ impl ContextCompactor {
                 .count();
             let mut summary = format!("[History summary] {} earlier messages compacted; tool calls: {tool_calls}, errors: {errors}.\n", old.len());
             for message in old {
+                if optimization::is_note(message)
+                    || (config.self_optimization && optimization::is_review_result(message))
+                {
+                    continue;
+                }
                 let text = message
                     .content
                     .as_deref()
@@ -77,11 +99,12 @@ impl ContextCompactor {
                     summary.push_str(&format!("  tools: {names}\n"));
                 }
             }
-            if output
-                .iter()
-                .chain(old)
-                .any(|message| FeedbackEvent::is_message(message) || is_feedback_summary(message))
-            {
+            if output.iter().chain(old).any(|message| {
+                FeedbackEvent::is_message(message)
+                    || is_feedback_summary(message)
+                    || optimization::is_note(message)
+                    || (config.self_optimization && optimization::is_review_result(message))
+            }) {
                 // Preserve the authority of observation excerpts across compactions.
                 let mut message = Message::user(summary);
                 message.name = Some(FEEDBACK_SUMMARY_NAME.into());
@@ -90,8 +113,8 @@ impl ContextCompactor {
                 output.push(Message::system(summary));
             }
         }
-        output.extend(messages[split..].iter().cloned());
-        output
+        output.extend_from_slice(&messages[split..]);
+        Some(output)
     }
 
     pub fn compact_if_needed(
@@ -101,7 +124,7 @@ impl ContextCompactor {
     ) -> Option<Vec<Message>> {
         let tokens = Self::estimate_tokens(messages).max(usage.prompt_tokens);
         if tokens > config.context_token_limit {
-            Some(Self::compact(messages, config))
+            Self::discard_history(messages, config, 0)
         } else {
             None
         }

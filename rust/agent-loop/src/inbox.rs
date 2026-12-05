@@ -132,6 +132,10 @@ impl Inbox {
             .tool_blocked(session_id, agent_id, cancellation)
     }
 
+    pub(crate) fn has_running_tools(&self, session_id: &str, agent_id: &str) -> bool {
+        self.priority.has_running_tools(session_id, agent_id)
+    }
+
     pub(crate) fn admit_tool(
         &self,
         session_id: &str,

@@ -1,12 +1,14 @@
 mod prompt;
+mod tools;
 
 use super::{AgentLoop, RunResult, RunStatus};
 use crate::context_compactor::ContextCompactor;
 use crate::feedback::FeedbackSignal;
+use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
-use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Usage};
+use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
+use crate::optimization;
 use crate::tool::{CancellationToken, ToolContext};
-use crate::tool_loop::ToolLoop;
 use prompt::Prompt;
 use std::io;
 use std::thread;
@@ -94,6 +96,9 @@ impl AgentLoop {
         }
         let runtime = self.runtime.clone();
         let config = runtime.config();
+        if let Some(optimizer) = &mut self.optimizer {
+            optimizer.init_schemas(runtime.tools());
+        }
         while progress.steps < config.max_steps {
             if self.is_aborted() {
                 return self.aborted(progress);
@@ -176,16 +181,24 @@ impl AgentLoop {
                     if matches!(verdict, AttemptVerdict::Settled)
                         && !prompt.keeps_input_on_failure()
                     {
-                        prompt.commit(self, feedback);
+                        prompt.commit(self, feedback, false);
                     }
                     return self.result(RunStatus::Error, Some(error.detail), progress);
                 }
             };
-            prompt.commit(self, feedback);
-            progress.usage = progress.usage.plus(reply.usage);
-            progress.last_text = reply.message.content.clone().unwrap_or_default();
-            let calls = reply.message.tool_calls.clone();
-            self.messages.push(reply.message);
+            let world_gap = prompt.world_gap();
+            prompt.commit(self, feedback, true);
+            if self.optimizer.is_some() {
+                let observable = self.world_is_observable();
+                if let Some(optimizer) = &mut self.optimizer {
+                    optimizer.before_step(observable, world_gap, &mut self.messages);
+                }
+            }
+            let routed = Harness::receive(reply);
+            progress.usage = progress.usage.plus(routed.usage);
+            progress.last_text = routed.text;
+            let calls = routed.tool_calls;
+            self.messages.push(routed.assistant_message);
             if !calls.is_empty() {
                 let context = ToolContext {
                     session_id: self.session_id.clone(),
@@ -198,15 +211,7 @@ impl AgentLoop {
                     runtime: runtime.clone(),
                     cancellation: self.cancellation.child(),
                 };
-                self.messages
-                    .extend(
-                        ToolLoop::execute_batch(&context, &calls)
-                            .into_iter()
-                            .map(|result| {
-                                let content = result.render();
-                                Message::tool(result.call_id, result.name, content)
-                            }),
-                    );
+                self.run_tool_batch(&context, &calls);
             }
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
@@ -221,9 +226,13 @@ impl AgentLoop {
             } else if self.observed_tokens > config.context_token_limit
                 && !(runtime.active_background_count() > 0 && self.foreground)
             {
-                self.messages = ContextCompactor::compact(&self.messages, config);
-                if let Err(error) = self.observe_context() {
-                    return self.result(RunStatus::Error, Some(error.to_string()), progress);
+                if let Some(compacted) =
+                    ContextCompactor::discard_history(&self.messages, config, 0)
+                {
+                    self.apply_compaction(compacted);
+                    if let Err(error) = self.observe_context() {
+                        return self.result(RunStatus::Error, Some(error.to_string()), progress);
+                    }
                 }
             }
         }
@@ -232,6 +241,20 @@ impl AgentLoop {
         } else {
             self.result(RunStatus::MaxSteps, None, progress)
         }
+    }
+
+    fn apply_compaction(&mut self, mut messages: Vec<Message>) {
+        if let Some(optimizer) = &mut self.optimizer {
+            messages.retain(|message| !optimization::is_memory(message));
+            if let Some(memory) = optimizer.refresh_after_discard() {
+                let insert_at = messages
+                    .iter()
+                    .take_while(|m| m.role == Role::System)
+                    .count();
+                messages.insert(insert_at, memory);
+            }
+        }
+        self.messages = messages;
     }
 
     fn system_prompt_tokens(&self) -> usize {
@@ -265,18 +288,8 @@ impl AgentLoop {
 
     fn collect_task_traffic(&mut self) {
         let inbox = self.runtime.inbox();
-        self.pending.extend(
-            inbox
-                .drain_status_for(&self.session_id, &self.agent_id)
-                .iter()
-                .map(|update| Message::system(super::render_status_update(update))),
-        );
-        self.pending.extend(
-            inbox
-                .drain_messages_for(&self.session_id, &self.agent_id)
-                .into_iter()
-                .map(|item| Message::system(item.content)),
-        );
+        self.pending
+            .extend(Harness::collect_inbox(inbox, &self.session_id, &self.agent_id));
     }
 
     fn call_model(
@@ -291,7 +304,13 @@ impl AgentLoop {
         let model = runtime.model();
         let manages_retries = model.manages_network_retries();
         let config = runtime.config();
-        let schemas = runtime.tools().wire_schemas();
+        let default_schemas;
+        let schemas = if let Some(optimizer) = &self.optimizer {
+            optimizer.schemas()
+        } else {
+            default_schemas = runtime.tools().wire_schemas();
+            &default_schemas
+        };
         let network =
             if manages_retries {
                 Some(runtime.network().map_err(|error| {
@@ -316,7 +335,7 @@ impl AgentLoop {
             let outcome = if let Some(on_event) = sink.as_deref_mut() {
                 model.complete_with_deltas(
                     &prompt.messages,
-                    &schemas,
+                    schemas,
                     config,
                     &context,
                     &mut |text| {
@@ -339,7 +358,7 @@ impl AgentLoop {
                     },
                 )
             } else {
-                model.complete_with_context(&prompt.messages, &schemas, config, &context)
+                model.complete_with_context(&prompt.messages, schemas, config, &context)
             };
             let error = match outcome {
                 Ok(completion) => {

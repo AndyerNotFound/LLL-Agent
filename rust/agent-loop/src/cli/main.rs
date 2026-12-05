@@ -57,6 +57,7 @@ fn run(args: RunArgs, output: &mut impl Write) -> Result<(), String> {
     let config = AgentConfig {
         network: settings.network,
         model: settings.model,
+        self_optimization: settings.self_optimization,
         ..AgentConfig::default()
     };
     let tools = ToolRegistry::new();

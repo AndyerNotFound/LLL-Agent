@@ -11,6 +11,7 @@ pub(super) struct Prompt {
     system_count: usize,
     budgeted: bool,
     compacted_history: bool,
+    omitted_history: bool,
 }
 
 impl Prompt {
@@ -68,14 +69,24 @@ impl Prompt {
             system_count,
             budgeted,
             compacted_history: false,
+            omitted_history: start != 0,
         }
     }
 
     /// Leave reserved observations intact when the provider has a smaller effective window.
     pub(super) fn shrink(&mut self, agent: &AgentLoop) {
         if !self.budgeted {
-            self.messages = ContextCompactor::compact(&self.messages, agent.runtime.config());
-            self.compacted_history = true;
+            let protected = if agent.optimizer.is_some() {
+                self.ordinary_count
+            } else {
+                0
+            };
+            if let Some(compacted) =
+                ContextCompactor::discard_history(&self.messages, agent.runtime.config(), protected)
+            {
+                self.messages = compacted;
+                self.compacted_history = true;
+            }
         } else {
             // Clear lower-priority context. If feedback has already been delivered, try
             // the first deferred ordinary message by itself before leaving it queued.
@@ -86,6 +97,7 @@ impl Prompt {
             };
             self.messages
                 .truncate(self.feedback_start + self.feedback_count + self.ordinary_count);
+            self.omitted_history |= self.system_count < self.feedback_start;
             self.messages.drain(self.system_count..self.feedback_start);
         }
     }
@@ -94,17 +106,28 @@ impl Prompt {
         self.budgeted
     }
 
-    pub(super) fn commit(self, agent: &mut AgentLoop, feedback: Vec<Message>) {
-        if self.compacted_history {
-            // Retain the compaction after an ordinary overflow retry, as the loop did
-            // before feedback reservations. Never apply it to a preempted attempt.
-            agent.messages = self.messages;
+    pub(super) fn world_gap(&self) -> bool {
+        // A new user instruction or delivered feedback may change the active task even
+        // when it is present in the prompt, so do not join its trajectory to prior work.
+        self.omitted_history || self.ordinary_count != 0 || self.feedback_count != 0
+    }
+
+    pub(super) fn commit(self, agent: &mut AgentLoop, feedback: Vec<Message>, accepted: bool) {
+        if self.compacted_history && (accepted || agent.optimizer.is_none()) {
+            // A retry can use a compacted prompt, but only a committed replacement
+            // can refresh the optimized schema snapshot.
+            agent.apply_compaction(self.messages);
             drop(agent.pending.drain(..self.ordinary_count));
         } else {
             agent.messages.extend(feedback);
             agent
                 .messages
                 .extend(agent.pending.drain(..self.ordinary_count));
+        }
+        if !accepted && (self.ordinary_count != 0 || self.feedback_count != 0) {
+            if let Some(optimizer) = &mut agent.optimizer {
+                optimizer.mark_history_gap();
+            }
         }
         agent.deferred_input = self.budgeted && !agent.pending.is_empty();
     }

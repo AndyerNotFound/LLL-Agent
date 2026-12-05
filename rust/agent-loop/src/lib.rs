@@ -19,10 +19,12 @@ pub mod agent_loop;
 pub mod config;
 pub mod context_compactor;
 pub mod feedback;
+pub mod harness;
 pub mod inbox;
 pub mod model;
 pub mod network;
 pub mod openai;
+pub mod optimization;
 pub mod task;
 pub mod task_key;
 pub mod tool;
@@ -38,6 +40,7 @@ pub use feedback::{
     Feedback, FeedbackAction, FeedbackDelivery, FeedbackError, FeedbackEvent, FeedbackId,
     FeedbackSignal, FeedbackSpec, VirtualTick,
 };
+pub use harness::{Harness, HarnessReply};
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
     Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply,
