@@ -68,7 +68,15 @@ pub(super) fn send_once(
     deadline: Instant,
     cancellation: &CancellationToken,
 ) -> Result<NetworkResponse, NetworkError> {
-    send_once_inner(module, config, security, request, deadline, cancellation, None)
+    send_once_inner(
+        module,
+        config,
+        security,
+        request,
+        deadline,
+        cancellation,
+        None,
+    )
 }
 
 /// Single attempt that hands a 2xx body to `on_chunk` as bytes arrive. A non-2xx

@@ -30,9 +30,7 @@ use crate::providers::store::{self, ConfigDocument, ConfigFormat, Expectation};
 use crate::providers::{
     KeyConfig, ProviderConfig, ProviderError, ProviderRouter, ProvidersConfig, RouteConfig,
 };
-use crate::tools::{
-    BackgroundTaskTool, CalculatorTool, EchoTool, QueryTaskTool, SubAgentTool,
-};
+use crate::tools::{BackgroundTaskTool, CalculatorTool, EchoTool, QueryTaskTool, SubAgentTool};
 use crate::{AgentConfig, AgentRuntime, RunStatus, ToolRegistry};
 
 /// Route name used by `providers test` for its single-candidate probe.
@@ -52,7 +50,10 @@ pub fn main_entry() -> ExitCode {
             return if error.use_stderr() {
                 // Clap may quote an invalid value, including an accidentally
                 // pasted credential. Print the category, never the raw argv.
-                eprintln!("invalid command-line arguments ({:?}); run lll-agent --help", error.kind());
+                eprintln!(
+                    "invalid command-line arguments ({:?}); run lll-agent --help",
+                    error.kind()
+                );
                 ExitCode::from(USAGE_EXIT_CODE)
             } else {
                 let _ = error.print();
@@ -82,7 +83,9 @@ fn default_config_path() -> PathBuf {
     #[cfg(windows)]
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let base = PathBuf::from(appdata);
-        if base.is_absolute() { return base.join("lll-agent").join("providers.json"); }
+        if base.is_absolute() {
+            return base.join("lll-agent").join("providers.json");
+        }
     }
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
         let base = PathBuf::from(xdg);
@@ -193,7 +196,10 @@ fn config_init(path: &Path, args: &InitArgs) -> Result<(), ProviderError> {
             path.display()
         );
     }
-    println!("then: `lll-agent --config {} config validate`", path.display());
+    println!(
+        "then: `lll-agent --config {} config validate`",
+        path.display()
+    );
     Ok(())
 }
 
@@ -285,7 +291,12 @@ fn providers_add(
     stdin: &mut StdinUser,
 ) -> Result<(), ProviderError> {
     let mut editor = Editor::open(path, &args.modify)?;
-    if editor.settings.providers.iter().any(|item| item.id == args.id) {
+    if editor
+        .settings
+        .providers
+        .iter()
+        .any(|item| item.id == args.id)
+    {
         return Err(ProviderError::new(format!(
             "provider {:?} already exists; use `providers set` to change it",
             args.id
@@ -368,7 +379,11 @@ fn providers_set(
     let headers = read_headers(&args.header_file, args.header_stdin, stdin)?;
     if !headers.is_empty() {
         // A provider with no headers may have omitted the map entirely.
-        if !definition.get("headers").map(Value::is_object).unwrap_or(false) {
+        if !definition
+            .get("headers")
+            .map(Value::is_object)
+            .unwrap_or(false)
+        {
             definition["headers"] = json!({});
         }
         for (name, value) in headers {
@@ -426,9 +441,7 @@ fn providers_test(path: &Path, args: &ProviderTestArgs) -> Result<(), ProviderEr
             .find(|candidate| candidate.provider == args.id)
             .map(|candidate| candidate.model.clone())
             .ok_or_else(|| {
-                ProviderError::new(
-                    "no route targets this provider; pass --model MODEL to probe it",
-                )
+                ProviderError::new("no route targets this provider; pass --model MODEL to probe it")
             })?,
     };
 
@@ -456,18 +469,34 @@ fn providers_test(path: &Path, args: &ProviderTestArgs) -> Result<(), ProviderEr
     // Resolve credentials only for the provider the user explicitly selected.
     probe.providers.retain(|provider| provider.id == args.id);
     probe.routes.retain(|name, _| name == PROBE_ROUTE);
-    let base_dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let base_dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let router = ProviderRouter::new(probe, base_dir)?;
-    let mut config = AgentConfig { model:PROBE_ROUTE.into(), ..AgentConfig::default() };
+    let mut config = AgentConfig {
+        model: PROBE_ROUTE.into(),
+        ..AgentConfig::default()
+    };
     router.apply_network(&mut config)?;
     let network = crate::NetworkClient::new(config.network.clone())
         .map_err(|_| ProviderError::new("probe network could not be configured"))?;
     let cancellation = crate::CancellationToken::default();
-    let result = router.complete_with_context(&[crate::Message::user(PROBE_PROMPT)], &[], &config,
-        &crate::ModelContext { network:Some(&network), cancellation:&cancellation })
+    let result = router
+        .complete_with_context(
+            &[crate::Message::user(PROBE_PROMPT)],
+            &[],
+            &config,
+            &crate::ModelContext {
+                network: Some(&network),
+                cancellation: &cancellation,
+            },
+        )
         .map_err(|error| ProviderError::new(error.detail))?;
-    println!("ok: provider={} tokens={}+{}", args.id,
-        result.reply.usage.prompt_tokens, result.reply.usage.completion_tokens);
+    println!(
+        "ok: provider={} tokens={}+{}",
+        args.id, result.reply.usage.prompt_tokens, result.reply.usage.completion_tokens
+    );
     Ok(())
 }
 
@@ -481,9 +510,7 @@ fn keys_add(path: &Path, args: &KeysAddArgs, stdin: &mut StdinUser) -> Result<()
             .providers
             .iter_mut()
             .find(|item| item.id == args.provider)
-            .ok_or_else(|| {
-                ProviderError::new(format!("provider {:?} not found", args.provider))
-            })?;
+            .ok_or_else(|| ProviderError::new(format!("provider {:?} not found", args.provider)))?;
         if provider.keys.iter().any(|key| key.id == args.key_id) {
             return Err(ProviderError::new(format!(
                 "key {:?} already exists on provider {:?}",
@@ -517,9 +544,7 @@ fn keys_remove(path: &Path, args: &KeysRemoveArgs) -> Result<(), ProviderError> 
             .providers
             .iter_mut()
             .find(|item| item.id == args.provider)
-            .ok_or_else(|| {
-                ProviderError::new(format!("provider {:?} not found", args.provider))
-            })?;
+            .ok_or_else(|| ProviderError::new(format!("provider {:?} not found", args.provider)))?;
         let before = provider.keys.len();
         provider.keys.retain(|key| key.id != args.key_id);
         if provider.keys.len() == before {
@@ -540,9 +565,7 @@ fn keys_toggle(path: &Path, args: &KeysToggleArgs, enabled: bool) -> Result<(), 
             .providers
             .iter_mut()
             .find(|item| item.id == args.provider)
-            .ok_or_else(|| {
-                ProviderError::new(format!("provider {:?} not found", args.provider))
-            })?;
+            .ok_or_else(|| ProviderError::new(format!("provider {:?} not found", args.provider)))?;
         let key = provider
             .keys
             .iter_mut()
@@ -558,7 +581,11 @@ fn keys_toggle(path: &Path, args: &KeysToggleArgs, enabled: bool) -> Result<(), 
     editor.save()
 }
 
-fn routes_set(path: &Path, args: &RouteSetArgs, stdin: &mut StdinUser) -> Result<(), ProviderError> {
+fn routes_set(
+    path: &Path,
+    args: &RouteSetArgs,
+    stdin: &mut StdinUser,
+) -> Result<(), ProviderError> {
     let mut editor = Editor::open(path, &args.modify)?;
     if args.from_stdin {
         let bytes = stdin.read_document("route definition")?;
@@ -801,7 +828,9 @@ impl SecretFlags {
         }
         if let Some(name) = &self.env {
             if name.trim().is_empty() {
-                return Err(ProviderError::new("--env needs an environment variable name"));
+                return Err(ProviderError::new(
+                    "--env needs an environment variable name",
+                ));
             }
             return Ok(json!({"source": "env", "name": name}));
         }
@@ -885,16 +914,23 @@ impl StdinUser {
 }
 
 fn read_input_file(path: &Path) -> Result<Vec<u8>, ProviderError> {
-    let metadata = fs::metadata(path).map_err(|_| ProviderError::new("configuration input file cannot be inspected"))?;
+    let metadata = fs::metadata(path)
+        .map_err(|_| ProviderError::new("configuration input file cannot be inspected"))?;
     if !metadata.is_file() || metadata.len() > store::MAX_CONFIG_BYTES as u64 {
-        return Err(ProviderError::new("configuration input must be a regular file no larger than 1 MiB"));
+        return Err(ProviderError::new(
+            "configuration input must be a regular file no larger than 1 MiB",
+        ));
     }
     let mut bytes = Vec::new();
-    fs::File::open(path).map_err(|_| ProviderError::new("configuration input file cannot be opened"))?
-        .take(store::MAX_CONFIG_BYTES as u64 + 1).read_to_end(&mut bytes)
+    fs::File::open(path)
+        .map_err(|_| ProviderError::new("configuration input file cannot be opened"))?
+        .take(store::MAX_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| ProviderError::new("configuration input file cannot be read"))?;
     if bytes.len() > store::MAX_CONFIG_BYTES {
-        return Err(ProviderError::new("configuration input is larger than 1 MiB"));
+        return Err(ProviderError::new(
+            "configuration input is larger than 1 MiB",
+        ));
     }
     Ok(bytes)
 }

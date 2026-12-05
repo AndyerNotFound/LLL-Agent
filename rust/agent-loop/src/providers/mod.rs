@@ -26,7 +26,9 @@ pub struct ProviderError {
 
 impl ProviderError {
     pub fn new(detail: impl Into<String>) -> Self {
-        Self { detail: detail.into() }
+        Self {
+            detail: detail.into(),
+        }
     }
 }
 

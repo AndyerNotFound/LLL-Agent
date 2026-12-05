@@ -135,9 +135,12 @@ pub fn build_request(
     messages: &[Message],
     tools: &[Value],
 ) -> Result<NetworkRequest, ModelFailure> {
-    let endpoint = options
-        .protocol
-        .endpoint(options.base_url, options.model, options.api_version, options.stream)?;
+    let endpoint = options.protocol.endpoint(
+        options.base_url,
+        options.model,
+        options.api_version,
+        options.stream,
+    )?;
     let body = match options.protocol {
         Protocol::OpenaiChat => openai_chat::request_body(options, messages, tools)?,
         Protocol::OpenaiResponses => openai_responses::request_body(options, messages, tools)?,
@@ -175,7 +178,9 @@ fn protocol_headers(
             }
         }
         Protocol::Anthropic => {
-            let version = options.api_version.unwrap_or(anthropic::DEFAULT_API_VERSION);
+            let version = options
+                .api_version
+                .unwrap_or(anthropic::DEFAULT_API_VERSION);
             crate::providers::protocol::check_version(version)?;
             headers.push(("anthropic-version", version.to_string()));
             if let Some(key) = options.api_key {
@@ -262,7 +267,10 @@ impl StreamDecoder {
     /// Flush an EOF-terminated final event to the same live output sink.
     /// Hosts rendering deltas must use this instead of dropping EOF events.
     pub fn finish_with_sink(self, sink: &mut dyn FnMut(ModelEvent)) -> Result<Reply, ModelFailure> {
-        let Self { mut state, mut framer } = self;
+        let Self {
+            mut state,
+            mut framer,
+        } = self;
         framer.finish(&mut |frame: Frame| state.handle(frame, sink))?;
         state.finish()
     }
@@ -528,7 +536,11 @@ pub(crate) fn require_replayable_metadata(
     message: &Message,
     protocol: Protocol,
 ) -> Result<(), ModelFailure> {
-    let Some(namespaces) = message.provider_metadata.as_ref().and_then(Value::as_object) else {
+    let Some(namespaces) = message
+        .provider_metadata
+        .as_ref()
+        .and_then(Value::as_object)
+    else {
         return Ok(());
     };
     for (namespace, payload) in namespaces {
@@ -572,10 +584,7 @@ pub(crate) fn usage_from(
         return Usage::default();
     };
     Usage {
-        prompt_tokens: value
-            .get(prompt_field)
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize,
+        prompt_tokens: value.get(prompt_field).and_then(Value::as_u64).unwrap_or(0) as usize,
         completion_tokens: value
             .get(completion_field)
             .and_then(Value::as_u64)
@@ -693,10 +702,7 @@ mod tests {
         let mut options = options(Protocol::Anthropic, &headers);
         options.stream = true;
         let request = build_request(&options, &[Message::user("hi")], &[]).unwrap();
-        assert_eq!(
-            request.headers.get("accept").unwrap(),
-            "text/event-stream"
-        );
+        assert_eq!(request.headers.get("accept").unwrap(), "text/event-stream");
         assert_eq!(request.url.path(), "/v1/messages");
     }
 

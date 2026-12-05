@@ -26,15 +26,17 @@ fn client(modules: &[(&str, ModuleConfig)], trusted: bool) -> NetworkClient {
 }
 
 fn event_stream() -> Reply {
-    Reply::with_headers(200, &[("content-type", "text/event-stream")], BODY.as_bytes())
+    Reply::with_headers(
+        200,
+        &[("content-type", "text/event-stream")],
+        BODY.as_bytes(),
+    )
 }
 
 /// A gated server: it sends the head and one event, then blocks until the test
 /// releases it before sending the rest. A buffering client can never observe the
 /// first event early, so the assertion is a real ordering proof, not a timing guess.
-fn gated_server(
-    released: mpsc::Receiver<()>,
-) -> (String, std::thread::JoinHandle<()>) {
+fn gated_server(released: mpsc::Receiver<()>) -> (String, std::thread::JoinHandle<()>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -125,9 +127,7 @@ fn a_delivered_stream_is_never_retried_even_when_opted_in_to_idempotency() {
     // The first connection sends a partial event then closes; the body never ends
     // cleanly. Re-sending would duplicate the bytes the caller already rendered.
     let server = MockServer::spawn(|_, _| {
-        Reply::Raw(
-            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\ndata:\r\n".to_vec(),
-        )
+        Reply::Raw(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\ndata:\r\n".to_vec())
     });
     let module = client(&[("model", ModuleConfig::agent())], true)
         .agent_module("model")
@@ -206,7 +206,11 @@ fn attempt_limit_bounds_real_sends_for_buffered_and_streamed_calls() {
         .with_attempt_limit(1)
         .unwrap();
     let response = module
-        .execute_streaming(streamed, &CancellationToken::default(), &mut |_chunk| Ok(()))
+        .execute_streaming(
+            streamed,
+            &CancellationToken::default(),
+            &mut |_chunk| Ok(()),
+        )
         .expect("503 is a response");
     assert_eq!(response.attempts, 1);
     assert_eq!(server.hits(), 3, "only one additional send");
@@ -260,8 +264,8 @@ fn streaming_respects_the_module_proxy_and_strict_policy() {
         .unwrap();
     let seen = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     let recorder = seen.clone();
-    let response = module
-        .execute_streaming(request, &CancellationToken::default(), &mut move |chunk| {
+    let response =
+        module.execute_streaming(request, &CancellationToken::default(), &mut move |chunk| {
             recorder.lock().unwrap().extend_from_slice(chunk);
             Ok(())
         });

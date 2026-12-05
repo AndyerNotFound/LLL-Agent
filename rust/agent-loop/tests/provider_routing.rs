@@ -5,7 +5,9 @@ mod network_server;
 use lll_agent_loop::model::{ModelClient, ModelContext, ModelEvent};
 use lll_agent_loop::network::{NetworkClient, ProxyRoute};
 use lll_agent_loop::providers::{ProviderRouter, ProvidersConfig};
-use lll_agent_loop::{AgentConfig, AgentRuntime, CancellationToken, Message, RunStatus, ToolRegistry};
+use lll_agent_loop::{
+    AgentConfig, AgentRuntime, CancellationToken, Message, RunStatus, ToolRegistry,
+};
 use network_server::{closed_addr, MockServer, Reply};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -20,7 +22,10 @@ fn provider(id: &str, base: String, keys: &[&str]) -> Value {
 }
 
 fn settings(providers: Vec<Value>, candidates: Vec<Value>) -> ProvidersConfig {
-    let mut cfg: ProvidersConfig = serde_json::from_value(json!({"providers":providers,"routes":{"default":{"candidates":candidates}}})).unwrap();
+    let mut cfg: ProvidersConfig = serde_json::from_value(
+        json!({"providers":providers,"routes":{"default":{"candidates":candidates}}}),
+    )
+    .unwrap();
     cfg.network.strict_security = true;
     cfg.network.trusted_http_hosts = vec!["127.0.0.1".into()];
     cfg
@@ -28,67 +33,128 @@ fn settings(providers: Vec<Value>, candidates: Vec<Value>) -> ProvidersConfig {
 
 fn bind(cfg: ProvidersConfig) -> (ProviderRouter, AgentConfig, NetworkClient) {
     let router = ProviderRouter::new(cfg, Path::new(".")).unwrap();
-    let mut config = AgentConfig { model:"default".into(), ..AgentConfig::default() };
+    let mut config = AgentConfig {
+        model: "default".into(),
+        ..AgentConfig::default()
+    };
     router.apply_network(&mut config).unwrap();
     let network = NetworkClient::new(config.network.clone()).unwrap();
     (router, config, network)
 }
 
-fn call(router: &ProviderRouter, config: &AgentConfig, network: &NetworkClient) -> Result<lll_agent_loop::ModelCompletion, lll_agent_loop::ModelFailure> {
-    router.complete_with_context(&[Message::user("hello")], &[], config,
-        &ModelContext { network:Some(network), cancellation:&CancellationToken::default() })
+fn call(
+    router: &ProviderRouter,
+    config: &AgentConfig,
+    network: &NetworkClient,
+) -> Result<lll_agent_loop::ModelCompletion, lll_agent_loop::ModelFailure> {
+    router.complete_with_context(
+        &[Message::user("hello")],
+        &[],
+        config,
+        &ModelContext {
+            network: Some(network),
+            cancellation: &CancellationToken::default(),
+        },
+    )
 }
 
 #[test]
 fn authentication_rejection_disables_only_one_key_and_does_not_leak_error_bodies() {
     let server = MockServer::spawn(|request, _| {
-        if request.header("authorization") == Some("Bearer bad-fixture-key") { Reply::text(401, "echoed bad-fixture-key") }
-        else { Reply::text(200, ANSWER) }
+        if request.header("authorization") == Some("Bearer bad-fixture-key") {
+            Reply::text(401, "echoed bad-fixture-key")
+        } else {
+            Reply::text(200, ANSWER)
+        }
     });
-    let (router, config, network) = bind(settings(vec![provider("p", server.url("/v1"), &["bad-fixture-key","good-fixture-key"])],
-        vec![json!({"provider":"p","model":"configured-model"})]));
+    let (router, config, network) = bind(settings(
+        vec![provider(
+            "p",
+            server.url("/v1"),
+            &["bad-fixture-key", "good-fixture-key"],
+        )],
+        vec![json!({"provider":"p","model":"configured-model"})],
+    ));
     let first = call(&router, &config, &network).unwrap();
     assert_eq!(first.reply.message.content.as_deref(), Some("ok"));
     assert_eq!(first.retries, 1);
     assert_eq!(call(&router, &config, &network).unwrap().retries, 0);
     assert_eq!(server.hits(), 3);
     let health = router.health().unwrap();
-    assert_eq!(health["providers"][0]["keys"][0]["credential_rejected"], true);
-    assert_eq!(health["providers"][0]["keys"][1]["credential_rejected"], false);
+    assert_eq!(
+        health["providers"][0]["keys"][0]["credential_rejected"],
+        true
+    );
+    assert_eq!(
+        health["providers"][0]["keys"][1]["credential_rejected"],
+        false
+    );
     assert_eq!(health["providers"][0]["keys"][1]["in_flight"], 0);
     assert!(!health.to_string().contains("fixture-key"));
 }
 
 #[test]
 fn rate_limit_can_fail_over_only_to_an_explicitly_listed_different_protocol() {
-    let primary = MockServer::spawn(|_, _| Reply::with_headers(429, &[("retry-after","120")], b"private upstream error"));
-    let backup = MockServer::spawn(|_, _| Reply::text(200,
-        r#"{"role":"assistant","content":[{"type":"text","text":"native-backup"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}"#));
+    let primary = MockServer::spawn(|_, _| {
+        Reply::with_headers(429, &[("retry-after", "120")], b"private upstream error")
+    });
+    let backup = MockServer::spawn(|_, _| {
+        Reply::text(
+            200,
+            r#"{"role":"assistant","content":[{"type":"text","text":"native-backup"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}"#,
+        )
+    });
     let mut secondary = provider("backup", backup.url("/v1"), &["backup-fixture"]);
     secondary["protocol"] = json!("anthropic");
-    let (router, config, network) = bind(settings(vec![provider("primary",primary.url("/v1"), &["primary-fixture"]), secondary], vec![
-        json!({"provider":"primary","model":"primary-model","priority":10}),
-        json!({"provider":"backup","model":"backup-model","priority":0})]));
+    let (router, config, network) = bind(settings(
+        vec![
+            provider("primary", primary.url("/v1"), &["primary-fixture"]),
+            secondary,
+        ],
+        vec![
+            json!({"provider":"primary","model":"primary-model","priority":10}),
+            json!({"provider":"backup","model":"backup-model","priority":0}),
+        ],
+    ));
     let result = call(&router, &config, &network).unwrap();
-    assert_eq!(result.reply.message.content.as_deref(), Some("native-backup"));
+    assert_eq!(
+        result.reply.message.content.as_deref(),
+        Some("native-backup")
+    );
     assert_eq!(result.retries, 1);
     let requests = backup.requests();
     assert_eq!(requests[0].origin_target(), "/v1/messages");
     assert_eq!(requests[0].header("x-api-key"), Some("backup-fixture"));
-    assert_ne!(requests[0].header("authorization"), Some("Bearer primary-fixture"));
-    assert!(router.health().unwrap()["providers"][0]["keys"][0]["cooldown_millis"].as_u64().unwrap() > 110_000);
+    assert_ne!(
+        requests[0].header("authorization"),
+        Some("Bearer primary-fixture")
+    );
+    assert!(
+        router.health().unwrap()["providers"][0]["keys"][0]["cooldown_millis"]
+            .as_u64()
+            .unwrap()
+            > 110_000
+    );
 }
 
 #[test]
 fn ambiguous_upstream_failure_is_not_replayed_by_router_or_outer_agent_loop() {
     let primary = MockServer::spawn(|_, _| Reply::text(503, "echoed-fixture-secret"));
     let backup = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let cfg = settings(vec![provider("p", primary.url("/v1"), &["key-one"]), provider("b", backup.url("/v1"), &["key-two"])], vec![
-        json!({"provider":"p","model":"m"}), json!({"provider":"b","model":"m"})]);
+    let cfg = settings(
+        vec![
+            provider("p", primary.url("/v1"), &["key-one"]),
+            provider("b", backup.url("/v1"), &["key-two"]),
+        ],
+        vec![
+            json!({"provider":"p","model":"m"}),
+            json!({"provider":"b","model":"m"}),
+        ],
+    );
     let (router, mut config, _) = bind(cfg);
     config.max_retries = 9;
     let runtime = AgentRuntime::new(config, Arc::new(router), ToolRegistry::new());
-    let result = runtime.new_loop("s","main",0,true).run(Some("hello"));
+    let result = runtime.new_loop("s", "main", 0, true).run(Some("hello"));
     assert_eq!(result.status, RunStatus::Error);
     assert_eq!(result.retries, 0);
     assert!(!result.error.unwrap().contains("echoed-fixture-secret"));
@@ -100,8 +166,13 @@ fn ambiguous_upstream_failure_is_not_replayed_by_router_or_outer_agent_loop() {
 fn unlisted_providers_never_receive_requests_and_total_attempt_cap_is_global() {
     let first = MockServer::spawn(|_, _| Reply::status(401));
     let unlisted = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let mut cfg = settings(vec![provider("p",first.url("/v1"), &["one","two"]),provider("u",unlisted.url("/v1"), &["three"])],
-        vec![json!({"provider":"p","model":"m"})]);
+    let mut cfg = settings(
+        vec![
+            provider("p", first.url("/v1"), &["one", "two"]),
+            provider("u", unlisted.url("/v1"), &["three"]),
+        ],
+        vec![json!({"provider":"p","model":"m"})],
+    );
     cfg.routes.get_mut("default").unwrap().max_attempts = 1;
     let (router, config, network) = bind(cfg);
     let error = call(&router, &config, &network).err().unwrap();
@@ -114,11 +185,21 @@ fn unlisted_providers_never_receive_requests_and_total_attempt_cap_is_global() {
 fn per_key_proxies_are_isolated_and_credentials_are_not_forwarded_between_them() {
     let proxy_a = MockServer::spawn(|_, _| Reply::status(401));
     let proxy_b = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let mut cfg = settings(vec![provider("p","http://upstream.invalid/v1".into(), &["key-a","key-b"])],
-        vec![json!({"provider":"p","model":"m"})]);
+    let mut cfg = settings(
+        vec![provider(
+            "p",
+            "http://upstream.invalid/v1".into(),
+            &["key-a", "key-b"],
+        )],
+        vec![json!({"provider":"p","model":"m"})],
+    );
     cfg.network.trusted_http_hosts = vec!["upstream.invalid".into()];
-    for (key, proxy) in cfg.providers[0].keys.iter_mut().zip([&proxy_a,&proxy_b]) {
-        key.proxy = Some(ProxyRoute::Proxy { url:proxy.base_url(),username:None,password:None });
+    for (key, proxy) in cfg.providers[0].keys.iter_mut().zip([&proxy_a, &proxy_b]) {
+        key.proxy = Some(ProxyRoute::Proxy {
+            url: proxy.base_url(),
+            username: None,
+            password: None,
+        });
     }
     let (router, config, network) = bind(cfg);
     assert!(call(&router, &config, &network).is_ok());
@@ -135,9 +216,21 @@ fn per_key_proxies_are_isolated_and_credentials_are_not_forwarded_between_them()
 fn dead_proxy_never_causes_implicit_direct_or_cross_provider_fallback() {
     let direct = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
     let backup = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let mut cfg = settings(vec![provider("p",direct.url("/v1"), &["one"]),provider("b",backup.url("/v1"), &["two"])], vec![
-        json!({"provider":"p","model":"m"}), json!({"provider":"b","model":"m"})]);
-    cfg.providers[0].proxy = Some(ProxyRoute::Proxy { url:format!("http://{}",closed_addr()),username:None,password:None });
+    let mut cfg = settings(
+        vec![
+            provider("p", direct.url("/v1"), &["one"]),
+            provider("b", backup.url("/v1"), &["two"]),
+        ],
+        vec![
+            json!({"provider":"p","model":"m"}),
+            json!({"provider":"b","model":"m"}),
+        ],
+    );
+    cfg.providers[0].proxy = Some(ProxyRoute::Proxy {
+        url: format!("http://{}", closed_addr()),
+        username: None,
+        password: None,
+    });
     let (router, config, network) = bind(cfg);
     assert!(call(&router, &config, &network).is_err());
     assert_eq!(direct.hits(), 0);
@@ -147,22 +240,51 @@ fn dead_proxy_never_causes_implicit_direct_or_cross_provider_fallback() {
 #[test]
 fn round_robin_selects_keys_for_new_requests_without_executing_retries() {
     let server = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let mut cfg = settings(vec![provider("p",server.url("/v1"), &["one","two"])],vec![json!({"provider":"p","model":"m"})]);
-    cfg.routes.get_mut("default").unwrap().strategy = lll_agent_loop::providers::SelectionStrategy::RoundRobin;
+    let mut cfg = settings(
+        vec![provider("p", server.url("/v1"), &["one", "two"])],
+        vec![json!({"provider":"p","model":"m"})],
+    );
+    cfg.routes.get_mut("default").unwrap().strategy =
+        lll_agent_loop::providers::SelectionStrategy::RoundRobin;
     let (router, config, network) = bind(cfg);
-    for _ in 0..4 { assert_eq!(call(&router, &config, &network).unwrap().retries, 0); }
+    for _ in 0..4 {
+        assert_eq!(call(&router, &config, &network).unwrap().retries, 0);
+    }
     let requests = server.requests();
-    assert_eq!(requests.iter().filter(|r| r.header("authorization") == Some("Bearer one")).count(), 2);
-    assert_eq!(requests.iter().filter(|r| r.header("authorization") == Some("Bearer two")).count(), 2);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.header("authorization") == Some("Bearer one"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.header("authorization") == Some("Bearer two"))
+            .count(),
+        2
+    );
 }
 
 #[test]
 fn shared_quota_cooldown_skips_other_keys_in_the_same_group() {
-    let limited = MockServer::spawn(|_, _| Reply::with_headers(429,&[("retry-after","120")],b"limited"));
-    let backup = MockServer::spawn(|_, _| Reply::text(200,ANSWER));
-    let mut cfg = settings(vec![provider("p",limited.url("/v1"), &["one","two"]),provider("b",backup.url("/v1"), &["three"])],vec![
-        json!({"provider":"p","model":"m","priority":10}),json!({"provider":"b","model":"m"})]);
-    for key in &mut cfg.providers[0].keys { key.rate_limit_group = Some("shared-project".into()); }
+    let limited =
+        MockServer::spawn(|_, _| Reply::with_headers(429, &[("retry-after", "120")], b"limited"));
+    let backup = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
+    let mut cfg = settings(
+        vec![
+            provider("p", limited.url("/v1"), &["one", "two"]),
+            provider("b", backup.url("/v1"), &["three"]),
+        ],
+        vec![
+            json!({"provider":"p","model":"m","priority":10}),
+            json!({"provider":"b","model":"m"}),
+        ],
+    );
+    for key in &mut cfg.providers[0].keys {
+        key.rate_limit_group = Some("shared-project".into());
+    }
     let (router, config, network) = bind(cfg);
     assert!(call(&router, &config, &network).is_ok());
     assert_eq!(limited.hits(), 1);
@@ -171,8 +293,11 @@ fn shared_quota_cooldown_skips_other_keys_in_the_same_group() {
 
 #[test]
 fn strict_security_toggle_is_shared_with_an_already_built_router() {
-    let server = MockServer::spawn(|_, _| Reply::text(200,ANSWER));
-    let mut cfg = settings(vec![provider("p",server.url("/v1"), &["one"])],vec![json!({"provider":"p","model":"m"})]);
+    let server = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
+    let mut cfg = settings(
+        vec![provider("p", server.url("/v1"), &["one"])],
+        vec![json!({"provider":"p","model":"m"})],
+    );
     cfg.network.trusted_http_hosts.clear();
     let (router, config, network) = bind(cfg);
     assert!(call(&router, &config, &network).is_err());
@@ -184,34 +309,65 @@ fn strict_security_toggle_is_shared_with_an_already_built_router() {
 
 #[test]
 fn cancelled_calls_never_send_and_reservations_do_not_leak() {
-    let server = MockServer::spawn(|_, _| Reply::text(200,ANSWER));
-    let (router, config, network) = bind(settings(vec![provider("p",server.url("/v1"), &["one"])],vec![json!({"provider":"p","model":"m"})]));
+    let server = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
+    let (router, config, network) = bind(settings(
+        vec![provider("p", server.url("/v1"), &["one"])],
+        vec![json!({"provider":"p","model":"m"})],
+    ));
     let cancellation = CancellationToken::default();
     cancellation.cancel();
-    assert!(router.complete_with_context(&[Message::user("hello")], &[], &config,
-        &ModelContext {network:Some(&network),cancellation:&cancellation}).is_err());
+    assert!(router
+        .complete_with_context(
+            &[Message::user("hello")],
+            &[],
+            &config,
+            &ModelContext {
+                network: Some(&network),
+                cancellation: &cancellation
+            }
+        )
+        .is_err());
     assert_eq!(server.hits(), 0);
-    assert_eq!(router.health().unwrap()["providers"][0]["keys"][0]["in_flight"],0);
+    assert_eq!(
+        router.health().unwrap()["providers"][0]["keys"][0]["in_flight"],
+        0
+    );
 }
 
 #[test]
 fn truncated_stream_keeps_partial_output_but_never_switches_provider() {
-    let primary = MockServer::spawn(|_, _| Reply::with_headers(200,&[("content-type","text/event-stream")],
-        b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"));
-    let backup = MockServer::spawn(|_, _| Reply::text(200,ANSWER));
-    let cfg = settings(vec![provider("p",primary.url("/v1"), &["one"]),provider("b",backup.url("/v1"), &["two"])],vec![
-        json!({"provider":"p","model":"m"}),json!({"provider":"b","model":"m"})]);
+    let primary = MockServer::spawn(|_, _| {
+        Reply::with_headers(
+            200,
+            &[("content-type", "text/event-stream")],
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+        )
+    });
+    let backup = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
+    let cfg = settings(
+        vec![
+            provider("p", primary.url("/v1"), &["one"]),
+            provider("b", backup.url("/v1"), &["two"]),
+        ],
+        vec![
+            json!({"provider":"p","model":"m"}),
+            json!({"provider":"b","model":"m"}),
+        ],
+    );
     let (router, config, _) = bind(cfg);
     let output = Arc::new(Mutex::new(String::new()));
     let rendered = output.clone();
-    let runtime = AgentRuntime::new(config,Arc::new(router),ToolRegistry::new()).with_model_events(Arc::new(move |event| {
-        if let ModelEvent::TextDelta(text) = event { rendered.lock().unwrap().push_str(&text); }
-    }));
-    let result = runtime.new_loop("s","main",0,true).run(Some("hello"));
-    assert_eq!(result.status,RunStatus::Error);
-    assert_eq!(*output.lock().unwrap(),"partial");
-    assert_eq!(primary.hits(),1);
-    assert_eq!(backup.hits(),0);
+    let runtime = AgentRuntime::new(config, Arc::new(router), ToolRegistry::new())
+        .with_model_events(Arc::new(move |event| {
+            if let ModelEvent::TextDelta(text) = event {
+                rendered.lock().unwrap().push_str(&text);
+            }
+        }));
+    let result = runtime.new_loop("s", "main", 0, true).run(Some("hello"));
+    assert_eq!(result.status, RunStatus::Error);
+    assert_eq!(*output.lock().unwrap(), "partial");
+    assert_eq!(primary.hits(), 1);
+    assert_eq!(backup.hits(), 0);
 }
 
 #[test]
@@ -221,42 +377,76 @@ fn concurrent_calls_reserve_key_slots_before_network_io_and_release_them() {
     let release_rx = Mutex::new(release_rx);
     let primary = MockServer::spawn(move |_, _| {
         entered_tx.send(()).unwrap();
-        let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        let _ = release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
         Reply::text(200, ANSWER)
     });
     let backup = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
-    let mut cfg = settings(vec![provider("p",primary.url("/v1"), &["one"]),provider("b",backup.url("/v1"), &["two"])],vec![
-        json!({"provider":"p","model":"m","priority":10}),json!({"provider":"b","model":"m"})]);
+    let mut cfg = settings(
+        vec![
+            provider("p", primary.url("/v1"), &["one"]),
+            provider("b", backup.url("/v1"), &["two"]),
+        ],
+        vec![
+            json!({"provider":"p","model":"m","priority":10}),
+            json!({"provider":"b","model":"m"}),
+        ],
+    );
     cfg.providers[0].keys[0].max_in_flight = 1;
     let (router, config, network) = bind(cfg);
     let router = Arc::new(router);
     let worker_router = router.clone();
     let worker_config = config.clone();
     let worker_network = network.clone();
-    let worker = std::thread::spawn(move || call(&worker_router,&worker_config,&worker_network).unwrap());
+    let worker =
+        std::thread::spawn(move || call(&worker_router, &worker_config, &worker_network).unwrap());
     entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert!(call(&router,&config,&network).is_ok());
-    assert_eq!(backup.hits(),1);
+    assert!(call(&router, &config, &network).is_ok());
+    assert_eq!(backup.hits(), 1);
     release_tx.send(()).unwrap();
-    assert_eq!(worker.join().unwrap().reply.message.content.as_deref(),Some("ok"));
-    assert_eq!(primary.hits(),1);
-    assert_eq!(router.health().unwrap()["providers"][0]["keys"][0]["in_flight"],0);
+    assert_eq!(
+        worker.join().unwrap().reply.message.content.as_deref(),
+        Some("ok")
+    );
+    assert_eq!(primary.hits(), 1);
+    assert_eq!(
+        router.health().unwrap()["providers"][0]["keys"][0]["in_flight"],
+        0
+    );
 }
 
 #[test]
 fn buffered_native_tool_calls_round_trip_through_the_agent_loop() {
-    let server = MockServer::spawn(|_, index| if index == 0 {
-        Reply::text(200,r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"calc-1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"1+2\"}"}}]},"finish_reason":"tool_calls"}]}"#)
-    } else { Reply::text(200,ANSWER) });
-    let cfg = settings(vec![provider("p",server.url("/v1"), &["one"])],vec![json!({"provider":"p","model":"m"})]);
+    let server = MockServer::spawn(|_, index| {
+        if index == 0 {
+            Reply::text(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"calc-1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"1+2\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            )
+        } else {
+            Reply::text(200, ANSWER)
+        }
+    });
+    let cfg = settings(
+        vec![provider("p", server.url("/v1"), &["one"])],
+        vec![json!({"provider":"p","model":"m"})],
+    );
     let (router, config, _) = bind(cfg);
     let tools = ToolRegistry::new();
     tools.register(lll_agent_loop::tools::CalculatorTool);
-    let runtime = AgentRuntime::new(config,Arc::new(router),tools);
-    let result = runtime.new_loop("s","main",0,true).run(Some("calculate"));
-    assert_eq!(result.status,RunStatus::Completed);
-    assert_eq!(server.hits(),2);
+    let runtime = AgentRuntime::new(config, Arc::new(router), tools);
+    let result = runtime
+        .new_loop("s", "main", 0, true)
+        .run(Some("calculate"));
+    assert_eq!(result.status, RunStatus::Completed);
+    assert_eq!(server.hits(), 2);
     let requests = server.requests();
-    let second:Value = serde_json::from_slice(&requests[1].body).unwrap();
-    assert!(second["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool" && message["tool_call_id"] == "calc-1"));
+    let second: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert!(second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|message| message["role"] == "tool" && message["tool_call_id"] == "calc-1"));
 }

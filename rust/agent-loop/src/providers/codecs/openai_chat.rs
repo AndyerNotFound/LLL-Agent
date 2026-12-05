@@ -18,15 +18,13 @@
 //! fully described by [`ToolCall`]. The codec therefore writes no
 //! `provider_metadata` and never serializes metadata into a request body.
 
-use crate::network::sse::Frame;
 use super::{
     failure, function_specs, normalized_arguments, provider_error, refused,
     require_replayable_metadata, usage_from, FunctionSpec, RequestOptions, StreamState,
     ToolAccumulator,
 };
-use crate::model::{
-    FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage,
-};
+use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage};
+use crate::network::sse::Frame;
 use crate::providers::protocol::Protocol;
 use serde_json::{json, Map, Value};
 
@@ -438,7 +436,10 @@ mod tests {
             "data: {\"choices\":[{\"delta\":{\"content\":\"héllo",
             " 世界\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
         ]);
-        assert_eq!(reply.unwrap().message.content.as_deref(), Some("héllo 世界"));
+        assert_eq!(
+            reply.unwrap().message.content.as_deref(),
+            Some("héllo 世界")
+        );
         let text: String = events
             .iter()
             .filter_map(|event| match event {

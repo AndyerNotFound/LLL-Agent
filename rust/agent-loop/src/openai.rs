@@ -82,14 +82,18 @@ impl ModelClient for OpenAiCompatibleClient {
             .agent_module(&self.module_id)
             .map_err(model_network_failure)?;
         let model = self.model.as_deref().unwrap_or(&config.model);
-        let messages: Vec<Message> = messages.iter().map(|message| {
-            crate::providers::codecs::require_replayable_metadata(
-                message, crate::providers::Protocol::OpenaiChat,
-            )?;
-            let mut wire = message.clone();
-            wire.provider_metadata = None;
-            Ok(wire)
-        }).collect::<Result<_, ModelFailure>>()?;
+        let messages: Vec<Message> = messages
+            .iter()
+            .map(|message| {
+                crate::providers::codecs::require_replayable_metadata(
+                    message,
+                    crate::providers::Protocol::OpenaiChat,
+                )?;
+                let mut wire = message.clone();
+                wire.provider_metadata = None;
+                Ok(wire)
+            })
+            .collect::<Result<_, ModelFailure>>()?;
         let mut body = json!({"model": model, "messages": messages, "stream": false});
         if !tools.is_empty() {
             body["tools"] = json!(tools);

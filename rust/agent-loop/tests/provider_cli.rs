@@ -106,12 +106,7 @@ fn read_config(path: &Path) -> serde_json::Value {
 fn init_writes_a_private_file_and_never_overwrites() {
     let sandbox = Sandbox::new("init");
     let path = sandbox.path("providers.json");
-    let output = run(&[
-        "--config",
-        path.to_str().expect("path"),
-        "config",
-        "init",
-    ]);
+    let output = run(&["--config", path.to_str().expect("path"), "config", "init"]);
     assert_ok(&output);
     assert!(path.is_file(), "config file was not created");
 
@@ -119,21 +114,12 @@ fn init_writes_a_private_file_and_never_overwrites() {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let mode = fs::metadata(&path)
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "unexpected mode {mode:03o}");
     }
 
     let before = fs::read(&path).expect("readable");
-    let output = run(&[
-        "--config",
-        path.to_str().expect("path"),
-        "config",
-        "init",
-    ]);
+    let output = run(&["--config", path.to_str().expect("path"), "config", "init"]);
     assert_failed(&output, "refusing to overwrite");
     assert_eq!(before, fs::read(&path).expect("readable"));
 }
@@ -154,12 +140,7 @@ fn offline_commands_need_no_key_and_touch_no_network() {
     assert_ok(&run(&["--config", &config, "config", "validate"]));
 
     let explain = run(&[
-        "--config",
-        &config,
-        "routes",
-        "explain",
-        "--route",
-        "default",
+        "--config", &config, "routes", "explain", "--route", "default",
     ]);
     assert_ok(&explain);
     let text = stdout(&explain);
@@ -309,7 +290,10 @@ fn add_set_remove_round_trip_persists() {
         "secondary",
         "--allow-invalid",
     ]));
-    assert_eq!(read_config(&path)["providers"][0]["keys"][1]["enabled"], false);
+    assert_eq!(
+        read_config(&path)["providers"][0]["keys"][1]["enabled"],
+        false
+    );
 
     assert_ok(&run(&[
         "--config",
@@ -455,8 +439,7 @@ fn show_and_list_redact_every_credential() {
         },
         "network": {}
     });
-    fs::write(&path, serde_json::to_vec_pretty(&document).expect("json"))
-        .expect("write config");
+    fs::write(&path, serde_json::to_vec_pretty(&document).expect("json")).expect("write config");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -650,11 +633,7 @@ fn inline_secret_with_loose_permissions_is_refused() {
         "",
         "--allow-invalid",
     ]));
-    let mode = fs::metadata(&path)
-        .expect("metadata")
-        .permissions()
-        .mode()
-        & 0o777;
+    let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "unexpected mode {mode:03o}");
 }
 

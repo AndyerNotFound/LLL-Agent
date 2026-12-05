@@ -70,5 +70,5 @@ pub use config::{
 };
 pub use error::{NetworkError, NetworkErrorKind};
 pub use request::{NetworkRequest, NetworkResponse};
-pub use sse::{Frame, Framer, MAX_EVENT_BYTES};
 pub use reqwest::{header, Method, StatusCode, Url};
+pub use sse::{Frame, Framer, MAX_EVENT_BYTES};

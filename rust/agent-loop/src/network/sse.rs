@@ -231,7 +231,9 @@ mod tests {
         let payload = "data: {\"text\":\"héllo → 世界\"}\n\n";
         let bytes = payload.as_bytes();
         let mut framer = Framer::new();
-        let chunks: Vec<&[u8]> = (0..bytes.len()).map(|index| &bytes[index..=index]).collect();
+        let chunks: Vec<&[u8]> = (0..bytes.len())
+            .map(|index| &bytes[index..=index])
+            .collect();
         let frames = collect(&mut framer, &chunks).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].data, "{\"text\":\"héllo → 世界\"}");

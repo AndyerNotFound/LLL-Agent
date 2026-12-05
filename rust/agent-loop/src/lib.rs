@@ -28,13 +28,14 @@ pub mod tool_loop;
 pub mod tools;
 
 pub use agent_loop::{
-    AgentLoop, AgentRuntime, ModelEventHandler, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
+    AgentLoop, AgentRuntime, ModelEventHandler, RunResult, RunStatus, TaskDispatch, TaskHandle,
+    TaskSpec,
 };
 pub use config::AgentConfig;
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
-    Message, ModelClient, ModelCompletion, ModelContext, ModelEvent, ModelFailure, ModelFailureKind, Reply,
-    Role, ToolCall, Usage,
+    Message, ModelClient, ModelCompletion, ModelContext, ModelEvent, ModelFailure,
+    ModelFailureKind, Reply, Role, ToolCall, Usage,
 };
 pub use network::{
     ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkRequest, NetworkResponse,

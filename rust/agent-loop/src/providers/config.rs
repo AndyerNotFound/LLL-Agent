@@ -99,9 +99,15 @@ impl fmt::Debug for KeyConfig {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SecretSource {
-    Env { name: String },
-    File { path: PathBuf },
-    Inline { value: String },
+    Env {
+        name: String,
+    },
+    File {
+        path: PathBuf,
+    },
+    Inline {
+        value: String,
+    },
     /// Explicit opt-in for a trusted local or otherwise unauthenticated service.
     None,
 }
@@ -161,14 +167,22 @@ pub struct RouteTarget {
     pub weight: u32,
 }
 
-fn enabled() -> bool { true }
-fn weight() -> u32 { 1 }
-fn parallelism() -> usize { 4 }
+fn enabled() -> bool {
+    true
+}
+fn weight() -> u32 {
+    1
+}
+fn parallelism() -> usize {
+    4
+}
 
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 pub(crate) fn module_id(provider: usize, key: usize) -> String {
@@ -190,7 +204,9 @@ impl ProvidersConfig {
             return Err(bad("default_route must reference a configured route"));
         }
         if self.providers.is_empty() || self.providers.len() > 64 || self.routes.len() > 256 {
-            return Err(bad("provider or route count is outside the supported limits"));
+            return Err(bad(
+                "provider or route count is outside the supported limits",
+            ));
         }
         let mut provider_ids = BTreeSet::new();
         let mut key_count = 0_usize;
@@ -198,17 +214,28 @@ impl ProvidersConfig {
             if !valid_id(&provider.id) || !provider_ids.insert(&provider.id) {
                 return Err(bad("provider IDs must be unique valid identifiers"));
             }
-            let base = provider.base_url.as_deref().unwrap_or_else(|| provider.protocol.default_base_url());
+            let base = provider
+                .base_url
+                .as_deref()
+                .unwrap_or_else(|| provider.protocol.default_base_url());
             let url = Url::parse(base).map_err(|_| bad("invalid provider base_url"))?;
-            if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
-                || !url.username().is_empty() || url.password().is_some()
-                || url.query().is_some() || url.fragment().is_some()
-                || base.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return Err(bad("base_url must be an HTTP(S) API root without credentials, query or fragment"));
+            if !matches!(url.scheme(), "http" | "https")
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || base.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(bad(
+                    "base_url must be an HTTP(S) API root without credentials, query or fragment",
+                ));
             }
             if let Some(version) = &provider.api_version {
-                if version.is_empty() || version.len() > 64
-                    || header::HeaderValue::from_str(version).is_err() {
+                if version.is_empty()
+                    || version.len() > 64
+                    || header::HeaderValue::from_str(version).is_err()
+                {
                     return Err(bad("invalid provider api_version"));
                 }
             }
@@ -216,14 +243,18 @@ impl ProvidersConfig {
                 return Err(bad("too many custom provider headers"));
             }
             for (name, value) in &provider.headers {
-                if !allowed_header(name) || value.len() > 8192
+                if !allowed_header(name)
+                    || value.len() > 8192
                     || header::HeaderName::from_bytes(name.as_bytes()).is_err()
-                    || header::HeaderValue::from_str(value).is_err() {
+                    || header::HeaderValue::from_str(value).is_err()
+                {
                     return Err(bad("invalid or reserved custom provider header"));
                 }
             }
             if provider.keys.is_empty() || provider.keys.len() > 256 {
-                return Err(bad("each provider requires between 1 and 256 explicit key entries"));
+                return Err(bad(
+                    "each provider requires between 1 and 256 explicit key entries",
+                ));
             }
             key_count = key_count.saturating_add(provider.keys.len());
             let mut key_ids = BTreeSet::new();
@@ -231,16 +262,30 @@ impl ProvidersConfig {
                 if !valid_id(&key.id) || !key_ids.insert(&key.id) {
                     return Err(bad("key IDs must be unique within a provider"));
                 }
-                if key.weight == 0 || key.weight > 1_000_000 || key.max_in_flight == 0 || key.max_in_flight > 1024 {
+                if key.weight == 0
+                    || key.weight > 1_000_000
+                    || key.max_in_flight == 0
+                    || key.max_in_flight > 1024
+                {
                     return Err(bad("invalid key weight or concurrency limit"));
                 }
-                if key.rate_limit_group.as_deref().is_some_and(|id| !valid_id(id)) {
+                if key
+                    .rate_limit_group
+                    .as_deref()
+                    .is_some_and(|id| !valid_id(id))
+                {
                     return Err(bad("invalid key rate_limit_group"));
                 }
                 match &key.secret {
                     SecretSource::Env { name } => {
-                        if name.is_empty() || name.len() > 256
-                            || !name.bytes().enumerate().all(|(i, b)| b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())) {
+                        if name.is_empty()
+                            || name.len() > 256
+                            || !name.bytes().enumerate().all(|(i, b)| {
+                                b == b'_'
+                                    || b.is_ascii_alphabetic()
+                                    || (i > 0 && b.is_ascii_digit())
+                            })
+                        {
                             return Err(bad("invalid credential environment-variable name"));
                         }
                     }
@@ -264,16 +309,28 @@ impl ProvidersConfig {
             if !(1..=101).contains(&route.max_attempts)
                 || !(1..=3_600_000).contains(&route.total_timeout_millis)
                 || route.cooldown_millis > 3_600_000
-                || !(1..=1_048_576).contains(&route.max_tokens) {
-                return Err(bad("route attempt, timeout, cooldown or token limit is outside supported bounds"));
+                || !(1..=1_048_576).contains(&route.max_tokens)
+            {
+                return Err(bad(
+                    "route attempt, timeout, cooldown or token limit is outside supported bounds",
+                ));
             }
             let mut targets = BTreeSet::new();
             for target in &route.candidates {
-                let provider = self.providers.iter().find(|p| p.id == target.provider)
+                let provider = self
+                    .providers
+                    .iter()
+                    .find(|p| p.id == target.provider)
                     .ok_or_else(|| bad("route references an unknown provider"))?;
-                if target.model.is_empty() || target.model.len() > 512
-                    || target.model.chars().any(|c| c.is_control() || c.is_whitespace())
-                    || target.weight == 0 || target.weight > 1_000_000 {
+                if target.model.is_empty()
+                    || target.model.len() > 512
+                    || target
+                        .model
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace())
+                    || target.weight == 0
+                    || target.weight > 1_000_000
+                {
                     return Err(bad("invalid route model or weight"));
                 }
                 let mut keys = BTreeSet::new();
@@ -283,25 +340,41 @@ impl ProvidersConfig {
                     }
                 }
                 // Identical target entries would unintentionally multiply weights.
-                if !targets.insert((target.provider.clone(), target.model.clone(), target.keys.clone())) {
+                if !targets.insert((
+                    target.provider.clone(),
+                    target.model.clone(),
+                    target.keys.clone(),
+                )) {
                     return Err(bad("duplicate route target"));
                 }
             }
         }
-        self.network_config()?.validate().map_err(|_| bad("invalid provider network configuration"))
+        self.network_config()?
+            .validate()
+            .map_err(|_| bad("invalid provider network configuration"))
     }
 
     pub(crate) fn network_config(&self) -> Result<NetworkConfig, ProviderError> {
-        if self.network.modules.keys().any(|id| id.starts_with("provider.")) {
-            return Err(ProviderError::new("network module prefix provider. is reserved"));
+        if self
+            .network
+            .modules
+            .keys()
+            .any(|id| id.starts_with("provider."))
+        {
+            return Err(ProviderError::new(
+                "network module prefix provider. is reserved",
+            ));
         }
         let mut network = self.network.clone();
         for (p, provider) in self.providers.iter().enumerate() {
             let profile = if let Some(id) = &provider.network_profile {
-                let module = self.network.modules.get(id).ok_or_else(||
-                    ProviderError::new("provider references an unknown network_profile"))?;
+                let module = self.network.modules.get(id).ok_or_else(|| {
+                    ProviderError::new("provider references an unknown network_profile")
+                })?;
                 if module.kind != crate::network::ModuleKind::Agent {
-                    return Err(ProviderError::new("provider network_profile must have agent caller class"));
+                    return Err(ProviderError::new(
+                        "provider network_profile must have agent caller class",
+                    ));
                 }
                 module.clone()
             } else {
@@ -309,7 +382,11 @@ impl ProvidersConfig {
             };
             for (k, key) in provider.keys.iter().enumerate() {
                 let mut module = profile.clone();
-                module.proxy = key.proxy.clone().or_else(|| provider.proxy.clone()).or(module.proxy);
+                module.proxy = key
+                    .proxy
+                    .clone()
+                    .or_else(|| provider.proxy.clone())
+                    .or(module.proxy);
                 network.modules.insert(module_id(p, k), module);
             }
         }
@@ -320,7 +397,10 @@ impl ProvidersConfig {
     pub fn explain_route(&self, route: Option<&str>) -> Result<Value, ProviderError> {
         self.validate()?;
         let name = route.unwrap_or(&self.default_route);
-        let route = self.routes.get(name).ok_or_else(|| ProviderError::new("unknown route"))?;
+        let route = self
+            .routes
+            .get(name)
+            .ok_or_else(|| ProviderError::new("unknown route"))?;
         let candidates: Vec<Value> = route.candidates.iter().map(|target| {
             let provider = self.providers.iter().find(|p| p.id == target.provider);
             let keys: Vec<Value> = provider.into_iter().flat_map(|p| p.keys.iter())
@@ -329,9 +409,11 @@ impl ProvidersConfig {
                 .collect();
             json!({"provider":target.provider,"model":target.model,"priority":target.priority,"weight":target.weight,"keys":keys})
         }).collect();
-        Ok(json!({"route":name,"strategy":route.strategy,"max_attempts":route.max_attempts,
+        Ok(
+            json!({"route":name,"strategy":route.strategy,"max_attempts":route.max_attempts,
             "total_timeout_millis":route.total_timeout_millis,"candidates":candidates,
-            "note":"offline configuration only; runtime cooldown and in-flight counts are not sampled"}))
+            "note":"offline configuration only; runtime cooldown and in-flight counts are not sampled"}),
+        )
     }
 }
 
@@ -340,17 +422,26 @@ mod tests {
     use super::*;
 
     fn settings() -> ProvidersConfig {
-        serde_json::from_value(json!({"providers":[{"id":"p","protocol":"openai_chat","keys":[
+        serde_json::from_value(
+            json!({"providers":[{"id":"p","protocol":"openai_chat","keys":[
             {"id":"k","secret":{"source":"env","name":"UNSET_PROVIDER_KEY"}}
-        ]}],"routes":{"default":{"candidates":[{"provider":"p","model":"upstream-model"}]}}})).unwrap()
+        ]}],"routes":{"default":{"candidates":[{"provider":"p","model":"upstream-model"}]}}}),
+        )
+        .unwrap()
     }
 
     #[test]
     fn validation_is_offline_and_preserves_network_classes() {
         let cfg = settings();
         cfg.validate().unwrap();
-        assert_eq!(cfg.network_config().unwrap().modules["provider.0.0"].kind, crate::network::ModuleKind::Agent);
-        assert_eq!(cfg.explain_route(None).unwrap()["candidates"][0]["keys"][0]["id"], "k");
+        assert_eq!(
+            cfg.network_config().unwrap().modules["provider.0.0"].kind,
+            crate::network::ModuleKind::Agent
+        );
+        assert_eq!(
+            cfg.explain_route(None).unwrap()["candidates"][0]["keys"][0]["id"],
+            "k"
+        );
     }
 
     #[test]
@@ -364,18 +455,29 @@ mod tests {
         cfg.validate().unwrap();
         let network = cfg.network_config().unwrap();
         assert_eq!(network.modules["provider.0.0"].retry.max_retries, 0);
-        assert_eq!(network.modules["provider.0.0"].proxy, Some(ProxyRoute::Direct));
-        cfg.network.modules.insert("corporate".into(), ModuleConfig::tool());
+        assert_eq!(
+            network.modules["provider.0.0"].proxy,
+            Some(ProxyRoute::Direct)
+        );
+        cfg.network
+            .modules
+            .insert("corporate".into(), ModuleConfig::tool());
         assert!(cfg.validate().is_err());
     }
 
     #[test]
     fn references_and_reserved_headers_fail_closed() {
         let mut cfg = settings();
-        cfg.routes.get_mut("default").unwrap().candidates[0].keys.push("unknown".into());
+        cfg.routes.get_mut("default").unwrap().candidates[0]
+            .keys
+            .push("unknown".into());
         assert!(cfg.validate().is_err());
-        cfg.routes.get_mut("default").unwrap().candidates[0].keys.clear();
-        cfg.providers[0].headers.insert("HOST".into(), "secret".into());
+        cfg.routes.get_mut("default").unwrap().candidates[0]
+            .keys
+            .clear();
+        cfg.providers[0]
+            .headers
+            .insert("HOST".into(), "secret".into());
         assert!(cfg.validate().is_err());
         cfg.providers[0].headers.clear();
         cfg.providers[0].base_url = Some("https://user:secret@example.test/".into());
@@ -385,9 +487,16 @@ mod tests {
     #[test]
     fn configuration_debug_does_not_include_secrets() {
         let mut cfg = settings();
-        cfg.providers[0].keys[0].secret = SecretSource::Inline { value:"do-not-log-this".into() };
-        cfg.providers[0].headers.insert("x-custom-token".into(), "hidden-header".into());
-        let debug = format!("{cfg:?} {:?} {:?}", cfg.providers[0], cfg.providers[0].keys[0]);
+        cfg.providers[0].keys[0].secret = SecretSource::Inline {
+            value: "do-not-log-this".into(),
+        };
+        cfg.providers[0]
+            .headers
+            .insert("x-custom-token".into(), "hidden-header".into());
+        let debug = format!(
+            "{cfg:?} {:?} {:?}",
+            cfg.providers[0], cfg.providers[0].keys[0]
+        );
         assert!(!debug.contains("do-not-log-this"));
         assert!(!debug.contains("hidden-header"));
     }

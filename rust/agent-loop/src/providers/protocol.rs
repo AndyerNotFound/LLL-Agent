@@ -114,7 +114,10 @@ impl Protocol {
         if base_url.is_empty() || base_url.len() > MAX_BASE_URL_LEN {
             return Err(invalid("model base URL is empty or too long"));
         }
-        if base_url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if base_url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+        {
             return Err(invalid("model base URL contains control characters"));
         }
         let mut url =
@@ -152,7 +155,11 @@ impl Protocol {
                 strip_once(base, "/chat/completions"),
                 "/chat/completions"
             )),
-            Self::OpenaiResponses => Ok(format!("{}{}", strip_once(base, "/responses"), "/responses")),
+            Self::OpenaiResponses => Ok(format!(
+                "{}{}",
+                strip_once(base, "/responses"),
+                "/responses"
+            )),
             Self::Anthropic => Ok(format!("{}{}", strip_once(base, "/messages"), "/messages")),
             Self::Gemini => {
                 let model = model_id(model)?;
@@ -324,7 +331,12 @@ mod tests {
         );
         assert_eq!(
             Protocol::Anthropic
-                .endpoint("https://api.anthropic.com/v1/messages", "claude", None, false)
+                .endpoint(
+                    "https://api.anthropic.com/v1/messages",
+                    "claude",
+                    None,
+                    false
+                )
                 .unwrap(),
             "https://api.anthropic.com/v1/messages"
         );
@@ -441,12 +453,7 @@ mod tests {
         ] {
             let path = protocol.endpoint_path("gemini-2.0-flash", true).unwrap();
             let url = protocol
-                .endpoint(
-                    protocol.default_base_url(),
-                    "gemini-2.0-flash",
-                    None,
-                    true,
-                )
+                .endpoint(protocol.default_base_url(), "gemini-2.0-flash", None, true)
                 .unwrap();
             assert!(url.contains(&path), "{url} should contain {path}");
         }

@@ -53,7 +53,11 @@ struct Reservation<'a> {
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        let mut state = self.router.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .router
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let health = &mut state.keys[self.candidate.provider][self.candidate.key];
         health.in_flight = health.in_flight.saturating_sub(1);
     }
@@ -61,7 +65,9 @@ impl Drop for Reservation<'_> {
 
 impl std::fmt::Debug for ProviderRouter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProviderRouter").field("settings", &self.settings).finish_non_exhaustive()
+        f.debug_struct("ProviderRouter")
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
     }
 }
 
@@ -76,7 +82,11 @@ impl ProviderRouter {
             for key in &provider.keys {
                 // Disabled future credentials do not require their environment
                 // variables to exist. Every enabled credential fails closed.
-                keys.push(if key.enabled { Some(credentials::resolve(&key.secret, base_dir)?) } else { None });
+                keys.push(if key.enabled {
+                    Some(credentials::resolve(&key.secret, base_dir)?)
+                } else {
+                    None
+                });
                 states.push(KeyHealth::default());
             }
             resolved.push(keys);
@@ -85,7 +95,11 @@ impl ProviderRouter {
         Ok(Self {
             settings,
             credentials: resolved,
-            state: Mutex::new(RouterState { keys: health, groups: BTreeMap::new(), cursors: BTreeMap::new() }),
+            state: Mutex::new(RouterState {
+                keys: health,
+                groups: BTreeMap::new(),
+                cursors: BTreeMap::new(),
+            }),
         })
     }
 
@@ -97,10 +111,15 @@ impl ProviderRouter {
         Ok(())
     }
 
-    pub fn settings(&self) -> &ProvidersConfig { &self.settings }
+    pub fn settings(&self) -> &ProvidersConfig {
+        &self.settings
+    }
 
     pub fn health(&self) -> Result<Value, ProviderError> {
-        let state = self.state.lock().map_err(|_| ProviderError::new("provider router state is unavailable"))?;
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| ProviderError::new("provider router state is unavailable"))?;
         let now = Instant::now();
         let providers: Vec<Value> = self.settings.providers.iter().enumerate().map(|(p, provider)| {
             let keys: Vec<Value> = provider.keys.iter().enumerate().map(|(k, key)| {
@@ -115,29 +134,55 @@ impl ProviderRouter {
         Ok(json!({"providers":providers}))
     }
 
-    fn reserve<'a>(&'a self, name: &str, route: &RouteConfig, tried: &BTreeSet<(usize, usize)>) -> Result<Option<Reservation<'a>>, ModelFailure> {
-        let mut state = self.state.lock().map_err(|_| fatal("provider router state is unavailable"))?;
+    fn reserve<'a>(
+        &'a self,
+        name: &str,
+        route: &RouteConfig,
+        tried: &BTreeSet<(usize, usize)>,
+    ) -> Result<Option<Reservation<'a>>, ModelFailure> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| fatal("provider router state is unavailable"))?;
         let now = Instant::now();
         let mut candidates = Vec::new();
         for (target_index, target) in route.candidates.iter().enumerate() {
-            let p = self.settings.providers.iter().position(|provider| provider.id == target.provider)
+            let p = self
+                .settings
+                .providers
+                .iter()
+                .position(|provider| provider.id == target.provider)
                 .ok_or_else(|| fatal("route references an unknown provider"))?;
             for (k, key) in self.settings.providers[p].keys.iter().enumerate() {
                 let health = &state.keys[p][k];
-                let group_cooling = key.rate_limit_group.as_ref().and_then(|group| state.groups.get(group))
+                let group_cooling = key
+                    .rate_limit_group
+                    .as_ref()
+                    .and_then(|group| state.groups.get(group))
                     .is_some_and(|until| *until > now);
-                if !key.enabled || health.rejected || tried.contains(&(target_index, k))
+                if !key.enabled
+                    || health.rejected
+                    || tried.contains(&(target_index, k))
                     || self.credentials[p][k].is_none()
                     || (!target.keys.is_empty() && !target.keys.contains(&key.id))
                     || health.in_flight >= key.max_in_flight
-                    || health.cooldown_until.is_some_and(|until| until > now) || group_cooling {
+                    || health.cooldown_until.is_some_and(|until| until > now)
+                    || group_cooling
+                {
                     continue;
                 }
-                candidates.push(Candidate { target:target_index, provider:p, key:k,
-                    priority:target.priority, weight:u64::from(key.weight) });
+                candidates.push(Candidate {
+                    target: target_index,
+                    provider: p,
+                    key: k,
+                    priority: target.priority,
+                    weight: u64::from(key.weight),
+                });
             }
         }
-        let Some(priority) = candidates.iter().map(|candidate| candidate.priority).max() else { return Ok(None); };
+        let Some(priority) = candidates.iter().map(|candidate| candidate.priority).max() else {
+            return Ok(None);
+        };
         candidates.retain(|candidate| candidate.priority == priority);
         let index = match route.strategy {
             SelectionStrategy::Ordered => 0,
@@ -150,31 +195,55 @@ impl ProviderRouter {
             SelectionStrategy::Weighted => {
                 // Target weights must not silently grow with the number of
                 // credentials a provider owns. Select target, then key.
-                let targets: BTreeMap<usize,u64> = candidates.iter().map(|candidate|
-                    (candidate.target,u64::from(route.candidates[candidate.target].weight))).collect();
-                let targets: Vec<(usize,u64)> = targets.into_iter().collect();
+                let targets: BTreeMap<usize, u64> = candidates
+                    .iter()
+                    .map(|candidate| {
+                        (
+                            candidate.target,
+                            u64::from(route.candidates[candidate.target].weight),
+                        )
+                    })
+                    .collect();
+                let targets: Vec<(usize, u64)> = targets.into_iter().collect();
                 let target = choose_weighted(&targets);
-                let keys: Vec<(usize,u64)> = candidates.iter().enumerate()
-                    .filter(|(_,candidate)| candidate.target == target)
-                    .map(|(index,candidate)| (index,candidate.weight)).collect();
+                let keys: Vec<(usize, u64)> = candidates
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, candidate)| candidate.target == target)
+                    .map(|(index, candidate)| (index, candidate.weight))
+                    .collect();
                 choose_weighted(&keys)
             }
         };
         let candidate = candidates[index];
         state.keys[candidate.provider][candidate.key].in_flight += 1;
-        Ok(Some(Reservation { router:self, candidate }))
+        Ok(Some(Reservation {
+            router: self,
+            candidate,
+        }))
     }
 
     fn reject_key(&self, candidate: Candidate) -> Result<(), ModelFailure> {
-        self.state.lock().map_err(|_| fatal("provider router state is unavailable"))?
-            .keys[candidate.provider][candidate.key].rejected = true;
+        self.state
+            .lock()
+            .map_err(|_| fatal("provider router state is unavailable"))?
+            .keys[candidate.provider][candidate.key]
+            .rejected = true;
         Ok(())
     }
 
-    fn cool_key(&self, candidate: Candidate, route: &RouteConfig, headers: &HeaderMap) -> Result<(), ModelFailure> {
+    fn cool_key(
+        &self,
+        candidate: Candidate,
+        route: &RouteConfig,
+        headers: &HeaderMap,
+    ) -> Result<(), ModelFailure> {
         let configured = Duration::from_millis(route.cooldown_millis);
         let delay = retry_after(headers).map_or(configured, |delay| delay.max(configured));
-        let mut state = self.state.lock().map_err(|_| fatal("provider router state is unavailable"))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| fatal("provider router state is unavailable"))?;
         let until = Instant::now().checked_add(delay);
         let health = &mut state.keys[candidate.provider][candidate.key];
         if let Some(until) = until {
@@ -183,44 +252,87 @@ impl ProviderRouter {
             // An unrepresentable Retry-After must not become immediate retry.
             health.rejected = true;
         }
-        if let (Some(group), Some(until)) = (&self.settings.providers[candidate.provider].keys[candidate.key].rate_limit_group, until) {
-            state.groups.entry(group.clone()).and_modify(|old| *old = (*old).max(until)).or_insert(until);
+        if let (Some(group), Some(until)) = (
+            &self.settings.providers[candidate.provider].keys[candidate.key].rate_limit_group,
+            until,
+        ) {
+            state
+                .groups
+                .entry(group.clone())
+                .and_modify(|old| *old = (*old).max(until))
+                .or_insert(until);
         }
         Ok(())
     }
 
-    fn run(&self, messages: &[Message], tools: &[Value], config: &AgentConfig,
-        context: &ModelContext<'_>, mut sink: Option<&mut dyn FnMut(ModelEvent)>) -> Result<ModelCompletion, ModelFailure> {
-        let route = self.settings.routes.get(&config.model).ok_or_else(|| fatal("unknown model route"))?;
-        let network = context.network.ok_or_else(|| fatal("provider router requires the host-owned network context"))?;
+    fn run(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+        mut sink: Option<&mut dyn FnMut(ModelEvent)>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        let route = self
+            .settings
+            .routes
+            .get(&config.model)
+            .ok_or_else(|| fatal("unknown model route"))?;
+        let network = context
+            .network
+            .ok_or_else(|| fatal("provider router requires the host-owned network context"))?;
         let budget = context.cancellation.with_timeout(Duration::from_millis(
-            route.total_timeout_millis.min(config.network.limits.total_timeout_millis)));
+            route
+                .total_timeout_millis
+                .min(config.network.limits.total_timeout_millis),
+        ));
         let mut tried = BTreeSet::new();
         let mut attempts = 0_usize;
         let mut last_failure = None;
         for _ in 0..route.max_attempts {
             if budget.is_cancelled() {
-                return Err(fatal("provider operation cancelled or deadline exceeded").with_retries(attempts.saturating_sub(1)));
+                return Err(fatal("provider operation cancelled or deadline exceeded")
+                    .with_retries(attempts.saturating_sub(1)));
             }
-            let reservation = self.reserve(&config.model, route, &tried)
+            let reservation = self
+                .reserve(&config.model, route, &tried)
                 .map_err(|error| error.with_retries(attempts.saturating_sub(1)))?;
-            let Some(reservation) = reservation else { break; };
+            let Some(reservation) = reservation else {
+                break;
+            };
             let candidate = reservation.candidate;
             tried.insert((candidate.target, candidate.key));
             let provider = &self.settings.providers[candidate.provider];
             let target = &route.candidates[candidate.target];
-            let credential = self.credentials[candidate.provider][candidate.key].as_ref()
+            let credential = self.credentials[candidate.provider][candidate.key]
+                .as_ref()
                 .ok_or_else(|| fatal("selected credential is unavailable"))?;
             let streaming = sink.is_some();
-            let request = codecs::build_request(&RequestOptions {
-                protocol:provider.protocol,
-                base_url:provider.base_url.as_deref().unwrap_or_else(|| provider.protocol.default_base_url()),
-                api_key:credential.expose(), model:&target.model, max_tokens:route.max_tokens,
-                api_version:provider.api_version.as_deref(), headers:&provider.headers, stream:streaming,
-            }, messages, tools).map_err(|error| error.with_retries(attempts.saturating_sub(1)))?
-                .with_attempt_limit(1).map_err(|_| fatal("invalid provider attempt budget"))?;
-            let module = network.agent_module(&module_id(candidate.provider, candidate.key))
-                .map_err(|_| fatal("provider network identity is missing or has the wrong caller class"))?;
+            let request = codecs::build_request(
+                &RequestOptions {
+                    protocol: provider.protocol,
+                    base_url: provider
+                        .base_url
+                        .as_deref()
+                        .unwrap_or_else(|| provider.protocol.default_base_url()),
+                    api_key: credential.expose(),
+                    model: &target.model,
+                    max_tokens: route.max_tokens,
+                    api_version: provider.api_version.as_deref(),
+                    headers: &provider.headers,
+                    stream: streaming,
+                },
+                messages,
+                tools,
+            )
+            .map_err(|error| error.with_retries(attempts.saturating_sub(1)))?
+            .with_attempt_limit(1)
+            .map_err(|_| fatal("invalid provider attempt budget"))?;
+            let module = network
+                .agent_module(&module_id(candidate.provider, candidate.key))
+                .map_err(|_| {
+                    fatal("provider network identity is missing or has the wrong caller class")
+                })?;
             let mut decoder = StreamDecoder::new(provider.protocol);
             let mut decode_failure = None;
             let mut delivered_bytes = false;
@@ -228,11 +340,16 @@ impl ProviderRouter {
                 module.execute_streaming(request, &budget, &mut |chunk| {
                     delivered_bytes = true;
                     let result = decoder.push(chunk, &mut |event| {
-                        if let Some(callback) = sink.as_deref_mut() { callback(event); }
+                        if let Some(callback) = sink.as_deref_mut() {
+                            callback(event);
+                        }
                     });
                     result.map_err(|error| {
                         decode_failure = Some(error);
-                        NetworkError::new(NetworkErrorKind::ResponseBody, "invalid provider event stream")
+                        NetworkError::new(
+                            NetworkErrorKind::ResponseBody,
+                            "invalid provider event stream",
+                        )
                     })
                 })
             } else {
@@ -242,13 +359,18 @@ impl ProviderRouter {
                 Err(error) => {
                     attempts = attempts.saturating_add(error.attempts);
                     if let Some(mut failure) = decode_failure {
-                        if delivered_bytes { failure.kind = ModelFailureKind::Fatal; }
+                        if delivered_bytes {
+                            failure.kind = ModelFailureKind::Fatal;
+                        }
                         return Err(failure.with_retries(attempts.saturating_sub(1)));
                     }
-                    let safe_unsent = !delivered_bytes && error.request_was_not_sent()
+                    let safe_unsent = !delivered_bytes
+                        && error.request_was_not_sent()
                         && matches!(error.kind, NetworkErrorKind::Connect);
                     let failure = network_failure(&error).with_retries(attempts.saturating_sub(1));
-                    if !safe_unsent { return Err(failure); }
+                    if !safe_unsent {
+                        return Err(failure);
+                    }
                     last_failure = Some(failure);
                 }
                 Ok(response) => {
@@ -257,65 +379,117 @@ impl ProviderRouter {
                     if response.status.is_success() {
                         let reply = if streaming {
                             decoder.finish_with_sink(&mut |event| {
-                                if let Some(callback) = sink.as_deref_mut() { callback(event); }
+                                if let Some(callback) = sink.as_deref_mut() {
+                                    callback(event);
+                                }
                             })
-                        } else { codecs::parse_response(provider.protocol, &response.body) }
-                            .map_err(|mut error| {
-                                if delivered_bytes { error.kind = ModelFailureKind::Fatal; }
-                                error.with_retries(retries)
-                            })?;
+                        } else {
+                            codecs::parse_response(provider.protocol, &response.body)
+                        }
+                        .map_err(|mut error| {
+                            if delivered_bytes {
+                                error.kind = ModelFailureKind::Fatal;
+                            }
+                            error.with_retries(retries)
+                        })?;
                         return Ok(ModelCompletion { reply, retries });
                     }
                     match response.status.as_u16() {
                         401 => {
-                            self.reject_key(candidate).map_err(|error| error.with_retries(retries))?;
-                            last_failure = Some(fatal("upstream rejected a credential (HTTP 401)").with_retries(retries));
+                            self.reject_key(candidate)
+                                .map_err(|error| error.with_retries(retries))?;
+                            last_failure = Some(
+                                fatal("upstream rejected a credential (HTTP 401)")
+                                    .with_retries(retries),
+                            );
                         }
                         429 => {
-                            self.cool_key(candidate, route, &response.headers).map_err(|error| error.with_retries(retries))?;
-                            last_failure = Some(ModelFailure::new(ModelFailureKind::RateLimit, "upstream rate limit (HTTP 429)").with_retries(retries));
+                            self.cool_key(candidate, route, &response.headers)
+                                .map_err(|error| error.with_retries(retries))?;
+                            last_failure = Some(
+                                ModelFailure::new(
+                                    ModelFailureKind::RateLimit,
+                                    "upstream rate limit (HTTP 429)",
+                                )
+                                .with_retries(retries),
+                            );
                         }
                         status => {
                             // A missing answer/500/timeout does not prove the POST
                             // was unexecuted. Never fail over an ambiguous send.
-                            let kind = if context_overflow(&response.body) { ModelFailureKind::ContextOverflow }
-                                else if status >= 500 { ModelFailureKind::Transient } else { ModelFailureKind::Fatal };
-                            return Err(ModelFailure::new(kind, format!("upstream request failed (HTTP {status})")).with_retries(retries));
+                            let kind = if context_overflow(&response.body) {
+                                ModelFailureKind::ContextOverflow
+                            } else if status >= 500 {
+                                ModelFailureKind::Transient
+                            } else {
+                                ModelFailureKind::Fatal
+                            };
+                            return Err(ModelFailure::new(
+                                kind,
+                                format!("upstream request failed (HTTP {status})"),
+                            )
+                            .with_retries(retries));
                         }
                     }
                 }
             }
             // reservation drops here before selecting the next credential.
         }
-        Err(last_failure.unwrap_or_else(|| fatal("no eligible provider keys (disabled, cooling down, busy or not in route)")))
+        Err(last_failure.unwrap_or_else(|| {
+            fatal("no eligible provider keys (disabled, cooling down, busy or not in route)")
+        }))
     }
 }
 
 impl ModelClient for ProviderRouter {
-    fn manages_network_retries(&self) -> bool { true }
+    fn manages_network_retries(&self) -> bool {
+        true
+    }
 
-    fn complete_with_context(&self, messages: &[Message], tools: &[Value], config: &AgentConfig,
-        context: &ModelContext<'_>) -> Result<ModelCompletion, ModelFailure> {
+    fn complete_with_context(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
         self.run(messages, tools, config, context, None)
     }
 
-    fn complete_streaming_with_context(&self, messages: &[Message], tools: &[Value], config: &AgentConfig,
-        context: &ModelContext<'_>, sink: &mut dyn FnMut(ModelEvent)) -> Result<ModelCompletion, ModelFailure> {
+    fn complete_streaming_with_context(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+        sink: &mut dyn FnMut(ModelEvent),
+    ) -> Result<ModelCompletion, ModelFailure> {
         self.run(messages, tools, config, context, Some(sink))
     }
 
-    fn complete(&self, _messages: &[Message], _tools: &[Value], _config: &AgentConfig) -> Result<Reply, ModelFailure> {
-        Err(fatal("provider router requires complete_with_context and a host-owned network"))
+    fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[Value],
+        _config: &AgentConfig,
+    ) -> Result<Reply, ModelFailure> {
+        Err(fatal(
+            "provider router requires complete_with_context and a host-owned network",
+        ))
     }
 }
 
-fn fatal(detail: &str) -> ModelFailure { ModelFailure::new(ModelFailureKind::Fatal, detail) }
+fn fatal(detail: &str) -> ModelFailure {
+    ModelFailure::new(ModelFailureKind::Fatal, detail)
+}
 
-fn choose_weighted(choices: &[(usize,u64)]) -> usize {
-    let total: u64 = choices.iter().map(|(_,weight)| *weight).sum();
+fn choose_weighted(choices: &[(usize, u64)]) -> usize {
+    let total: u64 = choices.iter().map(|(_, weight)| *weight).sum();
     let mut draw = fastrand::u64(..total);
     for (index, weight) in choices {
-        if draw < *weight { return *index; }
+        if draw < *weight {
+            return *index;
+        }
         draw -= *weight;
     }
     choices[0].0
@@ -323,8 +497,10 @@ fn choose_weighted(choices: &[(usize,u64)]) -> usize {
 
 fn network_failure(error: &NetworkError) -> ModelFailure {
     let kind = match error.kind {
-        NetworkErrorKind::Connect | NetworkErrorKind::Timeout | NetworkErrorKind::Connection
-            | NetworkErrorKind::ResponseBody => ModelFailureKind::Transient,
+        NetworkErrorKind::Connect
+        | NetworkErrorKind::Timeout
+        | NetworkErrorKind::Connection
+        | NetworkErrorKind::ResponseBody => ModelFailureKind::Transient,
         _ => ModelFailureKind::Fatal,
     };
     // NetworkError's Display is redacted by contract; no upstream body is kept.
@@ -332,16 +508,32 @@ fn network_failure(error: &NetworkError) -> ModelFailure {
 }
 
 fn context_overflow(body: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<Value>(body) else { return false; };
-    [value.pointer("/error/code"), value.pointer("/error/type")].into_iter().flatten()
-        .filter_map(Value::as_str).any(|code| matches!(code,
-            "context_length_exceeded" | "context_window_exceeded" | "prompt_too_long" | "input_too_long"))
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    // Bind each pointer before iterating: an array of temporary borrows would not
+    // outlive the iterator (E0597).
+    let code = value.pointer("/error/code").and_then(Value::as_str);
+    let kind = value.pointer("/error/type").and_then(Value::as_str);
+    code.into_iter().chain(kind).any(|code| {
+        matches!(
+            code,
+            "context_length_exceeded"
+                | "context_window_exceeded"
+                | "prompt_too_long"
+                | "input_too_long"
+        )
+    })
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     let text = headers.get("retry-after")?.to_str().ok()?.trim();
-    if let Ok(seconds) = text.parse::<u64>() { return Some(Duration::from_secs(seconds)); }
-    httpdate::parse_http_date(text).ok().map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
+    if let Ok(seconds) = text.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    httpdate::parse_http_date(text)
+        .ok()
+        .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -353,47 +545,70 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("retry-after", "120".parse().unwrap());
         assert_eq!(retry_after(&headers), Some(Duration::from_secs(120)));
-        headers.insert("retry-after", httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(120)).parse().unwrap());
+        headers.insert(
+            "retry-after",
+            httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(120))
+                .parse()
+                .unwrap(),
+        );
         let delay = retry_after(&headers).unwrap();
         assert!((118..=120).contains(&delay.as_secs()));
     }
 
     #[test]
     fn target_weight_is_independent_of_credential_count() {
-        let keys: Vec<Value> = (0..10).map(|index| json!({"id":format!("k{index}"),"secret":{"source":"none"}})).collect();
+        let keys: Vec<Value> = (0..10)
+            .map(|index| json!({"id":format!("k{index}"),"secret":{"source":"none"}}))
+            .collect();
         let settings: ProvidersConfig = serde_json::from_value(json!({"providers":[
             {"id":"small","protocol":"openai_chat","keys":[{"id":"k","secret":{"source":"none"}}]},
             {"id":"large","protocol":"openai_chat","keys":keys}],
             "routes":{"default":{"strategy":"weighted","candidates":[
                 {"provider":"small","model":"m","weight":1},{"provider":"large","model":"m","weight":1}]}}})).unwrap();
-        let router = ProviderRouter::new(settings,Path::new(".")).unwrap();
+        let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
         let route = &router.settings.routes["default"];
         fastrand::seed(0x1234);
         let mut small = 0;
         for _ in 0..5000 {
-            let reservation = router.reserve("default",route,&BTreeSet::new()).unwrap().unwrap();
+            let reservation = router
+                .reserve("default", route, &BTreeSet::new())
+                .unwrap()
+                .unwrap();
             small += usize::from(reservation.candidate.provider == 0);
         }
-        assert!((2100..2900).contains(&small),"equal target weights produced {small}/5000 for the one-key provider");
+        assert!(
+            (2100..2900).contains(&small),
+            "equal target weights produced {small}/5000 for the one-key provider"
+        );
     }
 
     #[test]
     fn very_large_retry_after_remains_safe_to_inspect() {
         let settings: ProvidersConfig = serde_json::from_value(json!({"providers":[
             {"id":"p","protocol":"openai_chat","keys":[{"id":"k","secret":{"source":"none"}}]}],
-            "routes":{"default":{"candidates":[{"provider":"p","model":"m"}]}}})).unwrap();
-        let router = ProviderRouter::new(settings,Path::new(".")).unwrap();
+            "routes":{"default":{"candidates":[{"provider":"p","model":"m"}]}}}))
+        .unwrap();
+        let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
         let route = &router.settings.routes["default"];
-        let reservation = router.reserve("default",route,&BTreeSet::new()).unwrap().unwrap();
+        let reservation = router
+            .reserve("default", route, &BTreeSet::new())
+            .unwrap()
+            .unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert("retry-after",u64::MAX.to_string().parse().unwrap());
-        router.cool_key(reservation.candidate,route,&headers).unwrap();
+        headers.insert("retry-after", u64::MAX.to_string().parse().unwrap());
+        router
+            .cool_key(reservation.candidate, route, &headers)
+            .unwrap();
         assert!(router.health().is_ok());
     }
 
     #[test]
     fn only_explicit_context_error_codes_enable_compaction() {
-        assert!(context_overflow(br#"{"error":{"code":"context_length_exceeded"}}"#));
-        assert!(!context_overflow(br#"{"error":{"message":"secret prompt mentions context_length_exceeded"}}"#));
+        assert!(context_overflow(
+            br#"{"error":{"code":"context_length_exceeded"}}"#
+        ));
+        assert!(!context_overflow(
+            br#"{"error":{"message":"secret prompt mentions context_length_exceeded"}}"#
+        ));
     }
 }

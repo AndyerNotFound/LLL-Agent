@@ -228,7 +228,10 @@ mod tests {
             base.clone().with_attempt_limit(1).unwrap().attempt_limit(),
             Some(1)
         );
-        assert_eq!(base.with_attempt_limit(101).unwrap().attempt_limit(), Some(101));
+        assert_eq!(
+            base.with_attempt_limit(101).unwrap().attempt_limit(),
+            Some(101)
+        );
 
         // Gemini's key must be flagged sensitive exactly like an Authorization
         // header so a cross-origin redirect hop strips it instead of forwarding it.

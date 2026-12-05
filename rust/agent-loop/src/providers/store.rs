@@ -146,15 +146,20 @@ impl fmt::Debug for Expectation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Create => f.write_str("Expectation::Create"),
-            Self::Replace(bytes) => f.debug_tuple("Expectation::Replace").field(&bytes.len()).finish(),
+            Self::Replace(bytes) => f
+                .debug_tuple("Expectation::Replace")
+                .field(&bytes.len())
+                .finish(),
         }
     }
 }
 
 impl fmt::Debug for ConfigDocument {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ConfigDocument").field("format", &self.format)
-            .field("byte_count", &self.bytes.len()).finish_non_exhaustive()
+        f.debug_struct("ConfigDocument")
+            .field("format", &self.format)
+            .field("byte_count", &self.bytes.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -187,12 +192,15 @@ impl ConfigDocument {
         }
         let limit = (MAX_CONFIG_BYTES as u64).saturating_add(1);
         let file = File::open(path).map_err(|_| {
-            ProviderError::new(format!("config file could not be opened: {}", path.display()))
+            ProviderError::new(format!(
+                "config file could not be opened: {}",
+                path.display()
+            ))
         })?;
         let mut bytes = Vec::new();
-        file.take(limit)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ProviderError::new(format!("config file could not be read: {}", path.display())))?;
+        file.take(limit).read_to_end(&mut bytes).map_err(|_| {
+            ProviderError::new(format!("config file could not be read: {}", path.display()))
+        })?;
         if bytes.len() > MAX_CONFIG_BYTES {
             return Err(ProviderError::new(format!(
                 "config file is larger than {MAX_CONFIG_BYTES} bytes: {}",
@@ -278,18 +286,26 @@ pub fn load_config(path: &Path) -> Result<(ProvidersConfig, ConfigDocument), Pro
 
 /// True when the schema holds a literal secret value.
 pub fn has_inline_secret(settings: &ProvidersConfig) -> bool {
-    let proxy_secret = |proxy: &crate::network::ProxyRoute| matches!(proxy,
-        crate::network::ProxyRoute::Proxy { username, password, .. } if username.is_some() || password.is_some());
+    let proxy_secret = |proxy: &crate::network::ProxyRoute| {
+        matches!(proxy,
+        crate::network::ProxyRoute::Proxy { username, password, .. } if username.is_some() || password.is_some())
+    };
     if proxy_secret(&settings.network.default_proxy)
-        || settings.network.modules.values().any(|module| module.proxy.as_ref().is_some_and(&proxy_secret)) {
+        || settings
+            .network
+            .modules
+            .values()
+            .any(|module| module.proxy.as_ref().is_some_and(&proxy_secret))
+    {
         return true;
     }
     settings.providers.iter().any(|provider| {
         !provider.headers.is_empty()
             || provider.proxy.as_ref().is_some_and(&proxy_secret)
-            || provider.keys.iter().any(|key|
+            || provider.keys.iter().any(|key| {
                 matches!(key.secret, SecretSource::Inline { .. })
-                    || key.proxy.as_ref().is_some_and(&proxy_secret))
+                    || key.proxy.as_ref().is_some_and(&proxy_secret)
+            })
     })
 }
 
@@ -310,7 +326,10 @@ pub fn parse_config_bytes(
 /// Parses bounded, duplicate-free bytes into a generic value.
 ///
 /// `format` defaults to content sniffing, which is what `--stdin` imports use.
-pub fn parse_value_bytes(format: Option<ConfigFormat>, bytes: &[u8]) -> Result<Value, ProviderError> {
+pub fn parse_value_bytes(
+    format: Option<ConfigFormat>,
+    bytes: &[u8],
+) -> Result<Value, ProviderError> {
     if bytes.len() > MAX_CONFIG_BYTES {
         return Err(ProviderError::new(format!(
             "document is larger than {MAX_CONFIG_BYTES} bytes"
@@ -406,8 +425,15 @@ pub fn schema_error(error: serde_json::Error) -> ProviderError {
         || message.starts_with("duplicate field")
         || message.starts_with("invalid length")
     {
-        let category = message.split(" at line ").next().unwrap_or("invalid schema");
-        let category = category.split('`').next().unwrap_or("invalid schema").trim();
+        let category = message
+            .split(" at line ")
+            .next()
+            .unwrap_or("invalid schema");
+        let category = category
+            .split('`')
+            .next()
+            .unwrap_or("invalid schema")
+            .trim();
         return ProviderError::new(format!(
             "config schema mismatch at {position}: {category} (details withheld)"
         ));
@@ -443,8 +469,10 @@ fn sanitized_error(format: ConfigFormat, raw: &str) -> ProviderError {
     // Even a diagnostic marker can occur in attacker-controlled YAML/tag text.
     // Only copy one of our static categories, never a suffix from parser output.
     for category in [
-        "duplicate key (name withheld)", "nesting deeper than 64 levels",
-        "non-finite number is not allowed", "tagged values are not allowed",
+        "duplicate key (name withheld)",
+        "nesting deeper than 64 levels",
+        "non-finite number is not allowed",
+        "tagged values are not allowed",
     ] {
         if raw.contains(&format!("{MARKER} {category}")) {
             return ProviderError::new(format!("invalid config document: {category}"));
@@ -476,11 +504,7 @@ fn position_of(raw: &str) -> Option<String> {
     }
 }
 
-fn write_atomic(
-    path: &Path,
-    bytes: &[u8],
-    expectation: &Expectation,
-) -> Result<(), ProviderError> {
+fn write_atomic(path: &Path, bytes: &[u8], expectation: &Expectation) -> Result<(), ProviderError> {
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -576,10 +600,15 @@ fn write_atomic(
     // Check again after writing/syncing, while cooperating writers stay locked.
     if let Expectation::Replace(expected) = expectation {
         let current = ConfigDocument::read(path);
-        if !current.as_ref().is_ok_and(|document| document.bytes() == expected.as_slice())
-            || fs::symlink_metadata(path).map_or(true, |metadata| metadata.file_type().is_symlink()) {
+        if !current
+            .as_ref()
+            .is_ok_and(|document| document.bytes() == expected.as_slice())
+            || fs::symlink_metadata(path).map_or(true, |metadata| metadata.file_type().is_symlink())
+        {
             let _ = fs::remove_file(&temporary);
-            return Err(ProviderError::new("config changed on disk while preparing the update"));
+            return Err(ProviderError::new(
+                "config changed on disk while preparing the update",
+            ));
         }
     }
     let published = match expectation {
@@ -595,7 +624,9 @@ fn write_atomic(
             path.display()
         )));
     }
-    if matches!(expectation, Expectation::Create) { let _ = fs::remove_file(&temporary); }
+    if matches!(expectation, Expectation::Create) {
+        let _ = fs::remove_file(&temporary);
+    }
     #[cfg(unix)]
     {
         if let Ok(directory) = File::open(&parent) {
@@ -612,9 +643,12 @@ fn lock_writer(parent: &Path, name: &std::ffi::OsStr) -> Result<File, ProviderEr
     filename.push(name);
     filename.push(".lock");
     let path = parent.join(filename);
-    if fs::symlink_metadata(&path).is_ok_and(|metadata|
-        metadata.file_type().is_symlink() || !metadata.is_file()) {
-        return Err(ProviderError::new("config lock must be a regular non-symlink file"));
+    if fs::symlink_metadata(&path)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
+    {
+        return Err(ProviderError::new(
+            "config lock must be a regular non-symlink file",
+        ));
     }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -623,12 +657,15 @@ fn lock_writer(parent: &Path, name: &std::ffi::OsStr) -> Result<File, ProviderEr
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(path).map_err(|_| ProviderError::new("config lock could not be opened"))?;
+    let file = options
+        .open(path)
+        .map_err(|_| ProviderError::new("config lock could not be opened"))?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(ProviderError::new("config lock is not a regular file"));
     }
-    fs2::FileExt::try_lock_exclusive(&file)
-        .map_err(|_| ProviderError::new("config is busy or filesystem locking is unavailable; retry the command"))?;
+    fs2::FileExt::try_lock_exclusive(&file).map_err(|_| {
+        ProviderError::new("config is busy or filesystem locking is unavailable; retry the command")
+    })?;
     Ok(file)
 }
 
@@ -1038,7 +1075,9 @@ mod tests {
         );
         assert_eq!(
             fs::read(&path).expect("readable").len(),
-            encode_config(ConfigFormat::Json, &settings).expect("encode").len()
+            encode_config(ConfigFormat::Json, &settings)
+                .expect("encode")
+                .len()
         );
     }
 

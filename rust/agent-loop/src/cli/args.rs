@@ -1,9 +1,9 @@
 //! Clap command definitions; execution lives in the parent CLI module.
 
-use std::path::PathBuf;
-use clap::{Args, Parser, Subcommand, ValueEnum};
 use super::default_config_path;
 use crate::providers::store::ConfigFormat;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -434,4 +434,3 @@ impl FormatArg {
         }
     }
 }
-
