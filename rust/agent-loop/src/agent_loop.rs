@@ -1,16 +1,17 @@
 use crate::config::AgentConfig;
 use crate::context_compactor::ContextCompactor;
 use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
-use crate::model::{Message, ModelClient, ModelFailure, ModelFailureKind, Role, Usage};
+use crate::model::{Message, ModelClient, ModelContext, ModelFailure, ModelFailureKind, Role, Usage};
+use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
 use crate::tool_loop::ToolLoop;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Outcome of admitting a background task.
 ///
@@ -58,6 +59,8 @@ pub struct AgentRuntime {
 
 struct RuntimeInner {
     config: AgentConfig,
+    network: OnceLock<Result<NetworkClient, NetworkError>>,
+    security: StrictSecurityMode,
     model: Arc<dyn ModelClient>,
     tools: ToolRegistry,
     tasks: TaskStore,
@@ -97,6 +100,8 @@ impl AgentRuntime {
         let tool_workers = config.max_tool_parallelism.max(1);
         Self {
             inner: Arc::new(RuntimeInner {
+                security: StrictSecurityMode::new(config.network.strict_security),
+                network: OnceLock::new(),
                 config,
                 model,
                 tools,
@@ -121,6 +126,18 @@ impl AgentRuntime {
 
     pub fn tasks(&self) -> &TaskStore {
         &self.inner.tasks
+    }
+
+    /// Lazily initialized once; malformed transport settings fail closed.
+    pub fn network(&self) -> Result<&NetworkClient, NetworkError> {
+        self.inner.network.get_or_init(|| {
+            NetworkClient::with_security_mode(self.inner.config.network.clone(), self.inner.security.clone())
+        }).as_ref().map_err(Clone::clone)
+    }
+
+    /// Host security-module hook, shared by all model/tool network adapters.
+    pub fn security_mode(&self) -> StrictSecurityMode {
+        self.inner.security.clone()
     }
 
     pub fn inbox(&self) -> &Inbox {
@@ -853,14 +870,25 @@ impl AgentLoop {
         let mut compacted_overflow = false;
         loop {
             if self.is_aborted() {
-                return Err(ModelFailure::new(ModelFailureKind::Transient, "aborted"));
+                return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
             }
-            match self.runtime.inner.model.complete(
+            let network = self.runtime.network().map_err(|error| {
+                ModelFailure::new(ModelFailureKind::Fatal, error.to_string())
+            })?;
+            let outcome = self.runtime.inner.model.complete_with_context(
                 &self.messages,
                 &schemas,
                 &self.runtime.inner.config,
-            ) {
-                Ok(reply) => return Ok(reply),
+                &ModelContext { network, cancellation: &self.cancellation },
+            );
+            if let Err(error) = &outcome {
+                *retries_total = retries_total.saturating_add(error.retries);
+            }
+            match outcome {
+                Ok(completion) => {
+                    *retries_total = retries_total.saturating_add(completion.retries);
+                    return Ok(completion.reply);
+                }
                 Err(error)
                     if error.kind == ModelFailureKind::ContextOverflow && !compacted_overflow =>
                 {
@@ -870,6 +898,7 @@ impl AgentLoop {
                 }
                 Err(error)
                     if error.kind != ModelFailureKind::Fatal
+                        && !self.runtime.inner.model.manages_network_retries()
                         && attempts < self.runtime.inner.config.max_retries =>
                 {
                     attempts += 1;
@@ -880,7 +909,14 @@ impl AgentLoop {
                         .config
                         .retry_backoff_millis
                         .saturating_mul(1_u64 << attempts.min(4));
-                    thread::sleep(Duration::from_millis(delay));
+                    let until = Instant::now().checked_add(Duration::from_millis(delay));
+                    while let Some(remaining) = until.map(|at| at.saturating_duration_since(Instant::now())) {
+                        if remaining.is_zero() { break; }
+                        if self.is_aborted() {
+                            return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
+                        }
+                        thread::sleep(remaining.min(Duration::from_millis(20)));
+                    }
                 }
                 Err(error) => return Err(error),
             }

@@ -5,11 +5,21 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rust_only:
+        description: Skip Android jobs for Rust-only changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   rust-test:
     name: Rust format, lint and test
     runs-on: ubuntu-latest
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -21,28 +31,44 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/agent-loop -> target
-      # The lockfile is generated here rather than committed, so a dependency bump cannot
-      # silently drift from what CI resolves.
-      - name: Generate lockfile
+      # Bootstrap only. Once the artifact has been checked in, every check uses
+      # the same dependency graph rather than silently resolving a new one.
+      - name: Bootstrap lockfile when absent
+        if: hashFiles('rust/agent-loop/Cargo.lock') == ''
         working-directory: rust/agent-loop
         run: cargo generate-lockfile
-      - name: Build
+      - name: Type check all targets
         working-directory: rust/agent-loop
-        run: cargo build --locked --all-targets
+        run: cargo check --locked --all-targets
       - name: Run unit tests
         working-directory: rust/agent-loop
         run: cargo test --locked --all-targets
+      - name: Run documentation tests
+        working-directory: rust/agent-loop
+        run: cargo test --locked --doc
       - name: Run demo
         working-directory: rust/agent-loop
         run: cargo run --locked --bin agent-loop-demo
       - name: Run clippy
         working-directory: rust/agent-loop
         run: cargo clippy --locked --all-targets -- -D warnings
-      # Formatting is reported but never hides build or test results above.
       - name: Check formatting
         working-directory: rust/agent-loop
-        continue-on-error: true
         run: cargo fmt --all -- --check
+      # The development Workspace intentionally has no Rust toolchain. Return
+      # deterministic formatter output without granting the workflow push access.
+      - name: Prepare formatted source artifact
+        if: always()
+        working-directory: rust/agent-loop
+        run: cargo fmt --all
+      - name: Upload formatted source
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-formatted-source
+          path: |
+            rust/agent-loop/src
+            rust/agent-loop/tests
       - name: Upload lockfile
         if: always()
         uses: actions/upload-artifact@v4
@@ -52,6 +78,7 @@ jobs:
           if-no-files-found: warn
 
   android-unit-test:
+    if: ${{ !inputs.rust_only }}
     name: Android unit + Compose UI tests (Robolectric)
     runs-on: ubuntu-latest
     steps:

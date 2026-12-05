@@ -1,9 +1,10 @@
 use crate::config::AgentConfig;
 use crate::model::{
-    FunctionCall, Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall,
-    Usage,
+    FunctionCall, Message, ModelClient, ModelCompletion, ModelContext, ModelFailure,
+    ModelFailureKind, Reply, Role, ToolCall, Usage,
 };
-use reqwest::blocking::Client;
+use crate::network::{Method, NetworkClient, NetworkError, NetworkErrorKind, NetworkRequest};
+use crate::tool::CancellationToken;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -11,8 +12,10 @@ pub struct OpenAiCompatibleClient {
     endpoint: String,
     api_key: Option<String>,
     model: Option<String>,
-    client: Client,
+    timeout: Duration,
+    module_id: String,
 }
+
 impl OpenAiCompatibleClient {
     pub fn new(
         base_url: &str,
@@ -20,78 +23,89 @@ impl OpenAiCompatibleClient {
         model: Option<String>,
         timeout: Duration,
     ) -> Result<Self, String> {
-        let base = base_url.trim_end_matches('/');
-        let endpoint = if base.ends_with("/chat/completions") {
-            base.to_string()
-        } else {
-            format!("{base}/chat/completions")
-        };
-        let client = Client::builder()
-            .connect_timeout(timeout.min(Duration::from_secs(20)))
-            .timeout(timeout)
-            .build()
-            .map_err(|error| format!("failed to configure HTTP client: {error}"))?;
-        Ok(Self {
-            endpoint,
-            api_key,
-            model,
-            client,
-        })
+        if timeout.is_zero() { return Err("model timeout must be nonzero".into()); }
+        let mut url = NetworkRequest::new(Method::POST, base_url)
+            .map_err(|e| e.to_string())?.url;
+        let base = url.path().trim_end_matches('/');
+        if !base.ends_with("/chat/completions") {
+            let path = format!("{base}/chat/completions");
+            url.set_path(&path);
+        }
+        Ok(Self { endpoint: url.into(), api_key, model, timeout, module_id: "model".into() })
+    }
+
+    /// Select a host-registered agent-class policy (including its own proxy).
+    pub fn with_module(mut self, module_id: impl Into<String>) -> Self {
+        self.module_id = module_id.into();
+        self
     }
 }
+
 impl ModelClient for OpenAiCompatibleClient {
-    fn complete(
+    fn manages_network_retries(&self) -> bool { true }
+
+    fn complete_with_context(
         &self,
         messages: &[Message],
         tools: &[Value],
         config: &AgentConfig,
-    ) -> Result<Reply, ModelFailure> {
+        context: &ModelContext<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        let module = context.network.agent_module(&self.module_id).map_err(model_network_failure)?;
         let model = self.model.as_deref().unwrap_or(&config.model);
         let mut body = json!({"model": model, "messages": messages, "stream": false});
         if !tools.is_empty() {
             body["tools"] = json!(tools);
             body["tool_choice"] = json!("auto");
         }
-        let mut request = self.client.post(&self.endpoint).json(&body);
+        let mut request = NetworkRequest::new(Method::POST, &self.endpoint)
+            .and_then(|request| request.json(&body)).map_err(model_network_failure)?;
+        request.timeout = Some(self.timeout);
         if let Some(key) = &self.api_key {
-            request = request.bearer_auth(key);
+            request = request.header("authorization", &format!("Bearer {key}"))
+                .map_err(model_network_failure)?;
         }
-        let response = request.send().map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("HTTP request failed: {error}"),
-            )
-        })?;
-        let status = response.status();
-        let text = response.text().map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("failed to read response body: {error}"),
-            )
-        })?;
-        if !status.is_success() {
-            let kind = if status.as_u16() == 401 || status.as_u16() == 403 || status.as_u16() == 404
-            {
-                ModelFailureKind::Fatal
-            } else if status.as_u16() == 429 {
-                ModelFailureKind::RateLimit
-            } else if looks_like_context_overflow(&text) {
+        // OpenAI-compatible does not imply server-side Idempotency-Key support.
+        // Do not opt into replaying POST after an ambiguous failure/HTTP error.
+        let response = module.execute(request, context.cancellation).map_err(model_network_failure)?;
+        let retries = response.attempts.saturating_sub(1);
+        let text = response.text().map_err(model_network_failure)?;
+        if !response.status.is_success() {
+            let kind = if looks_like_context_overflow(text) {
                 ModelFailureKind::ContextOverflow
+            } else if response.status.as_u16() == 429 {
+                ModelFailureKind::RateLimit
+            } else if response.status.is_client_error() {
+                ModelFailureKind::Fatal
             } else {
                 ModelFailureKind::Transient
             };
-            return Err(ModelFailure::new(
-                kind,
-                format!("HTTP {}: {}", status.as_u16(), abbreviate(&text, 500)),
-            ));
+            // Error bodies can echo input or credentials. Use them for local
+            // classification only, never copy them into model/inbox/log errors.
+            return Err(ModelFailure::new(kind, format!("model HTTP request returned {}", response.status.as_u16()))
+                .with_retries(retries));
         }
-        parse_reply(&text).map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("invalid model response: {error}"),
-            )
-        })
+        let reply = parse_reply(text).map_err(|_| {
+            ModelFailure::new(ModelFailureKind::Fatal, "invalid model response").with_retries(retries)
+        })?;
+        Ok(ModelCompletion { reply, retries })
     }
+
+    fn complete(&self, messages: &[Message], tools: &[Value], config: &AgentConfig) -> Result<Reply, ModelFailure> {
+        let network = NetworkClient::new(config.network.clone()).map_err(model_network_failure)?;
+        self.complete_with_context(messages, tools, config, &ModelContext {
+            network: &network, cancellation: &CancellationToken::default(),
+        }).map(|completion| completion.reply)
+    }
+}
+
+fn model_network_failure(error: NetworkError) -> ModelFailure {
+    let kind = match error.kind {
+        NetworkErrorKind::Connect | NetworkErrorKind::Timeout | NetworkErrorKind::Connection
+            | NetworkErrorKind::ResponseBody | NetworkErrorKind::Proxy => ModelFailureKind::Transient,
+        _ => ModelFailureKind::Fatal,
+    };
+    ModelFailure::new(kind, error.to_string()).with_retries(error.attempts.saturating_sub(1))
 }
 
 pub fn parse_reply(text: &str) -> Result<Reply, String> {
@@ -257,15 +271,6 @@ fn looks_like_context_overflow(text: &str) -> bool {
     text.contains("context_length")
         || text.contains("too many tokens")
         || text.contains("maximum context")
-}
-fn abbreviate(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let body: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{body}…")
-    } else {
-        body
-    }
 }
 
 #[cfg(test)]

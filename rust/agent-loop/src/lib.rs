@@ -17,6 +17,7 @@ pub mod config;
 pub mod context_compactor;
 pub mod inbox;
 pub mod model;
+pub mod network;
 pub mod openai;
 pub mod task;
 pub mod task_key;
@@ -30,8 +31,9 @@ pub use agent_loop::{
 pub use config::AgentConfig;
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
-    Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage,
+    Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage,
 };
+pub use network::{ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkRequest, NetworkResponse, StrictSecurityMode};
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};
 pub use tool::{

@@ -63,7 +63,13 @@ impl ToolLoop {
             let (sender, receiver) = mpsc::channel();
             let tokens: Vec<CancellationToken> = calls[base..end]
                 .iter()
-                .map(|_| context.cancellation.child())
+                .map(|_| {
+                    if context.config.tool_timeout_millis == 0 {
+                        context.cancellation.child()
+                    } else {
+                        context.cancellation.with_timeout(Duration::from_millis(context.config.tool_timeout_millis))
+                    }
+                })
                 .collect();
             let started: Vec<Instant> = (base..end).map(|_| Instant::now()).collect();
             for index in base..end {
@@ -160,7 +166,12 @@ impl ToolLoop {
             if tool.requires_approval() && !context.runtime.authorize(context, name, arguments) {
                 return ToolResult::err(call, format!("approval denied for tool {name}"));
             }
-            return match tool.execute(context, call) {
+            let mut foreground = context.clone();
+            if context.config.tool_timeout_millis != 0 {
+                foreground.cancellation = context.cancellation.with_timeout(
+                    Duration::from_millis(context.config.tool_timeout_millis));
+            }
+            return match tool.execute(&foreground, call) {
                 Ok(result) => result,
                 Err(error) => ToolResult::err(call, error),
             };

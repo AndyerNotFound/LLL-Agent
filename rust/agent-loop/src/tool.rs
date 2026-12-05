@@ -38,6 +38,11 @@ impl CancellationToken {
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
+    /// Remaining inherited deadline, used to bound blocking HTTP operations.
+    pub fn remaining_time(&self) -> Option<Duration> {
+        self.deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
     pub fn child(&self) -> Self {
         let mut parents = self.parents.clone();
         parents.push(self.cancelled.clone());
@@ -205,6 +210,14 @@ pub struct ToolContext {
     pub inbox: Inbox,
     pub runtime: crate::agent_loop::AgentRuntime,
     pub cancellation: CancellationToken,
+}
+
+impl ToolContext {
+    /// Bind a registered tool identity. Agent-class retry permissions cannot be
+    /// acquired through this tool entry point, even when a proxy is configured.
+    pub fn network(&self, module_id: &str) -> Result<crate::network::ModuleClient, crate::network::NetworkError> {
+        self.runtime.network()?.tool_module(module_id)
+    }
 }
 
 pub trait Tool: Send + Sync {

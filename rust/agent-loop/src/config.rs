@@ -6,7 +6,10 @@ pub struct AgentConfig {
     pub max_background_tasks: usize,
     pub background_worker_threads: usize,
     pub max_agent_depth: usize,
+    /// Legacy retry budget for custom, non-network-managed model adapters.
     pub max_retries: usize,
+    /// Shared transport settings; hosts may deserialize NetworkConfig from CLI settings.
+    pub network: crate::network::NetworkConfig,
     pub delivery_max_attempts: usize,
     /// Upper bound on queued in-flight status updates per linear task. Older updates are
     /// dropped first so the newest progress always survives.
@@ -29,6 +32,7 @@ impl Default for AgentConfig {
             background_worker_threads: 4,
             max_agent_depth: 3,
             max_retries: 3,
+            network: crate::network::NetworkConfig::default(),
             delivery_max_attempts: 3,
             task_status_queue_limit: 16,
             context_token_limit: 24_000,

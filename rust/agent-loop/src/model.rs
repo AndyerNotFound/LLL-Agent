@@ -133,6 +133,8 @@ pub enum ModelFailureKind {
 pub struct ModelFailure {
     pub kind: ModelFailureKind,
     pub detail: String,
+    /// Network-policy retries already spent by this logical call.
+    pub retries: usize,
 }
 
 impl ModelFailure {
@@ -140,11 +142,42 @@ impl ModelFailure {
         Self {
             kind,
             detail: detail.into(),
+            retries: 0,
         }
+    }
+
+    pub fn with_retries(mut self, retries: usize) -> Self {
+        self.retries = retries;
+        self
     }
 }
 
+/// Host-owned network and cancellation state for one model operation.
+pub struct ModelContext<'a> {
+    pub network: &'a crate::network::NetworkClient,
+    pub cancellation: &'a crate::tool::CancellationToken,
+}
+
+pub struct ModelCompletion {
+    pub reply: Reply,
+    pub retries: usize,
+}
+
 pub trait ModelClient: Send + Sync {
+    /// True for adapters which delegate retry/replay decisions to NetworkClient.
+    /// AgentLoop must not multiply their attempt budget with its legacy loop.
+    fn manages_network_retries(&self) -> bool { false }
+
+    fn complete_with_context(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &crate::config::AgentConfig,
+        _context: &ModelContext<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        self.complete(messages, tools, config).map(|reply| ModelCompletion { reply, retries: 0 })
+    }
+
     fn complete(
         &self,
         messages: &[Message],
