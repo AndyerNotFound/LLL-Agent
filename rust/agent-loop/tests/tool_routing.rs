@@ -300,47 +300,22 @@ fn background_subagent_is_a_poll_task() {
             .is_some_and(|task| task.is_done())),
         "sub-agent must finish"
     );
-    // The parent loop may collect the completion message during a later step, so count
-    // both places the single delivery can land.
-    let mut delivered = runtime.inbox().drain_messages_for("session", "parent");
+    // The parent loop already returned, so the single completion message must still be
+    // waiting in the inbox, untouched.
     assert!(
-        wait_until(|| {
-            delivered = runtime.inbox().drain_messages_for("session", "parent");
-            !delivered.is_empty()
-                || result
-                    .messages
-                    .iter()
-                    .any(|message| {
-                        message
-                            .content
-                            .as_deref()
-                            .unwrap_or_default()
-                            .contains("background task finished")
-                    })
-        }),
-        "the sub-agent result must be delivered exactly once; task={:?} pending_total={} pending_for_parent={:?} parent_messages={:?}",
-        runtime.tasks().get(&uid),
-        runtime.inbox().pending_message_count(),
-        runtime.inbox().pending_messages_for("session", "parent"),
-        result
-            .messages
-            .iter()
-            .map(|message| message.content.clone().unwrap_or_default())
-            .collect::<Vec<_>>()
+        wait_until(|| runtime.inbox().pending_message_count() > 0),
+        "the sub-agent result must be queued"
     );
-    let consumed = result.messages.iter().any(|message| {
-        message
-            .content
-            .as_deref()
-            .unwrap_or_default()
-            .contains("background task finished")
-    });
-    let consumed_count = if consumed { 1 } else { 0 };
     assert_eq!(
-        delivered.len() + consumed_count,
+        runtime.inbox().pending_message_count(),
         1,
-        "exactly one completion delivery"
+        "a sub-agent completion must be queued exactly once"
     );
+    let messages = runtime.inbox().drain_messages_for("session", "parent");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].content.contains("child answer"));
+    assert!(messages[0].content.contains(&uid));
+    assert!(runtime.inbox().drain_messages_for("session", "parent").is_empty());
 }
 
 #[test]
