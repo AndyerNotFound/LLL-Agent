@@ -76,7 +76,9 @@ impl ModelClient for OpenAiCompatibleClient {
     ) -> Result<ModelCompletion, ModelFailure> {
         let module = context
             .network
-            .ok_or_else(|| ModelFailure::new(ModelFailureKind::Fatal, "model network context is missing"))?
+            .ok_or_else(|| {
+                ModelFailure::new(ModelFailureKind::Fatal, "model network context is missing")
+            })?
             .agent_module(&self.module_id)
             .map_err(model_network_failure)?;
         let model = self.model.as_deref().unwrap_or(&config.model);
@@ -96,7 +98,8 @@ impl ModelClient for OpenAiCompatibleClient {
         }
         if self.server_idempotency {
             // This is a uniqueness token, not an authentication secret.
-            request = request.with_idempotency_key(&format!("lll-model-{:032x}", fastrand::u128(..)))
+            request = request
+                .with_idempotency_key(&format!("lll-model-{:032x}", fastrand::u128(..)))
                 .map_err(model_network_failure)?;
         }
         let response = module

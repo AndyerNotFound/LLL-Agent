@@ -31,7 +31,11 @@ impl ModelClient for ManagedModel {
         context: &ModelContext<'_>,
     ) -> Result<ModelCompletion, ModelFailure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        assert!(context.network.expect("managed model has networking").security_mode().is_enabled());
+        assert!(context
+            .network
+            .expect("managed model has networking")
+            .security_mode()
+            .is_enabled());
         assert!(!context.cancellation.is_cancelled());
         if self.succeed {
             Ok(ModelCompletion {
@@ -125,7 +129,10 @@ fn tool_context_cannot_acquire_an_agent_identity() {
 struct OfflineModel;
 impl ModelClient for OfflineModel {
     fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
-        Ok(Reply { message: Message::assistant("offline"), usage: Usage::default() })
+        Ok(Reply {
+            message: Message::assistant("offline"),
+            usage: Usage::default(),
+        })
     }
 }
 
@@ -133,11 +140,18 @@ impl ModelClient for OfflineModel {
 fn offline_adapters_do_not_initialize_or_depend_on_network_configuration() {
     let mut config = AgentConfig::default();
     config.network.default_proxy = lll_agent_loop::network::ProxyRoute::Proxy {
-        url: "deliberately-invalid".into(), username: None, password: None,
+        url: "deliberately-invalid".into(),
+        username: None,
+        password: None,
     };
     let runtime = AgentRuntime::new(config, Arc::new(OfflineModel), ToolRegistry::new());
-    let result = runtime.new_loop("session", "offline", 0, true).run(Some("hello"));
+    let result = runtime
+        .new_loop("session", "offline", 0, true)
+        .run(Some("hello"));
     assert_eq!(result.status, RunStatus::Completed);
     assert_eq!(result.output, "offline");
-    assert!(runtime.network().is_err(), "the bad settings were not silently repaired");
+    assert!(
+        runtime.network().is_err(),
+        "the bad settings were not silently repaired"
+    );
 }

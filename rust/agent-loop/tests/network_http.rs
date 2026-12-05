@@ -109,26 +109,22 @@ fn unknown_and_misclassified_modules_are_rejected() {
 
     let missing = client
         .module("missing")
-        .err()
-        .expect("an unregistered module id must be rejected");
+        .expect_err("an unregistered module id must be rejected");
     assert_eq!(missing.kind, NetworkErrorKind::UnknownModule);
     let missing_tool = client
         .tool_module("missing")
-        .err()
-        .expect("tool lookup of an unregistered module must be rejected");
+        .expect_err("tool lookup of an unregistered module must be rejected");
     assert_eq!(missing_tool.kind, NetworkErrorKind::UnknownModule);
 
     // An agent module must not be usable as a tool and vice versa: the caller class is
     // host-declared and cannot be promoted by the caller.
     let wrong_kind = client
         .tool_module("model")
-        .err()
-        .expect("the agent module must not be exposed as a tool");
+        .expect_err("the agent module must not be exposed as a tool");
     assert_eq!(wrong_kind.kind, NetworkErrorKind::Forbidden);
     let wrong_kind = client
         .agent_module("search")
-        .err()
-        .expect("the tool module must not be exposed as an agent");
+        .expect_err("the tool module must not be exposed as an agent");
     assert_eq!(wrong_kind.kind, NetworkErrorKind::Forbidden);
 
     assert_eq!(
@@ -332,8 +328,7 @@ fn dead_proxy_never_falls_back_to_a_direct_connection() {
 
     let error = module
         .execute(request(Method::GET, &direct.url("/fallback")), &token())
-        .err()
-        .expect("a dead proxy must fail the request instead of connecting directly");
+        .expect_err("a dead proxy must fail the request instead of connecting directly");
 
     assert!(
         matches!(
@@ -429,14 +424,16 @@ fn env_isolation_child_uses_only_the_direct_route() {
 #[test]
 fn strict_mode_blocks_untrusted_plaintext_without_connecting() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "untrusted"));
-    let config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
+    let config = NetworkConfig {
+        strict_security: true,
+        ..NetworkConfig::default()
+    };
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
 
     let error = module
         .execute(request(Method::GET, &server.url("/blocked")), &token())
-        .err()
-        .expect("strict mode must reject untrusted plaintext HTTP");
+        .expect_err("strict mode must reject untrusted plaintext HTTP");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
     assert_eq!(
         server.quiet(Duration::from_millis(250)),
@@ -448,7 +445,10 @@ fn strict_mode_blocks_untrusted_plaintext_without_connecting() {
 #[test]
 fn security_toggle_flips_an_existing_module_client() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "reachable"));
-    let config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
+    let config = NetworkConfig {
+        strict_security: true,
+        ..NetworkConfig::default()
+    };
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
     let security = client.security_mode();
@@ -456,8 +456,7 @@ fn security_toggle_flips_an_existing_module_client() {
 
     let error = module
         .execute(request(Method::GET, &url), &token())
-        .err()
-        .expect("strict mode is on at construction time");
+        .expect_err("strict mode is on at construction time");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
 
     // The toggle is observed before the next send, without rebuilding the client.
@@ -471,8 +470,7 @@ fn security_toggle_flips_an_existing_module_client() {
     security.set_enabled(true);
     let error = module
         .execute(request(Method::GET, &url), &token())
-        .err()
-        .expect("re-enabling strict mode must block again");
+        .expect_err("re-enabling strict mode must block again");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
     assert_eq!(
         server.quiet(Duration::from_millis(250)),
@@ -485,7 +483,10 @@ fn security_toggle_flips_an_existing_module_client() {
 fn trusted_host_and_cidr_authorize_literal_destinations_only() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "trusted"));
 
-    let mut by_host = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
+    let mut by_host = NetworkConfig {
+        strict_security: true,
+        ..NetworkConfig::default()
+    };
     by_host.trusted_http_hosts.push("127.0.0.1".to_string());
     let client = NetworkClient::new(by_host).expect("config must build");
     let module = client.agent_module("model").expect("model module");
@@ -494,7 +495,10 @@ fn trusted_host_and_cidr_authorize_literal_destinations_only() {
         .expect("an exactly trusted host is allowed over plaintext");
     assert_eq!(response.status, StatusCode::OK);
 
-    let mut by_cidr = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
+    let mut by_cidr = NetworkConfig {
+        strict_security: true,
+        ..NetworkConfig::default()
+    };
     by_cidr
         .trusted_http_cidrs
         .push("127.0.0.0/8".parse().expect("loopback CIDR"));
@@ -511,8 +515,7 @@ fn trusted_host_and_cidr_authorize_literal_destinations_only() {
             request(Method::GET, "http://localhost.invalid/not-trusted"),
             &token(),
         )
-        .err()
-        .expect("an untrusted hostname must be refused even when its CIDR would match");
+        .expect_err("an untrusted hostname must be refused even when its CIDR would match");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
 }
 
@@ -569,15 +572,17 @@ fn redirect_to_untrusted_destination_is_refused_before_connecting() {
     // `.invalid` must never be dialled: the hop is rejected by policy, not by DNS.
     let redirector =
         MockServer::spawn(|_, _| Reply::redirect(302, "http://untrusted.invalid/next"));
-    let mut config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
+    let mut config = NetworkConfig {
+        strict_security: true,
+        ..NetworkConfig::default()
+    };
     config.trusted_http_hosts.push("127.0.0.1".to_string());
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
 
     let error = module
         .execute(request(Method::GET, &redirector.url("/start")), &token())
-        .err()
-        .expect("a redirect hop is validated like a fresh request");
+        .expect_err("a redirect hop is validated like a fresh request");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
     assert_eq!(redirector.wait_for_hits(1, Duration::from_secs(2)), 1);
     assert_eq!(redirector.quiet(Duration::from_millis(200)), 1);
@@ -596,8 +601,7 @@ fn redirect_limits_and_bodies_are_enforced_per_hop() {
 
     let error = module
         .execute(request(Method::GET, &redirector.url("/start")), &token())
-        .err()
-        .expect("a disabled redirect must not be followed");
+        .expect_err("a disabled redirect must not be followed");
     assert_eq!(error.kind, NetworkErrorKind::Redirect);
     assert_eq!(target.quiet(Duration::from_millis(200)), 0);
 
@@ -615,8 +619,7 @@ fn redirect_limits_and_bodies_are_enforced_per_hop() {
         .expect("idempotency key");
     let error = module
         .execute(post, &token())
-        .err()
-        .expect("a cross-origin redirect must not replay a body");
+        .expect_err("a cross-origin redirect must not replay a body");
     assert_eq!(error.kind, NetworkErrorKind::Forbidden);
     assert_eq!(
         body_target.quiet(Duration::from_millis(200)),
@@ -633,8 +636,7 @@ fn redirect_limits_and_bodies_are_enforced_per_hop() {
         .expect("json body");
     let error = module
         .execute(post, &token())
-        .err()
-        .expect("a 307 must not replay an unsafe request without a key");
+        .expect_err("a 307 must not replay an unsafe request without a key");
     assert_eq!(error.kind, NetworkErrorKind::Redirect);
     assert_eq!(plain_target.quiet(Duration::from_millis(200)), 0);
 
@@ -676,8 +678,7 @@ fn response_body_limit_applies_to_declared_and_chunked_lengths() {
 
     let error = module
         .execute(request(Method::GET, &declared.url("/huge")), &token())
-        .err()
-        .expect("a declared length above the limit must be rejected");
+        .expect_err("a declared length above the limit must be rejected");
     assert_eq!(error.kind, NetworkErrorKind::ResponseTooLarge);
     assert_eq!(declared.wait_for_hits(1, Duration::from_secs(2)), 1);
 
@@ -693,8 +694,7 @@ fn response_body_limit_applies_to_declared_and_chunked_lengths() {
 
     let error = module
         .execute(request(Method::GET, &chunked.url("/chunked")), &token())
-        .err()
-        .expect("a chunked body above the limit must be rejected");
+        .expect_err("a chunked body above the limit must be rejected");
     assert_eq!(error.kind, NetworkErrorKind::ResponseTooLarge);
 
     // A chunked body inside the limit is buffered completely.
@@ -721,8 +721,7 @@ fn cancelled_and_expired_deadlines_stop_before_sending() {
     cancelled.cancel();
     let error = module
         .execute(request(Method::GET, &server.url("/cancelled")), &cancelled)
-        .err()
-        .expect("a cancelled token must stop the request");
+        .expect_err("a cancelled token must stop the request");
     assert_eq!(error.kind, NetworkErrorKind::Cancelled);
     assert_eq!(
         error.attempts, 0,
@@ -732,8 +731,7 @@ fn cancelled_and_expired_deadlines_stop_before_sending() {
     let expired = CancellationToken::default().with_timeout(Duration::ZERO);
     let error = module
         .execute(request(Method::GET, &server.url("/expired")), &expired)
-        .err()
-        .expect("an exhausted deadline must stop the request");
+        .expect_err("an exhausted deadline must stop the request");
     assert_eq!(error.kind, NetworkErrorKind::DeadlineExceeded);
 
     assert_eq!(
@@ -764,8 +762,7 @@ fn cancellation_interrupts_retry_backoff() {
     let started = Instant::now();
     let error = module
         .execute(request(Method::GET, &server.url("/busy")), &cancellation)
-        .err()
-        .expect("cancellation during backoff must stop the retry loop");
+        .expect_err("cancellation during backoff must stop the retry loop");
     let elapsed = started.elapsed();
     canceller.join().expect("canceller thread must join");
 

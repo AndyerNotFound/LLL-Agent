@@ -196,11 +196,9 @@ mod tests {
     /// `io::Error::Other` layers as hyper/tower add them.
     fn nested_rustls_error() -> std::io::Error {
         std::io::Error::other(std::io::Error::other(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
-                ),
-            ),
-        )
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        )))
     }
 
     #[test]
@@ -222,12 +220,16 @@ mod tests {
 
     #[test]
     fn nested_timeout_is_still_detected() {
-        let timeout = std::io::Error::other(std::io::Error::new(std::io::ErrorKind::TimedOut, "response body timed out"),
-        );
+        let timeout = std::io::Error::other(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "response body timed out",
+        ));
         assert_eq!(body_error(&timeout).kind, NetworkErrorKind::Timeout);
 
-        let truncated = std::io::Error::other(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "body truncated"),
-        );
+        let truncated = std::io::Error::other(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "body truncated",
+        ));
         let evidence = cause_evidence(&truncated);
         assert!(evidence.transient);
         assert!(!evidence.timeout);
