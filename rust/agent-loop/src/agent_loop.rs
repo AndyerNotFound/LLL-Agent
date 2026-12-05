@@ -4,7 +4,7 @@ pub use self::turn::RunStreamEvent;
 
 use crate::config::AgentConfig;
 use crate::feedback::Feedback;
-use crate::inbox::{Inbox, TaskSnapshot};
+use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
 use crate::model::{Message, ModelClient, Role, Usage};
 use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
 use crate::optimization::{GoalReport, GoalState, Optimizer};
