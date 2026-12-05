@@ -1,0 +1,49 @@
+#[derive(Clone, Debug)]
+pub struct AgentConfig {
+    pub max_steps: usize,
+    pub max_tool_parallelism: usize,
+    pub max_subagent_parallelism: usize,
+    pub max_background_tasks: usize,
+    pub background_worker_threads: usize,
+    pub max_agent_depth: usize,
+    pub max_retries: usize,
+    pub delivery_max_attempts: usize,
+    /// Upper bound on queued in-flight status updates per linear task. Older updates are
+    /// dropped first so the newest progress always survives.
+    pub task_status_queue_limit: usize,
+    pub context_token_limit: usize,
+    pub keep_recent_messages: usize,
+    pub tool_timeout_millis: u64,
+    pub subagent_timeout_millis: u64,
+    pub model: String,
+    pub retry_backoff_millis: u64,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            max_steps: 12,
+            max_tool_parallelism: 4,
+            max_subagent_parallelism: 2,
+            max_background_tasks: 64,
+            background_worker_threads: 4,
+            max_agent_depth: 3,
+            max_retries: 3,
+            delivery_max_attempts: 3,
+            task_status_queue_limit: 16,
+            context_token_limit: 24_000,
+            keep_recent_messages: 8,
+            tool_timeout_millis: 60_000,
+            subagent_timeout_millis: 300_000,
+            model: "demo-model".into(),
+            retry_backoff_millis: 200,
+        }
+    }
+}
+
+impl AgentConfig {
+    pub fn estimated_tokens(&self, text: &str) -> usize {
+        // A conservative, dependency-free estimate; hosts may compact their own histories.
+        text.chars().count().saturating_add(3) / 4
+    }
+}

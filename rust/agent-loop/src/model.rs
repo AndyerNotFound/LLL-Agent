@@ -1,0 +1,97 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role { System, User, Assistant, Tool }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Message {
+    pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Message {
+    pub fn system(content: impl Into<String>) -> Self { Self::plain(Role::System, content) }
+    pub fn user(content: impl Into<String>) -> Self { Self::plain(Role::User, content) }
+    pub fn assistant(content: impl Into<String>) -> Self { Self::plain(Role::Assistant, content) }
+    pub fn assistant_calls(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Self { role: Role::Assistant, content, tool_calls, tool_call_id: None, name: None }
+    }
+    pub fn tool(call_id: impl Into<String>, name: impl Into<String>, content: impl Into<String>) -> Self {
+        Self { role: Role::Tool, content: Some(content.into()), tool_calls: Vec::new(), tool_call_id: Some(call_id.into()), name: Some(name.into()) }
+    }
+    fn plain(role: Role, content: impl Into<String>) -> Self {
+        Self { role, content: Some(content.into()), tool_calls: Vec::new(), tool_call_id: None, name: None }
+    }
+}
+
+fn default_tool_kind() -> String { "function".into() }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type", default = "default_tool_kind")]
+    pub kind: String,
+    pub function: FunctionCall,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FunctionCall {
+    pub name: String,
+    /// OpenAI-compatible APIs encode function arguments as a JSON string.
+    pub arguments: String,
+}
+
+impl ToolCall {
+    pub fn parsed_arguments(&self) -> Result<Value, String> {
+        let raw = self.function.arguments.trim();
+        if raw.is_empty() {
+            return Ok(Value::Object(serde_json::Map::new()));
+        }
+        serde_json::from_str(raw).map_err(|e| format!("invalid JSON arguments: {e}"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Usage {
+    pub prompt_tokens: usize,
+    pub completion_tokens: usize,
+}
+
+impl Usage {
+    pub fn total(self) -> usize { self.prompt_tokens.saturating_add(self.completion_tokens) }
+    pub fn plus(self, other: Self) -> Self {
+        Self { prompt_tokens: self.prompt_tokens.saturating_add(other.prompt_tokens), completion_tokens: self.completion_tokens.saturating_add(other.completion_tokens) }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Reply {
+    pub message: Message,
+    pub usage: Usage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelFailureKind { Transient, RateLimit, Fatal, ContextOverflow }
+
+#[derive(Clone, Debug)]
+pub struct ModelFailure {
+    pub kind: ModelFailureKind,
+    pub detail: String,
+}
+
+impl ModelFailure {
+    pub fn new(kind: ModelFailureKind, detail: impl Into<String>) -> Self { Self { kind, detail: detail.into() } }
+}
+
+pub trait ModelClient: Send + Sync {
+    fn complete(&self, messages: &[Message], tools: &[Value], config: &crate::config::AgentConfig) -> Result<Reply, ModelFailure>;
+}

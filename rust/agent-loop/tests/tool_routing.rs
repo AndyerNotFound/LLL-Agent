@@ -1,0 +1,471 @@
+//! Integration coverage for the tool-call routing contract.
+//!
+//! These tests pin the three delivery shapes described in the module docs:
+//! foreground results return inline, poll tasks expose a pull snapshot, and linear tasks
+//! push progress updates. Both background shapes deliver exactly one ordinary message on
+//! completion.
+
+use lll_agent_loop::inbox::TaskStatusUpdate;
+use lll_agent_loop::model::{FunctionCall, Message, ModelClient, ModelFailure, Reply, ToolCall};
+use lll_agent_loop::task::{TaskKind, TaskMode, TaskState};
+use lll_agent_loop::tool::{CancellationToken, ToolContext, ToolRegistry};
+use lll_agent_loop::tool_loop::ToolLoop;
+use lll_agent_loop::tools::{BackgroundTaskTool, EchoTool, QueryTaskTool, SubAgentTool};
+use lll_agent_loop::{AgentConfig, AgentRuntime, RunStatus};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Model that answers from a rule instead of a fixed script.
+///
+/// The background sub-agent runs on its own thread and shares this client, so a positional
+/// script would race. Rules keyed on the conversation content stay deterministic.
+struct RuleModel {
+    seen_parent_dispatch: Mutex<bool>,
+}
+
+impl RuleModel {
+    fn new() -> Self {
+        Self {
+            seen_parent_dispatch: Mutex::new(false),
+        }
+    }
+}
+
+impl ModelClient for RuleModel {
+    fn complete(
+        &self,
+        messages: &[Message],
+        _tools: &[Value],
+        _config: &AgentConfig,
+    ) -> Result<Reply, ModelFailure> {
+        let delegated = messages.iter().any(|message| {
+            message
+                .content
+                .as_deref()
+                .unwrap_or_default()
+                .contains("delegated sub-agent")
+        });
+        if delegated {
+            return Ok(Reply {
+                message: Message::assistant("child answer"),
+                usage: Default::default(),
+            });
+        }
+        let mut dispatched = self
+            .seen_parent_dispatch
+            .lock()
+            .map_err(|_| ModelFailure::new(lll_agent_loop::ModelFailureKind::Fatal, "poisoned"))?;
+        if !*dispatched {
+            *dispatched = true;
+            return Ok(Reply {
+                message: Message::assistant_calls(
+                    Some("delegating".into()),
+                    vec![call(
+                        "c1",
+                        "dispatch_sub_agent",
+                        json!({"prompt": "say something", "name": "helper", "foreground": false}),
+                    )],
+                ),
+                usage: Default::default(),
+            });
+        }
+        Ok(Reply {
+            message: Message::assistant("parent done"),
+            usage: Default::default(),
+        })
+    }
+}
+
+fn call(id: &str, name: &str, args: Value) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: name.into(),
+            arguments: serde_json::to_string(&args).unwrap(),
+        },
+    }
+}
+
+fn registry() -> ToolRegistry {
+    let tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    tools.register(BackgroundTaskTool);
+    tools.register(QueryTaskTool);
+    tools.register(SubAgentTool);
+    tools
+}
+
+fn context_for(runtime: &AgentRuntime) -> ToolContext {
+    ToolContext {
+        session_id: "session".into(),
+        agent_id: "parent".into(),
+        depth: 0,
+        foreground: true,
+        config: runtime.config().clone(),
+        tasks: runtime.tasks().clone(),
+        inbox: runtime.inbox().clone(),
+        runtime: runtime.clone(),
+        cancellation: CancellationToken::default(),
+    }
+}
+
+fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if predicate() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn runtime_with_rule_model() -> AgentRuntime {
+    AgentRuntime::new(AgentConfig::default(), Arc::new(RuleModel::new()), registry())
+}
+
+#[test]
+fn foreground_tool_returns_inline_and_leaves_no_task_or_message() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let result = ToolLoop::execute_one(&context, &call("c1", "echo", json!({"text": "inline"})));
+
+    assert!(!result.error);
+    assert!(result.content.contains("inline"));
+    assert!(result.task_uid.is_none());
+    assert!(runtime.tasks().is_empty());
+    assert_eq!(runtime.inbox().pending_message_count(), 0);
+    assert_eq!(runtime.inbox().pending_status_count(), 0);
+}
+
+#[test]
+fn poll_dispatch_returns_a_uid_and_keeps_a_replaceable_snapshot() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let result = ToolLoop::execute_one(
+        &context,
+        &call(
+            "c1",
+            "run_in_background",
+            json!({"label": "polled", "millis": 40, "mode": "poll"}),
+        ),
+    );
+
+    let uid = result
+        .task_uid
+        .clone()
+        .expect("background dispatch must return a task uid");
+    assert!(result.content.contains(&uid));
+
+    assert!(
+        wait_until(|| runtime
+            .tasks()
+            .get(&uid)
+            .is_some_and(|task| task.is_done())),
+        "poll task must reach a terminal state"
+    );
+
+    let task = runtime.tasks().get(&uid).unwrap();
+    assert_eq!(task.mode, TaskMode::Poll);
+    assert_eq!(task.kind, TaskKind::Background);
+    assert!(
+        wait_until(|| runtime.inbox().pending_message_count() > 0),
+        "completion must be queued as an ordinary message"
+    );
+    let snapshot = runtime
+        .inbox()
+        .latest_for(&uid, "session", "parent")
+        .expect("poll tasks keep a pull snapshot");
+    assert_eq!(snapshot.state, TaskState::Completed);
+    assert_eq!(
+        runtime.inbox().drain_messages_for("session", "parent").len(),
+        1,
+        "completion is exactly one ordinary message"
+    );
+    assert_eq!(runtime.inbox().pending_status_count(), 0);
+}
+
+#[test]
+fn linear_dispatch_pushes_progress_and_never_keeps_a_snapshot() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let result = ToolLoop::execute_one(
+        &context,
+        &call(
+            "c1",
+            "run_in_background",
+            json!({"label": "linear", "millis": 60_000, "mode": "linear"}),
+        ),
+    );
+    let uid = result.task_uid.clone().expect("task uid");
+
+    assert!(
+        wait_until(|| runtime.inbox().pending_status_for(&uid, "session", "parent") > 0),
+        "linear tasks must push in-flight progress"
+    );
+    assert!(
+        runtime.inbox().latest(&uid).is_none(),
+        "linear tasks must not expose a pull snapshot while running"
+    );
+    assert_eq!(
+        runtime.inbox().pending_message_count(),
+        0,
+        "in-flight progress must not be queued as an ordinary message"
+    );
+
+    runtime
+        .cancel_task("session", "parent", &uid, "test finished observing")
+        .expect("cancel must succeed for the owning parent");
+
+    assert!(
+        wait_until(|| runtime.inbox().pending_message_count() > 0),
+        "cancellation must be queued as an ordinary message"
+    );
+    assert_eq!(
+        runtime.inbox().pending_status_count(),
+        0,
+        "terminal state supersedes queued progress"
+    );
+    let messages = runtime.inbox().drain_messages_for("session", "parent");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].content.contains("cancelled"));
+}
+
+#[test]
+fn identical_background_calls_collapse_into_one_task() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let args = json!({"label": "same", "millis": 800, "mode": "poll"});
+
+    let first = ToolLoop::execute_one(&context, &call("c1", "run_in_background", args.clone()));
+    let second = ToolLoop::execute_one(&context, &call("c2", "run_in_background", args));
+
+    assert_eq!(first.task_uid, second.task_uid);
+    assert!(
+        second.content.contains("already dispatched"),
+        "a reused dispatch must say so: {}",
+        second.content
+    );
+    assert_eq!(runtime.tasks().of_session("session").len(), 1);
+
+    let uid = first.task_uid.expect("task uid");
+    runtime
+        .cancel_task("session", "parent", &uid, "test finished")
+        .expect("cancel must succeed");
+}
+
+#[test]
+fn different_background_arguments_create_distinct_tasks() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+
+    let first = ToolLoop::execute_one(
+        &context,
+        &call("c1", "run_in_background", json!({"label": "a", "millis": 30})),
+    );
+    let second = ToolLoop::execute_one(
+        &context,
+        &call("c2", "run_in_background", json!({"label": "b", "millis": 30})),
+    );
+
+    assert_ne!(first.task_uid, second.task_uid);
+    assert_eq!(runtime.tasks().of_session("session").len(), 2);
+}
+
+#[test]
+fn background_subagent_is_a_poll_task() {
+    let runtime = runtime_with_rule_model();
+    let mut parent = runtime.new_loop("session", "parent", 0, true);
+
+    let result = parent.run(Some("delegate this"));
+    assert_eq!(result.status, RunStatus::Completed);
+
+    let tasks = runtime.tasks().of_session("session");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].kind, TaskKind::SubAgent);
+    assert_eq!(
+        tasks[0].mode,
+        TaskMode::Poll,
+        "sub-agents are poll tasks by definition"
+    );
+
+    let uid = tasks[0].uid.clone();
+    assert!(
+        wait_until(|| runtime
+            .tasks()
+            .get(&uid)
+            .is_some_and(|task| task.is_done())),
+        "sub-agent must finish"
+    );
+    // The parent loop may collect the completion message during a later step, so count
+    // both places the single delivery can land.
+    let mut delivered = runtime.inbox().drain_messages_for("session", "parent");
+    assert!(
+        wait_until(|| {
+            delivered = runtime.inbox().drain_messages_for("session", "parent");
+            !delivered.is_empty()
+                || result
+                    .messages
+                    .iter()
+                    .any(|message| {
+                        message
+                            .content
+                            .as_deref()
+                            .unwrap_or_default()
+                            .contains("background task finished")
+                    })
+        }),
+        "the sub-agent result must be delivered exactly once"
+    );
+    let consumed = result.messages.iter().any(|message| {
+        message
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .contains("background task finished")
+    });
+    let consumed_count = if consumed { 1 } else { 0 };
+    assert_eq!(
+        delivered.len() + consumed_count,
+        1,
+        "exactly one completion delivery"
+    );
+}
+
+#[test]
+fn query_task_returns_poll_snapshot_without_consuming_it() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let record = runtime.tasks().create(
+        TaskKind::Background,
+        TaskMode::Poll,
+        "session",
+        "parent",
+        "job",
+    );
+    runtime
+        .inbox()
+        .publish_snapshot(lll_agent_loop::TaskSnapshot {
+            uid: record.uid.clone(),
+            session_id: "session".into(),
+            parent_agent_id: "parent".into(),
+            kind: TaskKind::Background,
+            mode: TaskMode::Poll,
+            state: TaskState::Running,
+            revision: 7,
+            result: "partial".into(),
+            error: None,
+            label: "job".into(),
+        });
+
+    let first = ToolLoop::execute_one(&context, &call("q1", "query_task", json!({"task_uid": record.uid})));
+    assert!(first.content.contains("Snapshot revision: 7"));
+    assert!(first.content.contains("Snapshot status: running"));
+
+    let second = ToolLoop::execute_one(&context, &call("q2", "query_task", json!({"task_uid": record.uid})));
+    assert!(
+        second.content.contains("Snapshot revision: 7"),
+        "poll snapshots must be readable repeatedly"
+    );
+}
+
+#[test]
+fn query_task_returns_and_consumes_linear_progress() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let record = runtime.tasks().create(
+        TaskKind::Background,
+        TaskMode::Linear,
+        "session",
+        "parent",
+        "job",
+    );
+    for revision in 1..=2u64 {
+        runtime.inbox().publish_status(
+            TaskStatusUpdate {
+                uid: record.uid.clone(),
+                session_id: "session".into(),
+                agent_id: "parent".into(),
+                state: TaskState::Running,
+                revision,
+                note: Some(format!("step {revision}")),
+                result: String::new(),
+                error: None,
+            },
+            16,
+        );
+    }
+
+    let first = ToolLoop::execute_one(
+        &context,
+        &call("q1", "query_task", json!({"task_uid": record.uid})),
+    );
+    assert!(first.content.contains("Progress updates returned: 2"));
+    assert!(first.content.contains("step 2"));
+    assert_eq!(runtime.inbox().pending_status_count(), 0);
+
+    let second = ToolLoop::execute_one(
+        &context,
+        &call("q2", "query_task", json!({"task_uid": record.uid})),
+    );
+    assert!(second.content.contains("Progress updates returned: 0"));
+}
+
+#[test]
+fn query_task_rejects_tasks_of_another_parent_agent() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let record = runtime.tasks().create(
+        TaskKind::Background,
+        TaskMode::Poll,
+        "session",
+        "someone-else",
+        "job",
+    );
+
+    let result = ToolLoop::execute_one(
+        &context,
+        &call("q1", "query_task", json!({"task_uid": record.uid})),
+    );
+    assert!(result.error);
+    assert!(result.content.contains("not accessible"));
+}
+
+#[test]
+fn cancelling_a_task_emits_one_cancelled_message() {
+    let runtime = runtime_with_rule_model();
+    let context = context_for(&runtime);
+    let result = ToolLoop::execute_one(
+        &context,
+        &call(
+            "c1",
+            "run_in_background",
+            json!({"label": "long", "millis": 5_000, "mode": "linear"}),
+        ),
+    );
+    let uid = result.task_uid.clone().expect("task uid");
+    assert!(wait_until(|| runtime
+        .tasks()
+        .get(&uid)
+        .is_some_and(|task| task.state == TaskState::Running)));
+
+    runtime
+        .cancel_task("session", "parent", &uid, "user cancelled")
+        .expect("cancel must succeed for the owning parent");
+
+    let task = runtime.tasks().get(&uid).unwrap();
+    assert_eq!(task.state, TaskState::Cancelled);
+    assert!(
+        wait_until(|| runtime.inbox().pending_message_count() > 0),
+        "cancellation must be queued as an ordinary message"
+    );
+    let messages = runtime.inbox().drain_messages_for("session", "parent");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].content.contains("cancelled"));
+    assert!(runtime
+        .cancel_task("other-session", "parent", &uid, "no")
+        .is_err());
+}

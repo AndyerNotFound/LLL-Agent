@@ -1,0 +1,38 @@
+//! Rust Agent Loop core. Model clients and tools are traits so hosts can supply platform adapters.
+//!
+//! Routing model:
+//!
+//! * `Foreground` tools run inside the current step and their output is returned directly
+//!   as that step's tool result. Nothing is queued in the inbox.
+//! * `BackgroundPoll` tools return a task UID immediately and keep one replaceable
+//!   snapshot that the parent pulls with `query_task`.
+//! * `BackgroundLinear` tools return a task UID immediately and push every in-flight
+//!   state change to the parent's status feed.
+//!
+//! Both background shapes deliver their terminal result as one ordinary inbox message,
+//! so a finished task is indistinguishable from any other queued message.
+
+pub mod agent_loop;
+pub mod config;
+pub mod context_compactor;
+pub mod inbox;
+pub mod model;
+pub mod openai;
+pub mod task;
+pub mod task_key;
+pub mod tool;
+pub mod tool_loop;
+pub mod tools;
+
+pub use agent_loop::{
+    AgentLoop, AgentRuntime, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
+};
+pub use config::AgentConfig;
+pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
+pub use model::{Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage};
+pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
+pub use task_key::{idempotency_key, idempotency_key_for_call};
+pub use tool::{
+    ApprovalHandler, CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolRegistry,
+    ToolResult, ToolSchema,
+};

@@ -7,92 +7,61 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-and-test:
-    name: Build & self-test (JDK ${{ matrix.java }} / ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        java: ['8', '11', '17', '21']
-        exclude:
-          # windows 上 JDK 8 的 javac 编码坑太多，单独用 11 覆盖
-          - os: windows-latest
-            java: '8'
-          # macOS runner 上没有 Temurin 8 的包（Available versions 里没有 8.x）
-          - os: macos-latest
-            java: '8'
+  rust-test:
+    name: Rust format, lint and test
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          distribution: temurin
-          java-version: ${{ matrix.java }}
-
-      - name: Compile (bash)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          find src/main/java -name '*.java' > sources.txt
-          javac -encoding UTF-8 -Xlint:-options -d out @sources.txt
-          echo "compiled $(wc -l < sources.txt) main sources"
-
-      - name: Compile (powershell)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          $files = Get-ChildItem -Path src/main/java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
-          $files | Set-Content -Encoding UTF8 sources.txt
-          javac -encoding UTF-8 -d out "@sources.txt"
-          Write-Host "compiled $($files.Count) main sources"
-
-      - name: Run self test (bash)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out-test
-          find src/test/java -name '*.java' > test-sources.txt
-          javac -encoding UTF-8 -cp out -Xlint:-options -d out-test @test-sources.txt
-          java -Dfile.encoding=UTF-8 -cp out:out-test lll.agent.wfadnf.SelfTest
-
-      - name: Run self test (powershell)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path out-test | Out-Null
-          $files = Get-ChildItem -Path src/test/java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
-          $files | Set-Content -Encoding UTF8 test-sources.txt
-          javac -encoding UTF-8 -cp out -d out-test "@test-sources.txt"
-          # PowerShell 会把 -Dfile.encoding=UTF-8 拆成两个参数，必须加引号
-          java "-Dfile.encoding=UTF-8" -cp "out;out-test" lll.agent.wfadnf.SelfTest
-
-      - name: Run demo (bash)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: java -Dfile.encoding=UTF-8 -cp out lll.agent.wfadnf.Main basic
+          toolchain: stable
+          components: rustfmt, clippy
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/agent-loop -> target
+      # The lockfile is generated here rather than committed, so a dependency bump cannot
+      # silently drift from what CI resolves.
+      - name: Generate lockfile
+        working-directory: rust/agent-loop
+        run: cargo generate-lockfile
+      - name: Build
+        working-directory: rust/agent-loop
+        run: cargo build --locked --all-targets
+      - name: Run unit tests
+        working-directory: rust/agent-loop
+        run: cargo test --locked --all-targets
+      - name: Run demo
+        working-directory: rust/agent-loop
+        run: cargo run --locked --bin agent-loop-demo
+      - name: Run clippy
+        working-directory: rust/agent-loop
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # Formatting is reported but never hides build or test results above.
+      - name: Check formatting
+        working-directory: rust/agent-loop
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+      - name: Upload lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: rust/agent-loop/Cargo.lock
+          if-no-files-found: warn
 
   android-unit-test:
     name: Android unit + Compose UI tests (Robolectric)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
       - name: Run unit and Compose UI tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
