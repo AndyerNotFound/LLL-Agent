@@ -1,0 +1,30 @@
+name: Format (temporary)
+
+# Temporary helper: produces rustfmt output as an artifact so the workspace copy can be
+# formatted without a local Rust toolchain. Removed once the tree is formatted.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  format:
+    name: Apply rustfmt and upload sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: Format
+        working-directory: rust/agent-loop
+        run: cargo fmt --all
+      - name: Upload formatted sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: formatted-sources
+          path: |
+            rust/agent-loop/src
+            rust/agent-loop/tests
+          if-no-files-found: error
