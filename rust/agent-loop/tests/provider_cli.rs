@@ -409,7 +409,7 @@ fn show_and_list_redact_every_credential() {
             },
             "proxy": {
                 "mode": "proxy",
-                "url": "socks5h://user:pass@proxy.invalid:1080",
+                "url": "socks5h://proxy.invalid:1080",
                 "username": "proxy-user",
                 "password": "proxy-password"
             },

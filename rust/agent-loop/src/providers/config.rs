@@ -466,6 +466,26 @@ mod tests {
     }
 
     #[test]
+    fn proxy_credentials_belong_in_fields_not_the_url() {
+        let mut cfg = settings();
+        cfg.providers[0].proxy = Some(ProxyRoute::Proxy {
+            url: "socks5h://proxy.invalid:1080".into(),
+            username: Some("user".into()),
+            password: Some("secret".into()),
+        });
+        cfg.validate().expect("separate credential fields are accepted");
+        cfg.providers[0].proxy = Some(ProxyRoute::Proxy {
+            url: "socks5h://user:secret@proxy.invalid:1080".into(),
+            username: None,
+            password: None,
+        });
+        assert!(
+            cfg.validate().is_err(),
+            "credentials embedded in a proxy URL must be rejected"
+        );
+    }
+
+    #[test]
     fn references_and_reserved_headers_fail_closed() {
         let mut cfg = settings();
         cfg.routes.get_mut("default").unwrap().candidates[0]
