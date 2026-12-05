@@ -318,7 +318,15 @@ fn background_subagent_is_a_poll_task() {
                             .contains("background task finished")
                     })
         }),
-        "the sub-agent result must be delivered exactly once"
+        "the sub-agent result must be delivered exactly once; task={:?} pending_total={} pending_for_parent={:?} parent_messages={:?}",
+        runtime.tasks().get(&uid),
+        runtime.inbox().pending_message_count(),
+        runtime.inbox().pending_messages_for("session", "parent"),
+        result
+            .messages
+            .iter()
+            .map(|message| message.content.clone().unwrap_or_default())
+            .collect::<Vec<_>>()
     );
     let consumed = result.messages.iter().any(|message| {
         message

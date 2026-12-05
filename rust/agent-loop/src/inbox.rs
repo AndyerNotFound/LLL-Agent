@@ -321,6 +321,27 @@ impl Inbox {
             .count()
     }
 
+    /// Non-consuming view of the ordinary messages waiting for one parent agent.
+    ///
+    /// Hosts use this to render a pending badge without stealing the delivery from the
+    /// agent loop.
+    pub fn pending_messages_for(
+        &self,
+        session_id: &str,
+        parent_agent_id: &str,
+    ) -> Vec<InboxMessage> {
+        self.inner
+            .lock()
+            .expect("inbox poisoned")
+            .terminal
+            .iter()
+            .filter(|message| {
+                message.session_id == session_id && message.agent_id == parent_agent_id
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Drop every trace of a task. Used when a task record is reclaimed.
     pub fn forget(&self, uid: &str) {
         let mut state = self.inner.lock().expect("inbox poisoned");
