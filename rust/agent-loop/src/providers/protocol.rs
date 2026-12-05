@@ -239,7 +239,9 @@ pub(crate) fn body_model(model: &str) -> Result<&str, ModelFailure> {
         return Err(invalid("model id is empty or too long"));
     }
     if model.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(invalid("model id contains whitespace or control characters"));
+        return Err(invalid(
+            "model id contains whitespace or control characters",
+        ));
     }
     Ok(model)
 }

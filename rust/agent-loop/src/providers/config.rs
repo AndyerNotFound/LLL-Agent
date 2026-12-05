@@ -473,7 +473,8 @@ mod tests {
             username: Some("user".into()),
             password: Some("secret".into()),
         });
-        cfg.validate().expect("separate credential fields are accepted");
+        cfg.validate()
+            .expect("separate credential fields are accepted");
         cfg.providers[0].proxy = Some(ProxyRoute::Proxy {
             url: "socks5h://user:secret@proxy.invalid:1080".into(),
             username: None,
