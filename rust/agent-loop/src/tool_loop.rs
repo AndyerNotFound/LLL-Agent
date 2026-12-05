@@ -1,9 +1,24 @@
+use crate::inbox::ToolBlocked;
 use crate::model::ToolCall;
 use crate::task_key;
 use crate::tool::{CancellationToken, ToolContext, ToolExecutionMode, ToolResult};
 use std::cell::Cell;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// Result text for a call that was skipped before it started.
+///
+/// The original call ID is kept, so a skipped call still answers its assistant tool call
+/// exactly once and in call order. The reasons stay distinguishable so a host can tell a
+/// feedback preemption apart from a cancellation or an expired inherited deadline.
+///
+/// The expired wording keeps the "timed out" / "cancellation requested" phrasing of the
+/// batch-level timeout. A worker that starts after its inherited deadline and a batch timer
+/// that fires at that same deadline race each other, and both paths must read as a timeout.
+const SKIPPED_INTERRUPT: &str = "tool call skipped before execution: feedback interrupt pending";
+const SKIPPED_EXPIRED: &str =
+    "tool timed out before execution; cancellation requested: inherited deadline expired";
+const SKIPPED_CANCELLED: &str = "tool batch cancelled";
 
 thread_local! { static ON_TOOL_WORKER: Cell<bool> = const { Cell::new(false) }; }
 
@@ -25,6 +40,12 @@ impl Drop for ToolWorkerGuard {
 /// Foreground calls run here and their output goes straight back as the tool result of
 /// the current step. Background calls only reserve a task and return its UID; the work
 /// runs on the background pool and reports through the inbox.
+///
+/// Feedback preemption is admission-based. A call that has not been admitted yet is skipped
+/// once an interrupt is queued, while a call that already holds an admission guard keeps
+/// running: feedback alone never cancels work that has started. Every skip still produces a
+/// result carrying the original call ID, so each tool call is answered exactly once and in
+/// order.
 pub struct ToolLoop;
 impl ToolLoop {
     pub fn execute_batch(context: &ToolContext, calls: &[ToolCall]) -> Vec<ToolResult> {
@@ -38,13 +59,9 @@ impl ToolLoop {
             return calls
                 .iter()
                 .map(|call| {
-                    if context.cancellation.is_cancelled() {
-                        ToolResult::err(call, "tool batch cancelled")
-                    } else {
-                        let mut nested = context.clone();
-                        nested.cancellation = context.cancellation.child();
-                        Self::execute_one(&nested, call)
-                    }
+                    let mut nested = context.clone();
+                    nested.cancellation = context.cancellation.child();
+                    Self::execute_one(&nested, call)
                 })
                 .collect();
         }
@@ -52,33 +69,30 @@ impl ToolLoop {
         let mut ordered: Vec<Option<ToolResult>> = vec![None; calls.len()];
         let width = context.config.max_tool_parallelism.max(1);
         for base in (0..calls.len()).step_by(width) {
-            if context.cancellation.is_cancelled() {
+            // Safe boundary: no call of this chunk is admitted yet, so an interrupt that is
+            // already queued skips the remainder instead of starting new side effects. Calls
+            // of an earlier chunk are untouched here: they hold their admission guard and are
+            // left to finish or to hit their own deadline.
+            if let Some(reason) = Self::blocked(context) {
                 for index in base..calls.len() {
-                    ordered[index] = Some(ToolResult::err(&calls[index], "tool batch cancelled"));
+                    ordered[index] = Some(Self::skipped(&calls[index], reason));
                 }
                 break;
             }
             let end = (base + width).min(calls.len());
             let pool = context.runtime.tool_pool();
             let (sender, receiver) = mpsc::channel();
-            let tokens: Vec<CancellationToken> = calls[base..end]
-                .iter()
-                .map(|_| {
-                    if context.config.tool_timeout_millis == 0 {
-                        context.cancellation.child()
-                    } else {
-                        context
-                            .cancellation
-                            .with_timeout(Duration::from_millis(context.config.tool_timeout_millis))
-                    }
-                })
-                .collect();
-            let started: Vec<Instant> = (base..end).map(|_| Instant::now()).collect();
+            let timeout = context.config.tool_timeout_millis;
+            let chunk = if timeout == 0 {
+                context.cancellation.child()
+            } else {
+                context.cancellation.with_timeout(Duration::from_millis(timeout))
+            };
             for index in base..end {
                 let call = calls[index].clone();
                 let tx = sender.clone();
                 let mut ctx = context.clone();
-                ctx.cancellation = tokens[index - base].clone();
+                ctx.cancellation = chunk.child();
                 pool.execute(move || {
                     let _guard = ToolWorkerGuard::enter();
                     let result = Self::execute_one(&ctx, &call);
@@ -88,50 +102,30 @@ impl ToolLoop {
             drop(sender);
             let mut remaining = end - base;
             while remaining > 0 {
-                let received = if context.config.tool_timeout_millis == 0 {
-                    receiver.recv().ok()
-                } else {
-                    let nearest = (base..end)
-                        .filter(|index| ordered[*index].is_none())
-                        .map(|index| {
-                            started[index - base]
-                                + Duration::from_millis(context.config.tool_timeout_millis)
-                        })
-                        .min()
-                        .unwrap_or_else(Instant::now);
-                    receiver
-                        .recv_timeout(nearest.saturating_duration_since(Instant::now()))
-                        .ok()
+                let received = match chunk.remaining_time() {
+                    Some(remaining) => receiver.recv_timeout(remaining),
+                    None => receiver.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
                 };
                 match received {
-                    Some((index, result)) if ordered[index].is_none() => {
+                    Ok((index, result)) => {
                         ordered[index] = Some(result);
                         remaining -= 1;
                     }
-                    Some(_) => {}
-                    None => {
-                        if context.config.tool_timeout_millis == 0 {
-                            break;
-                        }
-                        let now = Instant::now();
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        chunk.cancel();
+                        let error = if context.cancellation.is_timed_out() {
+                            "tool timed out at the inherited deadline; cancellation requested".into()
+                        } else {
+                            format!("tool timed out after {timeout}ms; cancellation requested")
+                        };
                         for index in base..end {
-                            if ordered[index].is_none()
-                                && now
-                                    >= started[index - base]
-                                        + Duration::from_millis(context.config.tool_timeout_millis)
-                            {
-                                tokens[index - base].cancel();
-                                ordered[index] = Some(ToolResult::err(
-                                    &calls[index],
-                                    format!(
-                                        "tool timed out after {}ms; cancellation requested",
-                                        context.config.tool_timeout_millis
-                                    ),
-                                ));
-                                remaining -= 1;
+                            if ordered[index].is_none() {
+                                ordered[index] = Some(ToolResult::err(&calls[index], error.clone()));
                             }
                         }
+                        break;
                     }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         }
@@ -145,6 +139,9 @@ impl ToolLoop {
     }
 
     pub fn execute_one(context: &ToolContext, call: &ToolCall) -> ToolResult {
+        if let Some(reason) = Self::blocked(context) {
+            return Self::skipped(call, reason);
+        }
         let arguments = match call.parsed_arguments() {
             Ok(value) => value,
             Err(error) => return ToolResult::err(call, error),
@@ -174,6 +171,16 @@ impl ToolLoop {
                     .cancellation
                     .with_timeout(Duration::from_millis(context.config.tool_timeout_millis));
             }
+            // Recheck the deadline and queue after approval. Hold the guard through `execute`
+            // so a timed-out tool is still tracked until its body exits.
+            let _admission = match foreground.inbox.admit_tool(
+                &foreground.session_id,
+                &foreground.agent_id,
+                &foreground.cancellation,
+            ) {
+                Ok(admission) => admission,
+                Err(reason) => return Self::skipped(call, reason),
+            };
             return match tool.execute(&foreground, call) {
                 Ok(result) => result,
                 Err(error) => ToolResult::err(call, error),
@@ -196,6 +203,19 @@ impl ToolLoop {
             format!("{}:{}", call.function.name, call.id),
         )
         .with_idempotency_key(idempotency_key);
+        // Admission covers dispatch only. Once the task is accepted it owns its own handle
+        // and keeps running on the background pool, so the guard is released right after
+        // `dispatch_task` returns and a later interrupt cannot retroactively cancel it. The
+        // approval callback inside the work closure runs later, on the worker, so no host
+        // callback happens while the mailbox lock is held.
+        let admission = match context.inbox.admit_tool(
+            &context.session_id,
+            &context.agent_id,
+            &context.cancellation,
+        ) {
+            Ok(admission) => admission,
+            Err(reason) => return Self::skipped(call, reason),
+        };
         let dispatch = match context.runtime.dispatch_task(
             context.session_id.clone(),
             context.agent_id.clone(),
@@ -219,6 +239,7 @@ impl ToolLoop {
             Ok(dispatch) => dispatch,
             Err(error) => return ToolResult::err(call, error),
         };
+        drop(admission);
         let mode_text = mode.as_str();
         let content = if dispatch.reused {
             format!(
@@ -233,6 +254,18 @@ impl ToolLoop {
         };
         ToolResult::background(call, dispatch.uid, content)
     }
+
+    fn blocked(context: &ToolContext) -> Option<ToolBlocked> {
+        context.inbox.tool_blocked(&context.session_id, &context.agent_id, &context.cancellation)
+    }
+
+    fn skipped(call: &ToolCall, reason: ToolBlocked) -> ToolResult {
+        ToolResult::err(call, match reason {
+            ToolBlocked::TimedOut => SKIPPED_EXPIRED,
+            ToolBlocked::Cancelled => SKIPPED_CANCELLED,
+            ToolBlocked::Interrupt => SKIPPED_INTERRUPT,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -241,7 +274,8 @@ mod tests {
     use crate::agent_loop::AgentRuntime;
     use crate::config::AgentConfig;
     use crate::model::{FunctionCall, Message, ModelClient, ModelFailure, ModelFailureKind, Reply};
-    use crate::tool::{Tool, ToolRegistry, ToolSchema};
+    use crate::tool::{ApprovalHandler, Tool, ToolApproval, ToolRegistry, ToolSchema};
+    use crate::{Inbox, TaskStore};
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -311,6 +345,9 @@ mod tests {
                 description: "echo after a delay".into(),
                 parameters: json!({"type":"object","properties":{"text":{"type":"string"},"millis":{"type":"integer"}}}),
             }
+        }
+        fn requires_approval(&self) -> bool {
+            true
         }
         fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
             self.executions.fetch_add(1, Ordering::AcqRel);
@@ -412,6 +449,38 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert!(results[0].error);
         assert!(results[0].content.contains("cancelled"));
+        assert_eq!(executions.load(Ordering::Acquire), 0);
+    }
+
+    struct CancelDuringApproval(CancellationToken);
+
+    impl ApprovalHandler for CancelDuringApproval {
+        fn approve(&self, _: &ToolApproval) -> bool {
+            self.0.cancel();
+            true
+        }
+    }
+
+    #[test]
+    fn rechecks_cancellation_at_admission_after_approval() {
+        let tools = ToolRegistry::new();
+        let echo = DelayedEcho::new();
+        let executions = echo.executions.clone();
+        tools.register(echo);
+        let token = CancellationToken::default();
+        let runtime = AgentRuntime::with_components(
+            AgentConfig::default(),
+            Arc::new(NoModel),
+            tools,
+            TaskStore::new(),
+            Inbox::new(),
+            Arc::new(CancelDuringApproval(token.clone())),
+        );
+        let mut context = context(&runtime);
+        context.cancellation = token;
+
+        let result = ToolLoop::execute_one(&context, &call("a", "delayed_echo", json!({})));
+        assert!(result.error && result.content.contains("cancelled"));
         assert_eq!(executions.load(Ordering::Acquire), 0);
     }
 

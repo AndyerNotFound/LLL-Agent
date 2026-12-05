@@ -11,20 +11,18 @@ fn is_feedback_summary(message: &Message) -> bool {
 pub struct ContextCompactor;
 impl ContextCompactor {
     pub fn estimate_tokens(messages: &[Message]) -> usize {
-        messages
-            .iter()
-            .map(|message| {
-                4 + estimate_text(message.content.as_deref().unwrap_or_default())
-                    + message
-                        .tool_calls
-                        .iter()
-                        .map(|call| {
-                            estimate_text(&call.function.name)
-                                + estimate_text(&call.function.arguments)
-                        })
-                        .sum::<usize>()
-            })
-            .sum()
+        messages.iter().map(Self::message_tokens).sum()
+    }
+
+    pub(crate) fn message_tokens(message: &Message) -> usize {
+        4 + estimate_text(message.content.as_deref().unwrap_or_default())
+            + message
+                .tool_calls
+                .iter()
+                .map(|call| {
+                    estimate_text(&call.function.name) + estimate_text(&call.function.arguments)
+                })
+                .sum::<usize>()
     }
 
     pub fn compact(messages: &[Message], config: &AgentConfig) -> Vec<Message> {

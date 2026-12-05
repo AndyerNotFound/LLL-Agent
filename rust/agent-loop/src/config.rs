@@ -1,6 +1,10 @@
 #[derive(Clone, Debug)]
 pub struct AgentConfig {
     pub max_steps: usize,
+    /// Maximum model restarts due to feedback interruption per run, separate from `max_steps`.
+    /// Once exhausted, the run returns `MaxSteps` and leaves interrupted feedback queued.
+    /// A value of zero ends the run on its first interruption.
+    pub max_feedback_interrupts: usize,
     pub max_tool_parallelism: usize,
     pub max_subagent_parallelism: usize,
     pub max_background_tasks: usize,
@@ -26,6 +30,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             max_steps: 12,
+            max_feedback_interrupts: 8,
             max_tool_parallelism: 4,
             max_subagent_parallelism: 2,
             max_background_tasks: 64,

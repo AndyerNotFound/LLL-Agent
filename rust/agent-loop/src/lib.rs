@@ -12,8 +12,8 @@
 //! Both background shapes deliver their terminal result as one ordinary inbox message,
 //! so a finished task is indistinguishable from any other queued message.
 //!
-//! [`feedback`] lets the host schedule and release external observations through a virtual
-//! clock. Released observations join the addressed loop at its next model step.
+//! [`feedback`] lets the host schedule external observations or release them through
+//! custom rules. The addressed loop receives them through the priority inbox.
 
 pub mod agent_loop;
 pub mod config;
@@ -30,10 +30,13 @@ pub mod tool_loop;
 pub mod tools;
 
 pub use agent_loop::{
-    AgentLoop, AgentRuntime, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
+    AgentLoop, AgentRuntime, RunResult, RunStatus, RunStreamEvent, TaskDispatch, TaskHandle, TaskSpec,
 };
 pub use config::AgentConfig;
-pub use feedback::{Feedback, FeedbackError, FeedbackEvent, FeedbackId, FeedbackSpec, VirtualTick};
+pub use feedback::{
+    Feedback, FeedbackAction, FeedbackDelivery, FeedbackError, FeedbackEvent, FeedbackId,
+    FeedbackSignal, FeedbackSpec, VirtualTick,
+};
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
     Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply,

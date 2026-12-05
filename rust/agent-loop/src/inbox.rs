@@ -1,4 +1,10 @@
+mod feedback;
+
+pub(crate) use self::feedback::{AttemptBlocked, AttemptVerdict, FeedbackRun, PriorityInbox, RunningTool, ToolBlocked};
+
+use crate::feedback::{FeedbackEvent, FeedbackId};
 use crate::task::{TaskKind, TaskMode, TaskRecord, TaskState};
+use crate::tool::CancellationToken;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -73,8 +79,9 @@ pub struct InboxMessage {
     pub content: String,
 }
 
-/// Parent-owned mailbox with three distinct channels:
+/// Parent-owned mailbox with separate feedback and background task channels:
 ///
+/// * `priority` — released observations, reserved before ordinary model inputs.
 /// * `latest` — replaceable snapshot per task UID (`Poll` tasks).
 /// * `status` — ordered push feed of in-flight updates (`Linear` tasks).
 /// * `terminal` — ordinary messages, queued exactly once per task UID.
@@ -84,6 +91,7 @@ pub struct InboxMessage {
 #[derive(Clone, Default)]
 pub struct Inbox {
     inner: Arc<Mutex<InboxState>>,
+    pub(crate) priority: PriorityInbox,
 }
 
 #[derive(Default)]
@@ -99,6 +107,39 @@ struct InboxState {
 impl Inbox {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Inspect released feedback awaiting consumption by this address, in delivery order.
+    pub fn pending_feedback_for(&self, session_id: &str, agent_id: &str) -> Vec<FeedbackEvent> {
+        self.priority.pending(session_id, agent_id)
+    }
+
+    /// Discard a released observation when no model request is reserving this address.
+    /// This lets the host recover from an observation larger than the configured budget.
+    pub fn discard_feedback_for(&self, session_id: &str, agent_id: &str, id: FeedbackId) -> bool {
+        self.priority.discard(session_id, agent_id, id)
+    }
+
+    pub(crate) fn tool_blocked(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        cancellation: &CancellationToken,
+    ) -> Option<ToolBlocked> {
+        self.priority.tool_blocked(session_id, agent_id, cancellation)
+    }
+
+    pub(crate) fn admit_tool(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<RunningTool, ToolBlocked> {
+        self.priority.admit_tool(session_id, agent_id, cancellation)
+    }
+
+    pub(crate) fn start_feedback_run(&self, session_id: &str, agent_id: &str) -> Option<FeedbackRun> {
+        self.priority.start_run(session_id, agent_id)
     }
 
     /// Overwrite the pull snapshot for a task. Stale revisions are ignored so an

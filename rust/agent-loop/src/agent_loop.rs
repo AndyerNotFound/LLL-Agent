@@ -1,20 +1,19 @@
+mod turn;
+
+pub use self::turn::RunStreamEvent;
+
 use crate::config::AgentConfig;
-use crate::context_compactor::ContextCompactor;
-use crate::feedback::{Feedback, FeedbackEvent};
+use crate::feedback::Feedback;
 use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
-use crate::model::{
-    Message, ModelClient, ModelContext, ModelFailure, ModelFailureKind, Role, Usage,
-};
+use crate::model::{Message, ModelClient, Role, Usage};
 use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
-use crate::tool_loop::ToolLoop;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Outcome of admitting a background task.
 ///
@@ -102,6 +101,7 @@ impl AgentRuntime {
     ) -> Self {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
+        let feedback = Feedback::with_priority(inbox.priority.clone());
         Self {
             inner: Arc::new(RuntimeInner {
                 security: StrictSecurityMode::new(config.network.strict_security),
@@ -111,7 +111,7 @@ impl AgentRuntime {
                 tools,
                 tasks,
                 inbox,
-                feedback: Feedback::new(),
+                feedback,
                 approval,
                 child_seq: AtomicU64::new(1),
                 active_background: Arc::new(AtomicUsize::new(0)),
@@ -664,8 +664,6 @@ pub struct RunResult {
     pub messages: Vec<Message>,
 }
 
-type DeltaSink<'a> = dyn FnMut(&str) -> std::io::Result<()> + 'a;
-
 pub struct AgentLoop {
     runtime: AgentRuntime,
     session_id: String,
@@ -673,6 +671,10 @@ pub struct AgentLoop {
     depth: usize,
     foreground: bool,
     messages: Vec<Message>,
+    pending: VecDeque<Message>,
+    has_system_prompt: bool,
+    observed_tokens: usize,
+    turn_id: u64,
     cancellation: CancellationToken,
 }
 
@@ -709,6 +711,10 @@ impl AgentLoop {
             depth,
             foreground,
             messages: Vec::new(),
+            pending: VecDeque::new(),
+            has_system_prompt: false,
+            observed_tokens: 0,
+            turn_id: 0,
             cancellation,
         }
     }
@@ -716,6 +722,7 @@ impl AgentLoop {
     pub fn set_system_prompt(&mut self, prompt: impl Into<String>) {
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
+        self.has_system_prompt = true;
     }
 
     pub fn messages(&self) -> &[Message] {
@@ -740,281 +747,6 @@ impl AgentLoop {
 
     pub fn is_aborted(&self) -> bool {
         self.cancellation.is_cancelled()
-    }
-
-    pub fn run(&mut self, user_input: Option<&str>) -> RunResult {
-        self.run_inner(user_input, None)
-    }
-
-    /// Deliver foreground model text as it becomes available. The assistant
-    /// message and tool calls are committed only after the model turn succeeds.
-    pub fn run_with_deltas(
-        &mut self,
-        user_input: Option<&str>,
-        on_delta: &mut dyn FnMut(&str) -> std::io::Result<()>,
-    ) -> RunResult {
-        let on_delta = self.foreground.then_some(on_delta);
-        self.run_inner(user_input, on_delta)
-    }
-
-    fn run_inner(
-        &mut self,
-        user_input: Option<&str>,
-        mut on_delta: Option<&mut DeltaSink<'_>>,
-    ) -> RunResult {
-        if let Some(input) = user_input.filter(|text| !text.is_empty()) {
-            self.messages.push(Message::user(input));
-        }
-        let mut total_usage = Usage::default();
-        let mut retries_total = 0;
-        let mut last_text = String::new();
-        for step in 1..=self.runtime.inner.config.max_steps {
-            if self.is_aborted() {
-                return self.result(
-                    RunStatus::Aborted,
-                    String::new(),
-                    Some("aborted".into()),
-                    step - 1,
-                    retries_total,
-                    total_usage,
-                );
-            }
-            self.collect_task_traffic();
-            self.messages.extend(
-                self.runtime
-                    .feedback()
-                    .drain_for(&self.session_id, &self.agent_id)
-                    .into_iter()
-                    .map(FeedbackEvent::into_message),
-            );
-            let reply = match self.call_model(&mut retries_total, &mut on_delta) {
-                Ok(reply) => reply,
-                Err(_) if self.is_aborted() => {
-                    let reason = if self.cancellation.is_timed_out() {
-                        "timed out"
-                    } else {
-                        "aborted"
-                    };
-                    return self.result(
-                        RunStatus::Aborted,
-                        String::new(),
-                        Some(reason.into()),
-                        step - 1,
-                        retries_total,
-                        total_usage,
-                    );
-                }
-                Err(error) => {
-                    return self.result(
-                        RunStatus::Error,
-                        String::new(),
-                        Some(error.detail),
-                        step,
-                        retries_total,
-                        total_usage,
-                    );
-                }
-            };
-            if self.is_aborted() {
-                let reason = if self.cancellation.is_timed_out() {
-                    "timed out"
-                } else {
-                    "aborted"
-                };
-                return self.result(
-                    RunStatus::Aborted,
-                    String::new(),
-                    Some(reason.into()),
-                    step - 1,
-                    retries_total,
-                    total_usage,
-                );
-            }
-            total_usage = total_usage.plus(reply.usage);
-            let assistant = reply.message;
-            last_text = assistant.content.clone().unwrap_or_default();
-            let calls = assistant.tool_calls.clone();
-            self.messages.push(assistant);
-            if calls.is_empty() {
-                return self.result(
-                    RunStatus::Completed,
-                    last_text,
-                    None,
-                    step,
-                    retries_total,
-                    total_usage,
-                );
-            }
-            let context = ToolContext {
-                session_id: self.session_id.clone(),
-                agent_id: self.agent_id.clone(),
-                depth: self.depth,
-                foreground: self.foreground,
-                config: self.runtime.inner.config.clone(),
-                tasks: self.runtime.inner.tasks.clone(),
-                inbox: self.runtime.inner.inbox.clone(),
-                runtime: self.runtime.clone(),
-                cancellation: self.cancellation.child(),
-            };
-            let results = ToolLoop::execute_batch(&context, &calls);
-            for result in results {
-                let content = result.render();
-                self.messages
-                    .push(Message::tool(result.call_id, result.name, content));
-            }
-            let has_active_foreground =
-                self.runtime.active_background_count() > 0 && self.foreground;
-            if ContextCompactor::estimate_tokens(&self.messages)
-                > self.runtime.inner.config.context_token_limit
-                && !has_active_foreground
-            {
-                self.messages =
-                    ContextCompactor::compact(&self.messages, &self.runtime.inner.config);
-            }
-        }
-        self.result(
-            RunStatus::MaxSteps,
-            last_text,
-            None,
-            self.runtime.inner.config.max_steps,
-            retries_total,
-            total_usage,
-        )
-    }
-
-    /// Pull everything the inbox holds for this agent at a step boundary.
-    ///
-    /// Linear progress arrives as an ordered status feed and is injected ahead of
-    /// ordinary messages, so the model sees movement before it sees completion.
-    fn collect_task_traffic(&mut self) {
-        for update in self
-            .runtime
-            .inner
-            .inbox
-            .drain_status_for(&self.session_id, &self.agent_id)
-        {
-            self.messages
-                .push(Message::system(render_status_update(&update)));
-        }
-        for item in self
-            .runtime
-            .inner
-            .inbox
-            .drain_messages_for(&self.session_id, &self.agent_id)
-        {
-            self.messages.push(Message::system(item.content));
-        }
-    }
-
-    fn call_model(
-        &mut self,
-        retries_total: &mut usize,
-        on_delta: &mut Option<&mut DeltaSink<'_>>,
-    ) -> Result<crate::model::Reply, ModelFailure> {
-        let schemas = self.runtime.inner.tools.wire_schemas();
-        let mut attempts = 0;
-        let mut compacted_overflow = false;
-        loop {
-            if self.is_aborted() {
-                return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
-            }
-            let network = if self.runtime.inner.model.manages_network_retries() {
-                Some(self.runtime.network().map_err(|error| {
-                    ModelFailure::new(ModelFailureKind::Fatal, error.to_string())
-                })?)
-            } else {
-                None
-            };
-            let model = &self.runtime.inner.model;
-            let config = &self.runtime.inner.config;
-            let context = ModelContext {
-                network,
-                cancellation: &self.cancellation,
-            };
-            let mut emitted_text = false;
-            let outcome = if let Some(sink) = on_delta.as_deref_mut() {
-                model.complete_with_deltas(
-                    &self.messages,
-                    &schemas,
-                    config,
-                    &context,
-                    &mut |delta| {
-                        emitted_text |= !delta.is_empty();
-                        sink(delta)
-                    },
-                )
-            } else {
-                model.complete_with_context(&self.messages, &schemas, config, &context)
-            };
-            if let Err(error) = &outcome {
-                *retries_total = retries_total.saturating_add(error.retries);
-            }
-            match outcome {
-                Ok(completion) => {
-                    *retries_total = retries_total.saturating_add(completion.retries);
-                    return Ok(completion.reply);
-                }
-                Err(error)
-                    if error.kind == ModelFailureKind::ContextOverflow
-                        && !compacted_overflow
-                        && !emitted_text =>
-                {
-                    compacted_overflow = true;
-                    self.messages =
-                        ContextCompactor::compact(&self.messages, &self.runtime.inner.config);
-                }
-                Err(error)
-                    if error.kind != ModelFailureKind::Fatal
-                        && !emitted_text
-                        && !self.runtime.inner.model.manages_network_retries()
-                        && attempts < self.runtime.inner.config.max_retries =>
-                {
-                    attempts += 1;
-                    *retries_total += 1;
-                    let delay = self
-                        .runtime
-                        .inner
-                        .config
-                        .retry_backoff_millis
-                        .saturating_mul(1_u64 << attempts.min(4));
-                    let until = Instant::now().checked_add(Duration::from_millis(delay));
-                    while let Some(remaining) =
-                        until.map(|at| at.saturating_duration_since(Instant::now()))
-                    {
-                        if remaining.is_zero() {
-                            break;
-                        }
-                        if self.is_aborted() {
-                            return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
-                        }
-                        thread::sleep(remaining.min(Duration::from_millis(20)));
-                    }
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    fn result(
-        &self,
-        status: RunStatus,
-        output: String,
-        error: Option<String>,
-        steps: usize,
-        retries: usize,
-        usage: Usage,
-    ) -> RunResult {
-        RunResult {
-            status,
-            session_id: self.session_id.clone(),
-            agent_id: self.agent_id.clone(),
-            output,
-            error,
-            steps,
-            retries,
-            usage,
-            messages: self.messages.clone(),
-        }
     }
 }
 
@@ -1044,10 +776,11 @@ fn render_status_update(update: &TaskStatusUpdate) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Reply;
+    use crate::model::{ModelFailure, Reply};
     use crate::tool::ToolRegistry;
     use serde_json::Value;
     use std::sync::Mutex;
+    use std::thread;
 
     /// Captures the prompt it was given, then answers without tool calls.
     struct RecordingModel {

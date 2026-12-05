@@ -1,10 +1,11 @@
 //! Host-controlled observations on a virtual clock.
 //!
 //! The clock starts at zero and advances only when the host calls [`Feedback::advance_to`].
-//! The host inspects due events with [`Feedback::ready_for`] and selects which ones to release.
-//! A running [`AgentLoop`](crate::AgentLoop) appends released events to its history at the next
-//! model step boundary. The host starts a new run if the loop is idle.
-//! Each released record is appended once. Later steps can still read it as conversation history.
+//! The host can release due events manually or register rules that release events in response
+//! to [`FeedbackSignal`]s. Both modes use the addressed loop's priority inbox. An interrupt also
+//! cancels the current, uncommitted model attempt and prevents new tool admissions until it is
+//! delivered. An accepted reply commits each observation once to the conversation. The host
+//! starts a new run if the loop is idle.
 //!
 //! ```
 //! use lll_agent_loop::{Feedback, FeedbackSpec};
@@ -22,6 +23,11 @@
 //! # Ok::<(), lll_agent_loop::FeedbackError>(())
 //! ```
 
+mod trigger;
+
+pub use self::trigger::{FeedbackAction, FeedbackSignal};
+use self::trigger::FeedbackRules;
+use crate::inbox::PriorityInbox;
 use crate::model::{Message, Role};
 use serde::Serialize;
 use serde_json::Value;
@@ -34,6 +40,19 @@ pub type VirtualTick = u64;
 
 /// Admission order within one feedback queue. IDs start at one and are never reused.
 pub type FeedbackId = u64;
+
+/// How a released observation interacts with active work. Both modes take priority over
+/// pending ordinary messages. Interrupts precede queued observations within the inbox. Within
+/// each mode, events are ordered by due tick and then ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FeedbackDelivery {
+    /// Cooperatively cancel an active model attempt and start again at a safe boundary.
+    Interrupt,
+    /// Take effect at the next model step without cancelling active work. If the run
+    /// finishes before the next step, the event stays queued until a host starts a run.
+    #[default]
+    Inbox,
+}
 
 /// An observation's address, origin, optional causal reference, and host-supplied data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -119,26 +138,25 @@ impl std::error::Error for FeedbackError {}
 #[derive(Clone, Default)]
 pub struct Feedback {
     inner: Arc<Mutex<FeedbackState>>,
+    priority: PriorityInbox,
+    rules: FeedbackRules,
 }
+
+type PendingEvents = BTreeMap<(VirtualTick, FeedbackId), FeedbackEvent>;
 
 #[derive(Default)]
 struct FeedbackState {
     now: VirtualTick,
-    last_id: FeedbackId,
-    sessions: HashMap<String, HashMap<String, Mailbox>>,
-}
-
-type EventOrder = (VirtualTick, FeedbackId);
-
-#[derive(Default)]
-struct Mailbox {
-    pending: BTreeMap<EventOrder, FeedbackEvent>,
-    released: BTreeMap<EventOrder, FeedbackEvent>,
+    sessions: HashMap<String, HashMap<String, PendingEvents>>,
 }
 
 impl Feedback {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_priority(priority: PriorityInbox) -> Self {
+        Self { priority, ..Self::default() }
     }
 
     pub fn now(&self) -> VirtualTick {
@@ -147,15 +165,59 @@ impl Feedback {
 
     /// Advance to an absolute tick. Repeating the current tick is safe.
     pub fn advance_to(&self, tick: VirtualTick) -> Result<(), FeedbackError> {
-        let mut state = self.inner.lock().expect("feedback poisoned");
-        if tick < state.now {
-            return Err(FeedbackError::ClockRewind {
-                now: state.now,
-                requested: tick,
-            });
+        let previous = {
+            let mut state = self.inner.lock().expect("feedback poisoned");
+            if tick < state.now {
+                return Err(FeedbackError::ClockRewind { now: state.now, requested: tick });
+            }
+            std::mem::replace(&mut state.now, tick)
+        };
+        if tick > previous {
+            self.evaluate_at(&FeedbackSignal::ClockAdvanced { previous, current: tick }, tick)?;
         }
-        state.now = tick;
         Ok(())
+    }
+
+    /// Register a named rule that maps each signal to zero or more observations.
+    /// Returns whether it replaced an existing rule. Rules run in name order for each
+    /// signal. Concurrent publishers can invoke the same rule concurrently.
+    pub fn register_rule(
+        &self,
+        name: impl Into<String>,
+        rule: impl Fn(&FeedbackSignal) -> Vec<FeedbackAction> + Send + Sync + 'static,
+    ) -> bool {
+        self.rules.register(name.into(), rule)
+    }
+
+    pub fn remove_rule(&self, name: &str) -> bool {
+        self.rules.remove(name)
+    }
+
+    /// Evaluate a host-provided signal, such as a device change or notification, and
+    /// release the resulting observations at the current virtual tick.
+    pub fn signal(&self, signal: FeedbackSignal) -> Result<Vec<FeedbackId>, FeedbackError> {
+        self.evaluate_at(&signal, self.now())
+    }
+
+    fn evaluate_at(&self, signal: &FeedbackSignal, tick: VirtualTick) -> Result<Vec<FeedbackId>, FeedbackError> {
+        let actions = self.rules.evaluate(signal);
+        if actions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let previous = self.priority.allocate(actions.len() as u64)?;
+        let ids: Vec<_> = (previous + 1..=previous + actions.len() as u64).collect();
+        self.priority.enqueue(actions.into_iter().zip(ids.iter().copied()).map(|(action, id)| {
+            (action.delivery, FeedbackEvent { id, due_at: tick, spec: action.spec })
+        }).collect());
+        Ok(ids)
+    }
+
+    /// Release an event immediately without evaluating a rule or waking an idle loop.
+    pub fn deliver(&self, action: FeedbackAction) -> Result<FeedbackId, FeedbackError> {
+        let due_at = self.now();
+        let id = self.priority.allocate(1)? + 1;
+        self.priority.enqueue(vec![(action.delivery, FeedbackEvent { id, due_at, spec: action.spec })]);
+        Ok(id)
     }
 
     /// Queue an event at an absolute tick. A past or current tick is due immediately.
@@ -164,17 +226,15 @@ impl Feedback {
         due_at: VirtualTick,
         spec: FeedbackSpec,
     ) -> Result<FeedbackId, FeedbackError> {
-        self.inner
-            .lock()
-            .expect("feedback poisoned")
-            .schedule(due_at, spec)
+        let mut state = self.inner.lock().expect("feedback poisoned");
+        self.schedule_at(&mut state, due_at, spec)
     }
 
     /// Queue an event at the current virtual tick.
     pub fn publish(&self, spec: FeedbackSpec) -> Result<FeedbackId, FeedbackError> {
         let mut state = self.inner.lock().expect("feedback poisoned");
         let now = state.now;
-        state.schedule(now, spec)
+        self.schedule_at(&mut state, now, spec)
     }
 
     /// Copy due events awaiting release, ordered by due tick and then admission order.
@@ -188,7 +248,6 @@ impl Feedback {
             return Vec::new();
         };
         mailbox
-            .pending
             .range(..=(state.now, FeedbackId::MAX))
             .map(|(_, event)| event.clone())
             .collect()
@@ -197,74 +256,70 @@ impl Feedback {
     /// Release only due events addressed to this recipient. The return value counts newly
     /// released records. Releasing the same ID again has no effect.
     pub fn release_for(&self, session_id: &str, agent_id: &str, ids: &[FeedbackId]) -> usize {
+        self.release_for_with_delivery(session_id, agent_id, ids, FeedbackDelivery::Inbox)
+    }
+
+    /// Release due events using the chosen delivery mode. Records can be released once.
+    pub fn release_for_with_delivery(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        ids: &[FeedbackId],
+        delivery: FeedbackDelivery,
+    ) -> usize {
         if ids.is_empty() {
             return 0;
         }
         let ids: HashSet<_> = ids.iter().copied().collect();
         let mut state = self.inner.lock().expect("feedback poisoned");
         let now = state.now;
-        let Some(mailbox) = state
-            .sessions
-            .get_mut(session_id)
-            .and_then(|agents| agents.get_mut(agent_id))
-        else {
+        let Some(agents) = state.sessions.get_mut(session_id) else {
+            return 0;
+        };
+        let Some(mailbox) = agents.get_mut(agent_id) else {
             return 0;
         };
         let selected: Vec<_> = mailbox
-            .pending
             .range(..=(now, FeedbackId::MAX))
             .filter_map(|(key, _)| ids.contains(&key.1).then_some(*key))
             .collect();
-        for key in &selected {
-            let event = mailbox.pending.remove(key).expect("selected event missing");
-            mailbox.released.insert(*key, event);
+        let count = selected.len();
+        if count == 0 {
+            return 0;
         }
-        selected.len()
-    }
-
-    /// Consume this recipient's released records in due-tick and admission order. The loop
-    /// calls this once per step. Provider retries use the same history entry.
-    pub(crate) fn drain_for(&self, session_id: &str, agent_id: &str) -> Vec<FeedbackEvent> {
-        let mut state = self.inner.lock().expect("feedback poisoned");
-        let Some(agents) = state.sessions.get_mut(session_id) else {
-            return Vec::new();
-        };
-        let Some(mailbox) = agents.get_mut(agent_id) else {
-            return Vec::new();
-        };
-        let released = std::mem::take(&mut mailbox.released);
-        if mailbox.pending.is_empty() {
+        let released = selected.into_iter().map(|key| {
+            (delivery, mailbox.remove(&key).expect("selected event missing"))
+        }).collect();
+        if mailbox.is_empty() {
             agents.remove(agent_id);
             if agents.is_empty() {
                 state.sessions.remove(session_id);
             }
         }
-        drop(state);
-        released.into_values().collect()
+        self.priority.enqueue(released);
+        count
     }
-}
 
-impl FeedbackState {
-    fn schedule(
-        &mut self,
+    fn schedule_at(
+        &self,
+        state: &mut FeedbackState,
         due_at: VirtualTick,
         spec: FeedbackSpec,
     ) -> Result<FeedbackId, FeedbackError> {
-        let id = self
-            .last_id
-            .checked_add(1)
-            .ok_or(FeedbackError::IdExhausted)?;
-        let mailbox = self
+        let id = self.priority.allocate(1)? + 1;
+        state
             .sessions
             .entry(spec.session_id.clone())
             .or_default()
             .entry(spec.agent_id.clone())
-            .or_default();
-        mailbox
-            .pending
+            .or_default()
             .insert((due_at, id), FeedbackEvent { id, due_at, spec });
-        self.last_id = id;
         Ok(id)
+    }
+
+    #[cfg(test)]
+    fn drain_for(&self, session_id: &str, agent_id: &str) -> Vec<FeedbackEvent> {
+        self.priority.drain(session_id, agent_id)
     }
 }
 
