@@ -41,7 +41,13 @@ impl<'a> Parser<'a> {
         loop { self.skip(); if self.eat(b'*') { value *= self.factor()?; } else if self.eat(b'/') { let divisor = self.factor()?; if divisor == 0.0 { return Err("division by zero".into()); } value /= divisor; } else { return Ok(value); } }
     }
     fn factor(&mut self) -> Result<f64, String> {
-        self.skip(); if self.eat(b'-') { return Ok(-self.factor()?); } if self.eat(b'+') { return self.factor(); }
+        self.skip();
+        if self.eat(b'-') {
+            return Ok(-self.factor()?);
+        }
+        if self.eat(b'+') {
+            return self.factor();
+        }
         if self.eat(b'(') { let value = self.expr()?; self.skip(); if !self.eat(b')') { return Err("missing closing parenthesis".into()); } return Ok(value); }
         let start = self.at;
         while self.at < self.input.len() && (self.input[self.at].is_ascii_digit() || self.input[self.at] == b'.') { self.at += 1; }

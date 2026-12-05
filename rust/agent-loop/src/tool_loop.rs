@@ -386,7 +386,7 @@ mod tests {
         let executions = echo.executions.clone();
         tools.register(echo);
         let runtime = runtime(AgentConfig::default(), tools);
-        let mut context = context(&runtime);
+        let context = context(&runtime);
         context.cancellation.cancel();
 
         let calls = vec![call("a", "delayed_echo", json!({"text": "x"}))];
