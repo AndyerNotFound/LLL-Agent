@@ -131,6 +131,9 @@ impl Protocol {
         if url.query().is_some() || url.fragment().is_some() {
             return Err(invalid("model base URL must not carry a query or fragment"));
         }
+        if *self != Self::Gemini {
+            body_model(model)?;
+        }
         let mut base = url.path().trim_end_matches('/').to_string();
         if let Some(version) = api_version {
             check_version(version)?;
@@ -225,6 +228,22 @@ fn is_version_segment(segment: &str) -> bool {
 }
 
 /// Validates a model identifier and normalizes an optional `models/` prefix.
+/// Validate a model identifier that is only ever placed in a request body.
+///
+/// OpenAI-style protocols send the model as JSON, so a space or control character
+/// would silently become a malformed upstream identifier. Slashes stay legal
+/// because aggregators use `vendor/model` names; Gemini additionally applies the
+/// stricter path-safe [`model_id`] because its name is part of the URL.
+pub(crate) fn body_model(model: &str) -> Result<&str, ModelFailure> {
+    if model.is_empty() || model.len() > MAX_MODEL_ID_LEN {
+        return Err(invalid("model id is empty or too long"));
+    }
+    if model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(invalid("model id contains whitespace or control characters"));
+    }
+    Ok(model)
+}
+
 pub(crate) fn model_id(model: &str) -> Result<&str, ModelFailure> {
     let model = model.strip_prefix("models/").unwrap_or(model);
     if model.is_empty() || model.len() > MAX_MODEL_ID_LEN {
@@ -425,6 +444,19 @@ mod tests {
         assert!(Protocol::OpenaiChat
             .endpoint("https://api.openai.com/v1", "gpt 4o", None, false)
             .is_err());
+        assert!(Protocol::Anthropic
+            .endpoint("https://api.anthropic.com/v1", "claude\topus", None, false)
+            .is_err());
+        // Aggregator-style names stay legal: only whitespace is rejected for
+        // body-only protocols, not the path separator.
+        assert!(Protocol::OpenaiChat
+            .endpoint(
+                "https://openrouter.ai/api/v1",
+                "anthropic/claude-sonnet-4",
+                None,
+                false
+            )
+            .is_ok());
         assert!(Protocol::Gemini
             .endpoint(
                 "https://generativelanguage.googleapis.com/v1beta",

@@ -377,7 +377,8 @@ mod tests {
         assert!(!encoded.contains("anthropic"));
         assert_eq!(body["messages"][0]["role"], "assistant");
         assert_eq!(body["stream"], false);
-        assert!(body.get("max_tokens").is_none());
+        // The fixture asks for 32 tokens, so the ceiling must be forwarded.
+        assert_eq!(body["max_tokens"], 32);
     }
 
     #[test]
