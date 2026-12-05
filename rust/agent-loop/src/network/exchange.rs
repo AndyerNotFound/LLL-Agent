@@ -58,6 +58,8 @@ pub(super) fn build_client(
     })
 }
 
+/// Buffered single attempt: exactly the behaviour `execute` relies on. A thin
+/// wrapper so the redirect/trust/TLS logic has one owner.
 pub(super) fn send_once(
     module: &ModuleState,
     config: &NetworkConfig,
@@ -65,6 +67,44 @@ pub(super) fn send_once(
     request: &NetworkRequest,
     deadline: Instant,
     cancellation: &CancellationToken,
+) -> Result<NetworkResponse, NetworkError> {
+    send_once_inner(module, config, security, request, deadline, cancellation, None)
+}
+
+/// Single attempt that hands a 2xx body to `on_chunk` as bytes arrive. A non-2xx
+/// response is still buffered under the configured size limits so an adapter can
+/// classify the error, and the callback is never invoked for it.
+pub(super) fn send_once_streaming(
+    module: &ModuleState,
+    config: &NetworkConfig,
+    security: &StrictSecurityMode,
+    request: &NetworkRequest,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), NetworkError>,
+) -> Result<NetworkResponse, NetworkError> {
+    send_once_inner(
+        module,
+        config,
+        security,
+        request,
+        deadline,
+        cancellation,
+        Some(on_chunk),
+    )
+}
+
+/// Shared send path. `on_chunk` selects streaming delivery for successful
+/// responses; every redirect hop, destination re-validation, budget check and
+/// size ceiling applies identically with or without a callback.
+fn send_once_inner(
+    module: &ModuleState,
+    config: &NetworkConfig,
+    security: &StrictSecurityMode,
+    request: &NetworkRequest,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+    mut on_chunk: Option<&mut dyn FnMut(&[u8]) -> Result<(), NetworkError>>,
 ) -> Result<NetworkResponse, NetworkError> {
     let mut current = request.clone();
     let mut redirects = 0;
@@ -111,6 +151,30 @@ pub(super) fn send_once(
             continue;
         }
         let headers = response.headers().clone();
+        // Only a successful response is streamed. Non-2xx bodies are buffered so
+        // the adapter can classify them, and the callback stays untouched.
+        let stream_sink = if status.is_success() {
+            on_chunk.as_mut()
+        } else {
+            None
+        };
+        if let Some(sink) = stream_sink {
+            stream_body(
+                &mut response,
+                config.limits.max_response_bytes,
+                &mut **sink,
+                cancellation,
+                deadline,
+            )
+            .map_err(NetworkError::started_response)?;
+            return Ok(NetworkResponse {
+                status,
+                headers,
+                body: Vec::new(),
+                attempts: 0,
+                redirects,
+            });
+        }
         let body = read_body(
             &mut response,
             config.limits.max_response_bytes,
@@ -237,6 +301,65 @@ fn read_body(
             ));
         }
         body.extend_from_slice(&buffer[..count]);
+    }
+}
+
+/// Stream a 2xx body to `on_chunk` as it arrives, enforcing the same size ceiling
+/// as [`read_body`]. The number of callback invocations is bounded too: every
+/// delivered chunk carries at least one byte and the running total never exceeds
+/// `limit`, so `chunks <= limit`. A callback error stops the read immediately and
+/// is propagated unchanged; the caller has already observed those bytes.
+fn stream_body(
+    response: &mut Response,
+    limit: usize,
+    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), NetworkError>,
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> Result<(), NetworkError> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(NetworkError::new(
+            NetworkErrorKind::ResponseTooLarge,
+            "response exceeds configured size limit",
+        ));
+    }
+    let mut buffer = [0_u8; 8192];
+    let mut received = 0_usize;
+    let mut chunks = 0_usize;
+    let max_chunks = limit.max(1);
+    loop {
+        check_budget(cancellation, deadline)?;
+        // Read one extra byte at the boundary so a chunked/unknown length body
+        // cannot hide behind a missing or dishonest Content-Length header.
+        let read_size = buffer
+            .len()
+            .min(limit.saturating_sub(received).saturating_add(1));
+        let count = response.read(&mut buffer[..read_size]).map_err(|error| {
+            check_budget(cancellation, deadline)
+                .err()
+                .unwrap_or_else(|| super::error::body_error(&error))
+        })?;
+        check_budget(cancellation, deadline)?;
+        if count == 0 {
+            return Ok(());
+        }
+        if count > limit.saturating_sub(received) {
+            return Err(NetworkError::new(
+                NetworkErrorKind::ResponseTooLarge,
+                "response exceeds configured size limit",
+            ));
+        }
+        chunks = chunks.saturating_add(1);
+        if chunks > max_chunks {
+            return Err(NetworkError::new(
+                NetworkErrorKind::ResponseTooLarge,
+                "response delivered too many chunks",
+            ));
+        }
+        on_chunk(&buffer[..count])?;
+        received += count;
     }
 }
 

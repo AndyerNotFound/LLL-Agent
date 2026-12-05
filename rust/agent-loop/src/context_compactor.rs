@@ -16,6 +16,11 @@ impl ContextCompactor {
                                 + estimate_text(&call.function.arguments)
                         })
                         .sum::<usize>()
+                    // Native reasoning/signature blocks are replayed on later
+                    // tool turns and must count toward the context budget too.
+                    + message.provider_metadata.as_ref()
+                        .map(|metadata| estimate_text(&metadata.to_string()))
+                        .unwrap_or(0)
             })
             .sum()
     }
@@ -106,6 +111,14 @@ fn estimate_text(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_replay_metadata_is_included_in_context_estimates() {
+        let mut message = Message::assistant("short");
+        let plain = ContextCompactor::estimate_tokens(&[message.clone()]);
+        message.provider_metadata = Some(serde_json::json!({"signature":"x".repeat(4096)}));
+        assert!(ContextCompactor::estimate_tokens(&[message]) >= plain + 1024);
+    }
+
     #[test]
     fn compaction_keeps_system_prompt_and_recent_tool_pair() {
         let config = AgentConfig {

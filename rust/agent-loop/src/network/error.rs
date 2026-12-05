@@ -31,6 +31,9 @@ pub struct NetworkError {
     pub attempts: usize,
     message: String,
     pub(crate) request_not_sent: bool,
+    /// Set once the server had begun responding (headers read or a chunk
+    /// delivered). Read-only to callers so a partial stream is never replayed.
+    pub(crate) response_started: bool,
 }
 
 impl NetworkError {
@@ -40,7 +43,26 @@ impl NetworkError {
             attempts: 0,
             message: message.into(),
             request_not_sent: false,
+            response_started: false,
         }
+    }
+
+    /// Whether the request was provably never put on the wire before failing.
+    ///
+    /// This is the conservative signal a router uses for cross-provider failover:
+    /// only a request that never reached the server may be retried on another
+    /// provider. The field is private and can only be set by the transport, so a
+    /// caller cannot forge failover evidence.
+    pub fn request_was_not_sent(&self) -> bool {
+        self.request_not_sent
+    }
+
+    /// Whether the server had already begun responding when this error occurred.
+    ///
+    /// A truncated or aborted stream sets this, and such a response must never be
+    /// retried: bytes the caller already consumed cannot be un-delivered.
+    pub fn response_started(&self) -> bool {
+        self.response_started
     }
 
     pub(crate) fn with_attempts(mut self, attempts: usize) -> Self {
@@ -50,6 +72,11 @@ impl NetworkError {
 
     pub(crate) fn before_send(mut self) -> Self {
         self.request_not_sent = true;
+        self
+    }
+
+    pub(crate) fn started_response(mut self) -> Self {
+        self.response_started = true;
         self
     }
 }

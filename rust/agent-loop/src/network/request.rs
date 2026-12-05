@@ -5,6 +5,23 @@ use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
 
+/// Absolute ceiling on a caller-supplied attempt limit. Keeps a single request
+/// from claiming an attempt budget that no retry policy can ever reach.
+const MAX_ATTEMPT_LIMIT: usize = 101;
+
+/// Header names whose values must never be logged, compared, or replayed to a
+/// different origin. Gemini authenticates with `x-goog-api-key`; the
+/// transport-owned `proxy-authorization` is listed as defence in depth so a
+/// future caller path cannot leak the proxy credential by accident.
+const SENSITIVE_REQUEST_HEADERS: &[&str] = &[
+    "authorization",
+    "cookie",
+    "x-api-key",
+    "api-key",
+    "x-goog-api-key",
+    "proxy-authorization",
+];
+
 /// Buffered/replayable request. Replaying a non-safe method is opt-in and needs
 /// server-side idempotency support, not merely a conveniently named header.
 #[derive(Clone)]
@@ -17,6 +34,10 @@ pub struct NetworkRequest {
     /// remains bounded by RequestLimits::total_timeout_millis and cancellation.
     pub timeout: Option<Duration>,
     pub(crate) idempotency_key: Option<HeaderValue>,
+    /// Caller ceiling on real top-level attempts for this request. `None` defers
+    /// entirely to the retry policy; the effective limit is always the smaller of
+    /// this value and `max_retries + 1`, and tools stay at one attempt.
+    pub(crate) attempt_limit: Option<usize>,
 }
 
 impl NetworkRequest {
@@ -38,6 +59,7 @@ impl NetworkRequest {
             body: Vec::new(),
             timeout: None,
             idempotency_key: None,
+            attempt_limit: None,
         })
     }
 
@@ -54,10 +76,7 @@ impl NetworkRequest {
                 "invalid request header value",
             )
         })?;
-        if matches!(
-            name.as_str(),
-            "authorization" | "cookie" | "x-api-key" | "api-key"
-        ) {
+        if SENSITIVE_REQUEST_HEADERS.contains(&name.as_str()) {
             value.set_sensitive(true);
         }
         self.headers.insert(name, value);
@@ -92,6 +111,28 @@ impl NetworkRequest {
         self.headers.insert("idempotency-key", value.clone());
         self.idempotency_key = Some(value);
         Ok(self)
+    }
+
+    /// Cap the number of real top-level attempts this request may consume.
+    ///
+    /// A router that already spent part of a shared, absolute cancellation
+    /// deadline across providers passes `1` so one provider cannot multiply the
+    /// remaining budget. The effective ceiling is always the smaller of this value
+    /// and `retry_policy.max_retries + 1`; tool modules stay at a single attempt
+    /// regardless. The limit must be in `1..=101`.
+    pub fn with_attempt_limit(mut self, limit: usize) -> Result<Self, NetworkError> {
+        if limit == 0 || limit > MAX_ATTEMPT_LIMIT {
+            return Err(NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "attempt limit must be between 1 and 101",
+            ));
+        }
+        self.attempt_limit = Some(limit);
+        Ok(self)
+    }
+
+    pub(crate) fn attempt_limit(&self) -> Option<usize> {
+        self.attempt_limit
     }
 
     pub(crate) fn replayable(&self) -> bool {
@@ -176,5 +217,29 @@ mod tests {
         let debug = format!("{request:?}");
         assert!(!debug.contains("secret"));
         assert!(!debug.contains("example.com"));
+    }
+
+    #[test]
+    fn attempt_limit_is_bounded_and_sensitive_headers_are_flagged() {
+        let base = NetworkRequest::new(Method::GET, "https://example.com/").unwrap();
+        assert!(base.clone().with_attempt_limit(0).is_err());
+        assert!(base.clone().with_attempt_limit(102).is_err());
+        assert_eq!(
+            base.clone().with_attempt_limit(1).unwrap().attempt_limit(),
+            Some(1)
+        );
+        assert_eq!(base.with_attempt_limit(101).unwrap().attempt_limit(), Some(101));
+
+        // Gemini's key must be flagged sensitive exactly like an Authorization
+        // header so a cross-origin redirect hop strips it instead of forwarding it.
+        let gemini = NetworkRequest::new(Method::GET, "https://example.com/")
+            .unwrap()
+            .header("x-goog-api-key", "secret-key")
+            .unwrap();
+        assert!(gemini
+            .headers
+            .get("x-goog-api-key")
+            .expect("header present")
+            .is_sensitive());
     }
 }

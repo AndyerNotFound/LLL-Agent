@@ -10,14 +10,22 @@ on:
         description: Skip Android jobs for Rust-only changes
         type: boolean
         default: false
+      refresh_dependencies:
+        description: Resolve the pinned Rust manifest and return a lockfile artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   rust-test:
-    name: Rust format, lint and test
-    runs-on: ubuntu-latest
+    name: Rust format, lint and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     env:
       CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
@@ -31,10 +39,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/agent-loop -> target
-      # Bootstrap only. Once the artifact has been checked in, every check uses
-      # the same dependency graph rather than silently resolving a new one.
-      - name: Bootstrap lockfile when absent
-        if: hashFiles('rust/agent-loop/Cargo.lock') == ''
+      # Dependency refresh is explicit, never an implicit part of normal checks.
+      # Workspace builds are prohibited; return the resolved lockfile to the editor.
+      - name: Bootstrap or explicitly refresh lockfile
+        if: hashFiles('rust/agent-loop/Cargo.lock') == '' || inputs.refresh_dependencies
         working-directory: rust/agent-loop
         run: cargo generate-lockfile
       - name: Type check all targets
@@ -49,20 +57,32 @@ jobs:
       - name: Run demo
         working-directory: rust/agent-loop
         run: cargo run --locked --bin agent-loop-demo
+      - name: Check provider CLI entrypoint
+        working-directory: rust/agent-loop
+        run: cargo run --locked --bin lll-agent -- --help
       - name: Run clippy
         working-directory: rust/agent-loop
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Check formatting
         working-directory: rust/agent-loop
         run: cargo fmt --all -- --check
+      - name: Upload provider CLI binary
+        if: ${{ !inputs.refresh_dependencies }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lll-agent-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            rust/agent-loop/target/debug/lll-agent
+            rust/agent-loop/target/debug/lll-agent.exe
+          if-no-files-found: error
       # The development Workspace intentionally has no Rust toolchain. Return
       # deterministic formatter output without granting the workflow push access.
       - name: Prepare formatted source artifact
-        if: always()
+        if: always() && runner.os == 'Linux'
         working-directory: rust/agent-loop
         run: cargo fmt --all
       - name: Upload formatted source
-        if: always()
+        if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: rust-formatted-source
@@ -70,7 +90,7 @@ jobs:
             rust/agent-loop/src
             rust/agent-loop/tests
       - name: Upload lockfile
-        if: always()
+        if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: cargo-lock
@@ -78,6 +98,9 @@ jobs:
           if-no-files-found: warn
 
   rust-msrv:
+    # A refresh run returns the new graph first. The follow-up normal run checks
+    # the committed lockfile on both stable and the declared minimum toolchain.
+    if: ${{ !inputs.refresh_dependencies }}
     name: Rust 1.75 compatibility
     runs-on: ubuntu-latest
     steps:

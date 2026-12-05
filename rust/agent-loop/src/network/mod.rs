@@ -16,6 +16,13 @@
 //! operation may run until its current timeout. Hosts can share
 //! [`StrictSecurityMode`] with their security module to gate subsequent sends.
 //!
+//! [`ModuleClient::execute_streaming`] delivers a 2xx body to a caller callback as
+//! bytes arrive, without changing that blocking model: an in-flight socket read may
+//! still block until its timeout, so this is incremental delivery, not hard
+//! interruption of a blocked socket. Once a chunk has been delivered the request is
+//! never retried, and a per-request attempt cap keeps a shared cancellation deadline
+//! across modules from multiplying retries.
+//!
 //! # CLI/host configuration
 //!
 //! ```
@@ -54,6 +61,7 @@ mod exchange;
 mod policy;
 mod request;
 mod retry;
+pub mod sse;
 
 pub use client::{ModuleClient, NetworkClient, StrictSecurityMode};
 pub use config::{
@@ -62,4 +70,5 @@ pub use config::{
 };
 pub use error::{NetworkError, NetworkErrorKind};
 pub use request::{NetworkRequest, NetworkResponse};
+pub use sse::{Frame, Framer, MAX_EVENT_BYTES};
 pub use reqwest::{header, Method, StatusCode, Url};

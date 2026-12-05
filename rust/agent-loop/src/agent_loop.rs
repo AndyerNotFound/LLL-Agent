@@ -54,9 +54,14 @@ impl TaskSpec {
     }
 }
 
+/// Optional host-owned incremental output hook. It is inherited by child loops.
+/// Hosts sharing a runtime should tag/demultiplex their own concurrent displays.
+pub type ModelEventHandler = Arc<dyn Fn(crate::model::ModelEvent) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AgentRuntime {
     inner: Arc<RuntimeInner>,
+    model_events: Option<ModelEventHandler>,
 }
 
 struct RuntimeInner {
@@ -101,6 +106,7 @@ impl AgentRuntime {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
         Self {
+            model_events: None,
             inner: Arc::new(RuntimeInner {
                 security: StrictSecurityMode::new(config.network.strict_security),
                 network: OnceLock::new(),
@@ -120,6 +126,15 @@ impl AgentRuntime {
                 tool_pool: threadpool::ThreadPool::new(tool_workers),
             }),
         }
+    }
+
+    /// Enables incremental provider output for loops created from this handle.
+    /// Existing handles and their active tasks retain their configured callback.
+    /// Legacy model adapters emit one final text event through their default
+    /// streaming implementation; native providers deliver genuine deltas.
+    pub fn with_model_events(mut self, sink: ModelEventHandler) -> Self {
+        self.model_events = Some(sink);
+        self
     }
 
     pub fn config(&self) -> &AgentConfig {
@@ -888,15 +903,26 @@ impl AgentLoop {
             } else {
                 None
             };
-            let outcome = self.runtime.inner.model.complete_with_context(
-                &self.messages,
-                &schemas,
-                &self.runtime.inner.config,
-                &ModelContext {
-                    network,
-                    cancellation: &self.cancellation,
-                },
-            );
+            let context = ModelContext {
+                network,
+                cancellation: &self.cancellation,
+            };
+            let outcome = if let Some(sink) = &self.runtime.model_events {
+                self.runtime.inner.model.complete_streaming_with_context(
+                    &self.messages,
+                    &schemas,
+                    &self.runtime.inner.config,
+                    &context,
+                    &mut |event| sink(event),
+                )
+            } else {
+                self.runtime.inner.model.complete_with_context(
+                    &self.messages,
+                    &schemas,
+                    &self.runtime.inner.config,
+                    &context,
+                )
+            };
             if let Err(error) = &outcome {
                 *retries_total = retries_total.saturating_add(error.retries);
             }

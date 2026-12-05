@@ -13,12 +13,14 @@
 //! so a finished task is indistinguishable from any other queued message.
 
 pub mod agent_loop;
+pub mod cli;
 pub mod config;
 pub mod context_compactor;
 pub mod inbox;
 pub mod model;
 pub mod network;
 pub mod openai;
+pub mod providers;
 pub mod task;
 pub mod task_key;
 pub mod tool;
@@ -26,12 +28,12 @@ pub mod tool_loop;
 pub mod tools;
 
 pub use agent_loop::{
-    AgentLoop, AgentRuntime, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
+    AgentLoop, AgentRuntime, ModelEventHandler, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
 };
 pub use config::AgentConfig;
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
-    Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply,
+    Message, ModelClient, ModelCompletion, ModelContext, ModelEvent, ModelFailure, ModelFailureKind, Reply,
     Role, ToolCall, Usage,
 };
 pub use network::{
