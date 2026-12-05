@@ -1,5 +1,12 @@
 use crate::config::AgentConfig;
+use crate::feedback::FeedbackEvent;
 use crate::model::{Message, Role, Usage};
+
+const FEEDBACK_SUMMARY_NAME: &str = "feedback_summary";
+
+fn is_feedback_summary(message: &Message) -> bool {
+    message.role == Role::User && message.name.as_deref() == Some(FEEDBACK_SUMMARY_NAME)
+}
 
 pub struct ContextCompactor;
 impl ContextCompactor {
@@ -31,7 +38,9 @@ impl ContextCompactor {
         }
         let mut output = Vec::new();
         let mut index = 0;
-        while index < split && messages[index].role == Role::System {
+        while index < split
+            && (messages[index].role == Role::System || is_feedback_summary(&messages[index]))
+        {
             output.push(messages[index].clone());
             index += 1;
         }
@@ -70,7 +79,18 @@ impl ContextCompactor {
                     summary.push_str(&format!("  tools: {names}\n"));
                 }
             }
-            output.push(Message::system(summary));
+            if output
+                .iter()
+                .chain(old)
+                .any(|message| FeedbackEvent::is_message(message) || is_feedback_summary(message))
+            {
+                // Preserve the authority of observation excerpts across compactions.
+                let mut message = Message::user(summary);
+                message.name = Some(FEEDBACK_SUMMARY_NAME.into());
+                output.push(message);
+            } else {
+                output.push(Message::system(summary));
+            }
         }
         output.extend(messages[split..].iter().cloned());
         output
@@ -106,6 +126,8 @@ fn estimate_text(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feedback::FeedbackSpec;
+
     #[test]
     fn compaction_keeps_system_prompt_and_recent_tool_pair() {
         let config = AgentConfig {
@@ -130,5 +152,42 @@ mod tests {
             .iter()
             .any(|message| message.tool_call_id.as_deref() == Some("c1")));
         assert_eq!(compacted.last().unwrap().content.as_deref(), Some("recent"));
+    }
+
+    #[test]
+    fn compacted_observations_keep_user_role() {
+        let config = AgentConfig {
+            keep_recent_messages: 1,
+            ..AgentConfig::default()
+        };
+        let observation = FeedbackEvent {
+            id: 1,
+            due_at: 5,
+            spec: FeedbackSpec::new("s", "a", "fixture", serde_json::json!("observed-value")),
+        };
+        let messages = vec![
+            Message::system("system"),
+            Message::user("x".repeat(150)),
+            observation.into_message(),
+            Message::assistant("ack"),
+            Message::user("recent"),
+        ];
+        let mut compacted = ContextCompactor::compact(&messages, &config);
+        assert_eq!(compacted[0].role, Role::System);
+        assert_eq!(compacted[1].role, Role::User);
+        let summary = compacted[1].content.clone();
+        assert!(summary
+            .as_deref()
+            .unwrap()
+            .chars()
+            .skip(160)
+            .collect::<String>()
+            .contains("observed-value"));
+
+        compacted.push(Message::assistant("continued"));
+        let compacted_again = ContextCompactor::compact(&compacted, &config);
+        assert_eq!(compacted_again[1].role, Role::User);
+        assert_eq!(compacted_again[1].content, summary);
+        assert_eq!(compacted_again[2].role, Role::User);
     }
 }

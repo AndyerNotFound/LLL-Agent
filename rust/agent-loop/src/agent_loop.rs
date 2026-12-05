@@ -1,5 +1,6 @@
 use crate::config::AgentConfig;
 use crate::context_compactor::ContextCompactor;
+use crate::feedback::{Feedback, FeedbackEvent};
 use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
 use crate::model::{
     Message, ModelClient, ModelContext, ModelFailure, ModelFailureKind, Role, Usage,
@@ -67,6 +68,7 @@ struct RuntimeInner {
     tools: ToolRegistry,
     tasks: TaskStore,
     inbox: Inbox,
+    feedback: Feedback,
     approval: Arc<dyn ApprovalHandler>,
     child_seq: AtomicU64,
     active_background: Arc<AtomicUsize>,
@@ -109,6 +111,7 @@ impl AgentRuntime {
                 tools,
                 tasks,
                 inbox,
+                feedback: Feedback::new(),
                 approval,
                 child_seq: AtomicU64::new(1),
                 active_background: Arc::new(AtomicUsize::new(0)),
@@ -151,6 +154,11 @@ impl AgentRuntime {
 
     pub fn inbox(&self) -> &Inbox {
         &self.inner.inbox
+    }
+
+    /// Shared virtual clock and host-controlled observations for this runtime's loops.
+    pub fn feedback(&self) -> &Feedback {
+        &self.inner.feedback
     }
 
     pub fn tools(&self) -> &ToolRegistry {
@@ -772,6 +780,13 @@ impl AgentLoop {
                 );
             }
             self.collect_task_traffic();
+            self.messages.extend(
+                self.runtime
+                    .feedback()
+                    .drain_for(&self.session_id, &self.agent_id)
+                    .into_iter()
+                    .map(FeedbackEvent::into_message),
+            );
             let reply = match self.call_model(&mut retries_total, &mut on_delta) {
                 Ok(reply) => reply,
                 Err(_) if self.is_aborted() => {
