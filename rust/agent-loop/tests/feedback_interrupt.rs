@@ -36,7 +36,10 @@ fn call(id: &str, name: &str) -> ToolCall {
     ToolCall {
         id: id.into(),
         kind: "function".into(),
-        function: FunctionCall { name: name.into(), arguments: "{}".into() },
+        function: FunctionCall {
+            name: name.into(),
+            arguments: "{}".into(),
+        },
     }
 }
 
@@ -106,18 +109,30 @@ impl ModelClient for StreamingModel {
         } else {
             Message::assistant(text)
         };
-        Ok(ModelCompletion { reply: Reply { message, usage: Default::default() }, retries: 0 })
+        Ok(ModelCompletion {
+            reply: Reply {
+                message,
+                usage: Default::default(),
+            },
+            retries: 0,
+        })
     }
 }
 
 #[test]
 fn preempted_model_draft_and_tool_calls_are_rejected_at_commit() {
-    let model = Arc::new(StreamingModel { offer_tool: true, ..StreamingModel::default() });
+    let model = Arc::new(StreamingModel {
+        offer_tool: true,
+        ..StreamingModel::default()
+    });
     let calls = Arc::new(AtomicUsize::new(0));
     let tools = ToolRegistry::new();
     tools.register(CountCalls(calls.clone()));
     let runtime = AgentRuntime::new(config(), model.clone(), tools);
-    runtime.feedback().deliver(action("already reserved", FeedbackDelivery::Inbox)).unwrap();
+    runtime
+        .feedback()
+        .deliver(action("already reserved", FeedbackDelivery::Inbox))
+        .unwrap();
     let mut agent = runtime.new_loop(SESSION, AGENT, 0, true);
     let mut events = Vec::new();
     let result = agent.run_with_events(Some("request"), &mut |event| {
@@ -125,7 +140,10 @@ fn preempted_model_draft_and_tool_calls_are_rejected_at_commit() {
             RunStreamEvent::Delta { turn_id, text } => {
                 events.push((turn_id, Some(text.to_owned())));
                 if text == "first answer" {
-                    runtime.feedback().deliver(action("urgent", FeedbackDelivery::Interrupt)).unwrap();
+                    runtime
+                        .feedback()
+                        .deliver(action("urgent", FeedbackDelivery::Interrupt))
+                        .unwrap();
                 }
             }
             RunStreamEvent::Interrupted { turn_id } => events.push((turn_id, None)),
@@ -139,7 +157,9 @@ fn preempted_model_draft_and_tool_calls_are_rejected_at_commit() {
     assert!(model.cancelled.load(Ordering::Relaxed));
     assert!(!agent.is_aborted());
     assert_eq!(calls.load(Ordering::Relaxed), 0);
-    let [(draft_id, Some(draft)), (interrupt_id, None), (replacement_id, Some(replacement))] = events.as_slice() else {
+    let [(draft_id, Some(draft)), (interrupt_id, None), (replacement_id, Some(replacement))] =
+        events.as_slice()
+    else {
         panic!("unexpected events: {events:?}");
     };
     assert_eq!(draft, "first answer");
@@ -149,12 +169,34 @@ fn preempted_model_draft_and_tool_calls_are_rejected_at_commit() {
     let prompts = model.prompts.lock().unwrap();
     assert_eq!(prompts.len(), 2);
     assert_eq!(observation_sources(&prompts[0]), ["already reserved"]);
-    assert_eq!(observation_sources(&prompts[1]), ["urgent", "already reserved"]);
-    assert_eq!(observation_sources(&result.messages), ["urgent", "already reserved"]);
-    assert_eq!(result.messages.iter().filter(|m| m.content.as_deref() == Some("request")).count(), 1);
-    assert!(result.messages.iter().all(|m| m.tool_calls.is_empty() && m.role != Role::Tool));
-    assert!(result.messages.iter().all(|m| m.content.as_deref() != Some("first answer")));
-    assert!(runtime.inbox().pending_feedback_for(SESSION, AGENT).is_empty());
+    assert_eq!(
+        observation_sources(&prompts[1]),
+        ["urgent", "already reserved"]
+    );
+    assert_eq!(
+        observation_sources(&result.messages),
+        ["urgent", "already reserved"]
+    );
+    assert_eq!(
+        result
+            .messages
+            .iter()
+            .filter(|m| m.content.as_deref() == Some("request"))
+            .count(),
+        1
+    );
+    assert!(result
+        .messages
+        .iter()
+        .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool));
+    assert!(result
+        .messages
+        .iter()
+        .all(|m| m.content.as_deref() != Some("first answer")));
+    assert!(runtime
+        .inbox()
+        .pending_feedback_for(SESSION, AGENT)
+        .is_empty());
 }
 
 #[test]
@@ -164,24 +206,36 @@ fn inbox_feedback_during_inference_waits_for_the_next_step() {
     let mut agent = runtime.new_loop(SESSION, AGENT, 0, true);
     let first = agent.run_with_events(Some("request"), &mut |event| {
         assert!(matches!(event, RunStreamEvent::Delta { .. }));
-        runtime.feedback().deliver(action("queued", FeedbackDelivery::Inbox)).unwrap();
+        runtime
+            .feedback()
+            .deliver(action("queued", FeedbackDelivery::Inbox))
+            .unwrap();
         Ok(())
     });
     assert_eq!(first.status, RunStatus::Completed);
     assert!(!model.cancelled.load(Ordering::Relaxed));
     assert!(observation_sources(&first.messages).is_empty());
-    assert_eq!(runtime.inbox().pending_feedback_for(SESSION, AGENT).len(), 1);
+    assert_eq!(
+        runtime.inbox().pending_feedback_for(SESSION, AGENT).len(),
+        1
+    );
     let second = agent.run_with_deltas(None, &mut |_| Ok(()));
     assert_eq!(second.status, RunStatus::Completed);
     assert_eq!(observation_sources(&second.messages), ["queued"]);
-    assert!(runtime.inbox().pending_feedback_for(SESSION, AGENT).is_empty());
+    assert!(runtime
+        .inbox()
+        .pending_feedback_for(SESSION, AGENT)
+        .is_empty());
 }
 
 #[test]
 fn interruption_limit_keeps_the_feedback_and_reports_a_draft_marker() {
     let model = Arc::new(StreamingModel::default());
     let runtime = AgentRuntime::new(
-        AgentConfig { max_feedback_interrupts: 0, ..config() },
+        AgentConfig {
+            max_feedback_interrupts: 0,
+            ..config()
+        },
         model,
         ToolRegistry::new(),
     );
@@ -190,7 +244,10 @@ fn interruption_limit_keeps_the_feedback_and_reports_a_draft_marker() {
     let interrupted = agent.run_with_deltas(Some("request"), &mut |delta| {
         text.push_str(delta);
         if delta == "first answer" {
-            runtime.feedback().deliver(action("urgent", FeedbackDelivery::Interrupt)).unwrap();
+            runtime
+                .feedback()
+                .deliver(action("urgent", FeedbackDelivery::Interrupt))
+                .unwrap();
         }
         Ok(())
     });
@@ -198,7 +255,10 @@ fn interruption_limit_keeps_the_feedback_and_reports_a_draft_marker() {
     assert_eq!(interrupted.steps, 0);
     assert_eq!(text, "first answer\n[model draft interrupted]\n");
     assert!(interrupted.messages.is_empty());
-    assert_eq!(runtime.inbox().pending_feedback_for(SESSION, AGENT).len(), 1);
+    assert_eq!(
+        runtime.inbox().pending_feedback_for(SESSION, AGENT).len(),
+        1
+    );
     let resumed = agent.run_with_deltas(None, &mut |_| Ok(()));
     assert_eq!(resumed.status, RunStatus::Completed);
     assert_eq!(resumed.messages[1].content.as_deref(), Some("request"));
@@ -217,7 +277,11 @@ impl Tool for InterruptingTool {
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        context.runtime.feedback().deliver(action("during tool", FeedbackDelivery::Interrupt)).unwrap();
+        context
+            .runtime
+            .feedback()
+            .deliver(action("during tool", FeedbackDelivery::Interrupt))
+            .unwrap();
         assert!(!context.cancellation.is_cancelled());
         Ok(ToolResult::ok(call, "finished"))
     }
@@ -226,15 +290,30 @@ impl Tool for InterruptingTool {
 struct ToolBatch(Mutex<Vec<Vec<Message>>>);
 
 impl ModelClient for ToolBatch {
-    fn complete(&self, messages: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
+    fn complete(
+        &self,
+        messages: &[Message],
+        _: &[Value],
+        _: &AgentConfig,
+    ) -> Result<Reply, ModelFailure> {
         let mut prompts = self.0.lock().unwrap();
         prompts.push(messages.to_vec());
         let message = if prompts.len() == 1 {
-            Message::assistant_calls(None, vec![call("signal", "signal"), call("a", "count"), call("b", "count")])
+            Message::assistant_calls(
+                None,
+                vec![
+                    call("signal", "signal"),
+                    call("a", "count"),
+                    call("b", "count"),
+                ],
+            )
         } else {
             Message::assistant("done")
         };
-        Ok(Reply { message, usage: Default::default() })
+        Ok(Reply {
+            message,
+            usage: Default::default(),
+        })
     }
 }
 
@@ -256,8 +335,14 @@ fn admitted_tool_finishes_and_skipped_calls_keep_their_result_ids() {
     assert_eq!(prompt[1].tool_calls.len(), 3);
     for (message, (id, content)) in prompt[2..5].iter().zip([
         ("signal", "OK: finished"),
-        ("a", "ERROR: tool call skipped before execution: feedback interrupt pending"),
-        ("b", "ERROR: tool call skipped before execution: feedback interrupt pending"),
+        (
+            "a",
+            "ERROR: tool call skipped before execution: feedback interrupt pending",
+        ),
+        (
+            "b",
+            "ERROR: tool call skipped before execution: feedback interrupt pending",
+        ),
     ]) {
         assert_eq!(message.role, Role::Tool);
         assert_eq!(message.tool_call_id.as_deref(), Some(id));

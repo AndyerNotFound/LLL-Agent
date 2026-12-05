@@ -32,7 +32,9 @@ impl Prompt {
         } else {
             // When processing feedback, keep the last tool exchange first if it fits.
             if !feedback.is_empty()
-                && history.last().is_some_and(|message| message.role == Role::Tool)
+                && history
+                    .last()
+                    .is_some_and(|message| message.role == Role::Tool)
             {
                 take_history(history, &mut start, &mut budget);
             }
@@ -77,7 +79,11 @@ impl Prompt {
         } else {
             // Clear lower-priority context. If feedback has already been delivered, try
             // the first deferred ordinary message by itself before leaving it queued.
-            self.ordinary_count = if self.feedback_count == 0 { self.ordinary_count.min(1) } else { 0 };
+            self.ordinary_count = if self.feedback_count == 0 {
+                self.ordinary_count.min(1)
+            } else {
+                0
+            };
             self.messages
                 .truncate(self.feedback_start + self.feedback_count + self.ordinary_count);
             self.messages.drain(self.system_count..self.feedback_start);

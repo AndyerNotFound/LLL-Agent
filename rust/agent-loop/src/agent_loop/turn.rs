@@ -173,7 +173,9 @@ impl AgentLoop {
                 Ok(reply) => reply,
                 Err(error) => {
                     // Keep the ordinary transcript on failures as in an unprioritized turn.
-                    if matches!(verdict, AttemptVerdict::Settled) && !prompt.keeps_input_on_failure() {
+                    if matches!(verdict, AttemptVerdict::Settled)
+                        && !prompt.keeps_input_on_failure()
+                    {
                         prompt.commit(self, feedback);
                     }
                     return self.result(RunStatus::Error, Some(error.detail), progress);

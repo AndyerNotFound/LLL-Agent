@@ -834,13 +834,23 @@ mod tests {
         let model = Arc::new(RecordingModel::new());
         let runtime = runtime_with(model.clone(), AgentConfig::default());
         runtime.feedback().register_rule("final-reply", |signal| {
-            let FeedbackSignal::ContextLength { session_id, agent_id, .. } = signal else {
+            let FeedbackSignal::ContextLength {
+                session_id,
+                agent_id,
+                ..
+            } = signal
+            else {
                 return Vec::new();
             };
             // "hi" and "ack" each contribute four estimated tokens.
             if signal.crosses_context(8) {
                 vec![FeedbackAction::new(
-                    FeedbackSpec::new(session_id.clone(), agent_id.clone(), "final-reply", Value::Null),
+                    FeedbackSpec::new(
+                        session_id.clone(),
+                        agent_id.clone(),
+                        "final-reply",
+                        Value::Null,
+                    ),
                     FeedbackDelivery::Interrupt,
                 )]
             } else {
@@ -854,8 +864,15 @@ mod tests {
         assert_eq!(result.steps, 2);
         let prompt = model.last_prompt();
         assert_eq!(prompt[1].content.as_deref(), Some("ack"));
-        assert!(prompt[2].content.as_deref().unwrap().contains("final-reply"));
-        assert!(runtime.inbox().pending_feedback_for("session", "parent").is_empty());
+        assert!(prompt[2]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("final-reply"));
+        assert!(runtime
+            .inbox()
+            .pending_feedback_for("session", "parent")
+            .is_empty());
     }
 
     fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
