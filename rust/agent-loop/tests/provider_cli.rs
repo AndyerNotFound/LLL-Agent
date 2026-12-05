@@ -404,8 +404,8 @@ fn show_and_list_redact_every_credential() {
             "protocol": "anthropic",
             "base_url": "https://alpha.invalid/v1",
             "headers": {
-                "x-api-key": "sk-custom-header-secret",
-                "Content-Type": "application/json"
+                "x-custom-token": "***",
+                "x-tenant": "tenant-a"
             },
             "proxy": {
                 "mode": "proxy",
