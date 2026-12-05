@@ -321,7 +321,7 @@ fn providers_add(
         definition["proxy"] = proxy;
     }
     if let Some(key_id) = &args.key_id {
-        let secret = args.first_key().into_json(stdin)?;
+        let secret = args.first_key().to_json(stdin)?;
         definition["keys"] = json!([{"id": key_id, "secret": secret}]);
     }
     let provider: ProviderConfig =
@@ -502,7 +502,7 @@ fn providers_test(path: &Path, args: &ProviderTestArgs) -> Result<(), ProviderEr
 
 fn keys_add(path: &Path, args: &KeysAddArgs, stdin: &mut StdinUser) -> Result<(), ProviderError> {
     let mut editor = Editor::open(path, &args.modify)?;
-    let secret = args.secret.into_json(stdin)?;
+    let secret = args.secret.to_json(stdin)?;
     let proxy = read_proxy(args.proxy_file.as_deref(), false, stdin)?;
     {
         let provider = editor
@@ -816,7 +816,7 @@ fn upsert_provider(settings: &mut ProvidersConfig, provider: ProviderConfig) {
 }
 
 impl SecretFlags {
-    fn into_json(&self, stdin: &mut StdinUser) -> Result<Value, ProviderError> {
+    fn to_json(&self, stdin: &mut StdinUser) -> Result<Value, ProviderError> {
         let chosen = usize::from(self.env.is_some())
             + usize::from(self.file.is_some())
             + usize::from(self.stdin)

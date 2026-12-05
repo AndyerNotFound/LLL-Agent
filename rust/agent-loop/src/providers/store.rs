@@ -410,7 +410,7 @@ pub fn redacted_config(settings: &ProvidersConfig) -> Result<Value, ProviderErro
 
 /// Redacts a generic configuration value in place.
 pub fn redact_value(value: &mut Value) {
-    redact_node(value, None, false);
+    redact_node(value, false);
 }
 
 /// Sanitized diagnostic for a schema mismatch.
@@ -671,11 +671,11 @@ fn lock_writer(parent: &Path, name: &std::ffi::OsStr) -> Result<File, ProviderEr
 
 /// Depth-first, context-aware redaction.
 ///
-/// `field` is the key that owns `value`; `in_headers` marks the immediate members of a
+/// `in_headers` marks the immediate members of a
 /// `headers` map. Route candidate selector lists (`candidates[].keys`) are strings, not
 /// maps, so they walk through untouched while `keys[]` entries (key definitions) are
 /// redacted further down.
-fn redact_node(value: &mut Value, field: Option<&str>, in_headers: bool) {
+fn redact_node(value: &mut Value, in_headers: bool) {
     match value {
         Value::Object(map) => {
             if map.get("source").and_then(Value::as_str) == Some("inline")
@@ -704,12 +704,12 @@ fn redact_node(value: &mut Value, field: Option<&str>, in_headers: bool) {
                     *child = Value::String(REDACTED.to_string());
                     continue;
                 }
-                redact_node(child, Some(name.as_str()), headers);
+                redact_node(child, headers);
             }
         }
         Value::Array(items) => {
             for item in items {
-                redact_node(item, field, in_headers);
+                redact_node(item, in_headers);
             }
         }
         _ => {}

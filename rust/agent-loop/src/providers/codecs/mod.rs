@@ -713,7 +713,7 @@ mod tests {
             "anthropic": {"required": true, "blocks": []},
         }));
         let options = options(Protocol::OpenaiChat, &headers);
-        let error = build_request(&options, &[message.clone()], &[]).unwrap_err();
+        let error = build_request(&options, std::slice::from_ref(&message), &[]).unwrap_err();
         assert!(error.detail.contains("cannot be replayed"));
         assert!(
             !error.detail.contains("anthropic-version"),

@@ -11,6 +11,9 @@ use reqwest::{Method, Proxy, StatusCode};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
+/// Callback that consumes streamed response bytes as they arrive.
+type ChunkSink<'a> = &'a mut dyn FnMut(&[u8]) -> Result<(), NetworkError>;
+
 pub(super) fn build_client(
     module: &ModuleConfig,
     route: &ProxyRoute,
@@ -112,7 +115,7 @@ fn send_once_inner(
     request: &NetworkRequest,
     deadline: Instant,
     cancellation: &CancellationToken,
-    mut on_chunk: Option<&mut dyn FnMut(&[u8]) -> Result<(), NetworkError>>,
+    mut on_chunk: Option<ChunkSink<'_>>,
 ) -> Result<NetworkResponse, NetworkError> {
     let mut current = request.clone();
     let mut redirects = 0;
