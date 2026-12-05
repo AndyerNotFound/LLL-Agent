@@ -300,7 +300,10 @@ mod tests {
             [first, second, later]
         );
         assert_eq!(feedback.release_for("session", "agent", &[later]), 1);
-        assert_eq!(feedback.release_for("session", "agent", &[second, first]), 2);
+        assert_eq!(
+            feedback.release_for("session", "agent", &[second, first]),
+            2
+        );
         assert_eq!(
             ids(feedback.drain_for("session", "agent")),
             [first, second, later]

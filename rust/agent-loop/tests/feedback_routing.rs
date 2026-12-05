@@ -86,10 +86,16 @@ fn idle_loop_adds_only_released_observations_on_explicit_resume() {
         )
         .unwrap();
     let held = feedback
-        .schedule(5, FeedbackSpec::new("session-a", "agent-a", "fixture", json!(1)))
+        .schedule(
+            5,
+            FeedbackSpec::new("session-a", "agent-a", "fixture", json!(1)),
+        )
         .unwrap();
 
-    assert_eq!(agent.run(Some("initial request")).status, RunStatus::Completed);
+    assert_eq!(
+        agent.run(Some("initial request")).status,
+        RunStatus::Completed
+    );
     assert_eq!(feedback.now(), 0);
     assert!(feedback.ready_for("session-a", "agent-a").is_empty());
     feedback.advance_to(10).unwrap();
@@ -307,7 +313,12 @@ fn released_feedback_coexists_with_task_inbox() {
     ));
     let feedback = runtime.feedback();
     let id = feedback
-        .publish(FeedbackSpec::new("session-a", "agent-a", "fixture", Value::Null))
+        .publish(FeedbackSpec::new(
+            "session-a",
+            "agent-a",
+            "fixture",
+            Value::Null,
+        ))
         .unwrap();
     assert_eq!(feedback.release_for("session-a", "agent-a", &[id]), 1);
 
@@ -323,6 +334,9 @@ fn released_feedback_coexists_with_task_inbox() {
     assert_eq!(observations(&prompt[2..])[0]["id"], json!(id));
     assert_eq!(inbox.pending_message_count(), 0);
     assert_eq!(inbox.pending_status_count(), 0);
-    assert_eq!(inbox.latest("poll-fixture").unwrap().result, "partial fixture");
+    assert_eq!(
+        inbox.latest("poll-fixture").unwrap().result,
+        "partial fixture"
+    );
     assert!(runtime.tasks().is_empty());
 }
