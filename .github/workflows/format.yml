@@ -4,6 +4,8 @@ name: Format (temporary)
 # formatted without a local Rust toolchain. Removed once the tree is formatted.
 
 on:
+  push:
+    branches: [ci/format]
   workflow_dispatch:
 
 jobs:
