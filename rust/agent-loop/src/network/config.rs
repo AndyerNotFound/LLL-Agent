@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::net::IpAddr;
 
 use ipnet::IpNet;
 use reqwest::Certificate;
@@ -80,6 +79,7 @@ impl NetworkConfig {
     /// No I/O; errors do not echo raw URLs, credentials or malformed identifiers.
     pub fn validate(&self) -> Result<(), NetworkError> {
         self.default_proxy.validate("default_proxy")?;
+        super::policy::validate_proxy(&self.default_proxy)?;
         // `Network::module` is responsible for unknown ids; an empty map is legal here.
         self.limits.validate()?;
         for host in &self.trusted_http_hosts {
@@ -89,6 +89,7 @@ impl NetworkConfig {
             validate_module_id(id)?;
             if let Some(proxy) = &module.proxy {
                 proxy.validate(&format!("module {id:?}"))?;
+                super::policy::validate_proxy(proxy)?;
             }
             module.retry.validate(id)?;
         }
@@ -104,6 +105,8 @@ pub struct ModuleConfig {
     pub kind: ModuleKind,
     /// Explicit route; `None` inherits [`NetworkConfig::default_proxy`].
     pub proxy: Option<ProxyRoute>,
+    /// Effective only for agents. Tool identities always clamp retries to zero,
+    /// including when loading older or permissively generated settings.
     pub retry: RetryPolicy,
     /// Extra roots trusted for this module only. Contents are never logged.
     pub additional_root_certificates: Vec<TrustAnchor>,
@@ -371,7 +374,12 @@ impl fmt::Debug for ProxyRoute {
 
 /// Additional root certificate, as submitted by a config file.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "format", content = "data", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "format",
+    content = "data",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum TrustAnchor {
     Pem(String),
     Der(Vec<u8>),
@@ -388,22 +396,32 @@ impl TrustAnchor {
         let bad = || invalid("invalid additional root certificate");
         let certificates = match self {
             TrustAnchor::Pem(pem) => {
-                if pem.len() > 1_048_576 { return Err(bad()); }
-                rustls_pemfile::certs(&mut pem.as_bytes()).collect::<Result<Vec<_>, _>>()
+                if pem.len() > 1_048_576 {
+                    return Err(bad());
+                }
+                rustls_pemfile::certs(&mut pem.as_bytes())
+                    .collect::<Result<Vec<_>, _>>()
                     .map_err(|_| bad())?
             }
             TrustAnchor::Der(der) => {
-                if der.len() > 1_048_576 { return Err(bad()); }
+                if der.len() > 1_048_576 {
+                    return Err(bad());
+                }
                 vec![rustls::pki_types::CertificateDer::from(der.clone())]
             }
         };
-        if certificates.is_empty() || certificates.len() > 64 { return Err(bad()); }
+        if certificates.is_empty() || certificates.len() > 64 {
+            return Err(bad());
+        }
         let mut roots = rustls::RootCertStore::empty();
-        for certificate in certificates { roots.add(certificate).map_err(|_| bad())?; }
+        for certificate in certificates {
+            roots.add(certificate).map_err(|_| bad())?;
+        }
         match self {
             TrustAnchor::Pem(pem) => Certificate::from_pem(pem.as_bytes()),
             TrustAnchor::Der(der) => Certificate::from_der(der),
-        }.map_err(|_| bad())
+        }
+        .map_err(|_| bad())
     }
 }
 
@@ -464,7 +482,9 @@ impl RequestLimits {
             )));
         }
         if self.max_response_bytes == 0 {
-            return Err(invalid("limits.max_response_bytes must be greater than zero"));
+            return Err(invalid(
+                "limits.max_response_bytes must be greater than zero",
+            ));
         }
         if self.max_response_bytes > MAX_RESPONSE_BYTES_CEILING {
             return Err(invalid(format!(
@@ -495,7 +515,9 @@ fn validate_module_id(id: &str) -> Result<(), NetworkError> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
     if !valid {
-        return Err(invalid("module id may contain only ASCII letters, digits, '_', '-' and '.'"));
+        return Err(invalid(
+            "module id may contain only ASCII letters, digits, '_', '-' and '.'",
+        ));
     }
     Ok(())
 }
@@ -503,32 +525,10 @@ fn validate_module_id(id: &str) -> Result<(), NetworkError> {
 /// Rejects entries that the host security policy would refuse anyway (empty entries,
 /// controls, wildcards, URL parts, ports). Canonicalization itself stays in `policy`.
 fn validate_trusted_host(host: &str) -> Result<(), NetworkError> {
-    if host.is_empty() {
-        return Err(invalid("trusted_http_hosts must not contain empty entries"));
-    }
     if !host.is_ascii() {
         return Err(invalid("trusted host entry must be ASCII (use punycode)"));
     }
-    if host.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(invalid("trusted host entry must not contain whitespace or control characters"));
-    }
-    if host.contains('*') {
-        return Err(invalid("trusted host entry must be exact; wildcards are not supported"));
-    }
-    if host.contains(['/', '@', '?', '#', '\\']) {
-        return Err(invalid("trusted host entry must be a host (without port), not a URL"));
-    }
-    // Ports are not part of trust: the policy layer canonicalizes hosts and treats
-    // `example.com:8080` as invalid, so rejecting the port here keeps both layers in
-    // agreement instead of letting `validate` accept what the policy later refuses.
-    let bare = host
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(host);
-    if bare.parse::<IpAddr>().is_err() && host.contains(':') {
-        return Err(invalid("trusted host entry must not include a port; trust the host alone"));
-    }
-    Ok(())
+    super::policy::canonical_trusted_host(host).map(|_| ())
 }
 
 #[cfg(test)]

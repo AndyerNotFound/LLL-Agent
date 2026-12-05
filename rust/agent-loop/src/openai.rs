@@ -14,6 +14,7 @@ pub struct OpenAiCompatibleClient {
     model: Option<String>,
     timeout: Duration,
     module_id: String,
+    server_idempotency: bool,
 }
 
 impl OpenAiCompatibleClient {
@@ -23,15 +24,27 @@ impl OpenAiCompatibleClient {
         model: Option<String>,
         timeout: Duration,
     ) -> Result<Self, String> {
-        if timeout.is_zero() { return Err("model timeout must be nonzero".into()); }
-        let mut url = NetworkRequest::new(Method::POST, base_url)
-            .map_err(|e| e.to_string())?.url;
-        let base = url.path().trim_end_matches('/');
-        if !base.ends_with("/chat/completions") {
-            let path = format!("{base}/chat/completions");
-            url.set_path(&path);
+        if timeout.is_zero() {
+            return Err("model timeout must be nonzero".into());
         }
-        Ok(Self { endpoint: url.into(), api_key, model, timeout, module_id: "model".into() })
+        let mut url = NetworkRequest::new(Method::POST, base_url)
+            .map_err(|e| e.to_string())?
+            .url;
+        let base = url.path().trim_end_matches('/');
+        let path = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        };
+        url.set_path(&path);
+        Ok(Self {
+            endpoint: url.into(),
+            api_key,
+            model,
+            timeout,
+            module_id: "model".into(),
+            server_idempotency: false,
+        })
     }
 
     /// Select a host-registered agent-class policy (including its own proxy).
@@ -39,10 +52,20 @@ impl OpenAiCompatibleClient {
         self.module_id = module_id.into();
         self
     }
+
+    /// Opt in only when this provider documents server-side Idempotency-Key
+    /// deduplication. Each logical completion gets a fresh random key, retained
+    /// across its network retries. OpenAI compatibility alone is not sufficient.
+    pub fn with_server_idempotency(mut self, supported: bool) -> Self {
+        self.server_idempotency = supported;
+        self
+    }
 }
 
 impl ModelClient for OpenAiCompatibleClient {
-    fn manages_network_retries(&self) -> bool { true }
+    fn manages_network_retries(&self) -> bool {
+        true
+    }
 
     fn complete_with_context(
         &self,
@@ -51,7 +74,11 @@ impl ModelClient for OpenAiCompatibleClient {
         config: &AgentConfig,
         context: &ModelContext<'_>,
     ) -> Result<ModelCompletion, ModelFailure> {
-        let module = context.network.agent_module(&self.module_id).map_err(model_network_failure)?;
+        let module = context
+            .network
+            .ok_or_else(|| ModelFailure::new(ModelFailureKind::Fatal, "model network context is missing"))?
+            .agent_module(&self.module_id)
+            .map_err(model_network_failure)?;
         let model = self.model.as_deref().unwrap_or(&config.model);
         let mut body = json!({"model": model, "messages": messages, "stream": false});
         if !tools.is_empty() {
@@ -59,19 +86,26 @@ impl ModelClient for OpenAiCompatibleClient {
             body["tool_choice"] = json!("auto");
         }
         let mut request = NetworkRequest::new(Method::POST, &self.endpoint)
-            .and_then(|request| request.json(&body)).map_err(model_network_failure)?;
+            .and_then(|request| request.json(&body))
+            .map_err(model_network_failure)?;
         request.timeout = Some(self.timeout);
         if let Some(key) = &self.api_key {
-            request = request.header("authorization", &format!("Bearer {key}"))
+            request = request
+                .header("authorization", &format!("Bearer {key}"))
                 .map_err(model_network_failure)?;
         }
-        // OpenAI-compatible does not imply server-side Idempotency-Key support.
-        // Do not opt into replaying POST after an ambiguous failure/HTTP error.
-        let response = module.execute(request, context.cancellation).map_err(model_network_failure)?;
+        if self.server_idempotency {
+            // This is a uniqueness token, not an authentication secret.
+            request = request.with_idempotency_key(&format!("lll-model-{:032x}", fastrand::u128(..)))
+                .map_err(model_network_failure)?;
+        }
+        let response = module
+            .execute(request, context.cancellation)
+            .map_err(model_network_failure)?;
         let retries = response.attempts.saturating_sub(1);
-        let text = response.text().map_err(model_network_failure)?;
         if !response.status.is_success() {
-            let kind = if looks_like_context_overflow(text) {
+            let text = String::from_utf8_lossy(&response.body);
+            let kind = if response.status.as_u16() == 400 && looks_like_context_overflow(&text) {
                 ModelFailureKind::ContextOverflow
             } else if response.status.as_u16() == 429 {
                 ModelFailureKind::RateLimit
@@ -82,27 +116,47 @@ impl ModelClient for OpenAiCompatibleClient {
             };
             // Error bodies can echo input or credentials. Use them for local
             // classification only, never copy them into model/inbox/log errors.
-            return Err(ModelFailure::new(kind, format!("model HTTP request returned {}", response.status.as_u16()))
-                .with_retries(retries));
+            return Err(ModelFailure::new(
+                kind,
+                format!("model HTTP request returned {}", response.status.as_u16()),
+            )
+            .with_retries(retries));
         }
+        let text = response.text().map_err(model_network_failure)?;
         let reply = parse_reply(text).map_err(|_| {
-            ModelFailure::new(ModelFailureKind::Fatal, "invalid model response").with_retries(retries)
+            ModelFailure::new(ModelFailureKind::Fatal, "invalid model response")
+                .with_retries(retries)
         })?;
         Ok(ModelCompletion { reply, retries })
     }
 
-    fn complete(&self, messages: &[Message], tools: &[Value], config: &AgentConfig) -> Result<Reply, ModelFailure> {
+    fn complete(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+    ) -> Result<Reply, ModelFailure> {
         let network = NetworkClient::new(config.network.clone()).map_err(model_network_failure)?;
-        self.complete_with_context(messages, tools, config, &ModelContext {
-            network: &network, cancellation: &CancellationToken::default(),
-        }).map(|completion| completion.reply)
+        self.complete_with_context(
+            messages,
+            tools,
+            config,
+            &ModelContext {
+                network: Some(&network),
+                cancellation: &CancellationToken::default(),
+            },
+        )
+        .map(|completion| completion.reply)
     }
 }
 
 fn model_network_failure(error: NetworkError) -> ModelFailure {
     let kind = match error.kind {
-        NetworkErrorKind::Connect | NetworkErrorKind::Timeout | NetworkErrorKind::Connection
-            | NetworkErrorKind::ResponseBody | NetworkErrorKind::Proxy => ModelFailureKind::Transient,
+        NetworkErrorKind::Connect
+        | NetworkErrorKind::Timeout
+        | NetworkErrorKind::Connection
+        | NetworkErrorKind::ResponseBody
+        | NetworkErrorKind::Proxy => ModelFailureKind::Transient,
         _ => ModelFailureKind::Fatal,
     };
     ModelFailure::new(kind, error.to_string()).with_retries(error.attempts.saturating_sub(1))

@@ -13,7 +13,8 @@ pub struct NetworkRequest {
     pub url: Url,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
-    /// May only reduce the configured total and per-attempt timeout.
+    /// May only reduce the configured per-attempt timeout. Overall retry time
+    /// remains bounded by RequestLimits::total_timeout_millis and cancellation.
     pub timeout: Option<Duration>,
     pub(crate) idempotency_key: Option<HeaderValue>,
 }
@@ -21,7 +22,10 @@ pub struct NetworkRequest {
 impl NetworkRequest {
     pub fn new(method: Method, url: &str) -> Result<Self, NetworkError> {
         if url.len() > 16_384 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid request URL"));
+            return Err(NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "invalid request URL",
+            ));
         }
         let url = Url::parse(url).map_err(|_| {
             NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid request URL")
@@ -39,12 +43,21 @@ impl NetworkRequest {
 
     pub fn header(mut self, name: &str, value: &str) -> Result<Self, NetworkError> {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-            NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid request header name")
+            NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "invalid request header name",
+            )
         })?;
         let mut value = HeaderValue::from_str(value).map_err(|_| {
-            NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid request header value")
+            NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "invalid request header value",
+            )
         })?;
-        if matches!(name.as_str(), "authorization" | "cookie" | "x-api-key" | "api-key") {
+        if matches!(
+            name.as_str(),
+            "authorization" | "cookie" | "x-api-key" | "api-key"
+        ) {
             value.set_sensitive(true);
         }
         self.headers.insert(name, value);
@@ -53,9 +66,13 @@ impl NetworkRequest {
 
     pub fn json<T: Serialize + ?Sized>(mut self, body: &T) -> Result<Self, NetworkError> {
         self.body = serde_json::to_vec(body).map_err(|_| {
-            NetworkError::new(NetworkErrorKind::InvalidRequest, "request JSON could not be encoded")
+            NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "request JSON could not be encoded",
+            )
         })?;
-        self.headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.headers
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         Ok(self)
     }
 
@@ -63,7 +80,10 @@ impl NetworkRequest {
     /// this header. A stable key is retained across retries and same-origin hops.
     pub fn with_idempotency_key(mut self, key: &str) -> Result<Self, NetworkError> {
         if key.is_empty() || key.len() > 255 {
-            return Err(NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid idempotency key"));
+            return Err(NetworkError::new(
+                NetworkErrorKind::InvalidRequest,
+                "invalid idempotency key",
+            ));
         }
         let mut value = HeaderValue::from_str(key).map_err(|_| {
             NetworkError::new(NetworkErrorKind::InvalidRequest, "invalid idempotency key")
@@ -134,7 +154,11 @@ mod tests {
     #[test]
     fn unsafe_replay_requires_explicit_server_idempotency_support() {
         let request = NetworkRequest::new(Method::POST, "https://example.com/").unwrap();
-        assert!(!request.clone().header("idempotency-key", "present-only").unwrap().replayable());
+        assert!(!request
+            .clone()
+            .header("idempotency-key", "present-only")
+            .unwrap()
+            .replayable());
         let mut opted_in = request.with_idempotency_key("stable").unwrap();
         assert!(opted_in.replayable());
         opted_in.headers.remove("idempotency-key");
@@ -145,8 +169,10 @@ mod tests {
     fn url_and_debug_never_expose_credentials() {
         assert!(NetworkRequest::new(Method::GET, "https://user:pass@example.com").is_err());
         assert!(NetworkRequest::new(Method::GET, "https://example.com/\npath").is_err());
-        let request = NetworkRequest::new(Method::GET, "https://example.com/?key=secret").unwrap()
-            .header("x-custom-secret", "another-secret").unwrap();
+        let request = NetworkRequest::new(Method::GET, "https://example.com/?key=secret")
+            .unwrap()
+            .header("x-custom-secret", "another-secret")
+            .unwrap();
         let debug = format!("{request:?}");
         assert!(!debug.contains("secret"));
         assert!(!debug.contains("example.com"));

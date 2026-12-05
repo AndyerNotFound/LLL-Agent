@@ -94,7 +94,10 @@ impl TestCert {
         distinguished_name.push(DnType::CommonName, "lll-agent-loop test authority");
         params.distinguished_name = distinguished_name;
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+        params.key_usages = vec![
+            KeyUsagePurpose::KeyCertSign,
+            KeyUsagePurpose::DigitalSignature,
+        ];
         let cert = params
             .self_signed(&key)
             .expect("self-sign authority certificate");

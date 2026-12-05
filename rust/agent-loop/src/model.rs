@@ -154,7 +154,8 @@ impl ModelFailure {
 
 /// Host-owned network and cancellation state for one model operation.
 pub struct ModelContext<'a> {
-    pub network: &'a crate::network::NetworkClient,
+    /// None for offline/scripted adapters; network-managed adapters receive Some.
+    pub network: Option<&'a crate::network::NetworkClient>,
     pub cancellation: &'a crate::tool::CancellationToken,
 }
 
@@ -166,7 +167,9 @@ pub struct ModelCompletion {
 pub trait ModelClient: Send + Sync {
     /// True for adapters which delegate retry/replay decisions to NetworkClient.
     /// AgentLoop must not multiply their attempt budget with its legacy loop.
-    fn manages_network_retries(&self) -> bool { false }
+    fn manages_network_retries(&self) -> bool {
+        false
+    }
 
     fn complete_with_context(
         &self,
@@ -175,7 +178,8 @@ pub trait ModelClient: Send + Sync {
         config: &crate::config::AgentConfig,
         _context: &ModelContext<'_>,
     ) -> Result<ModelCompletion, ModelFailure> {
-        self.complete(messages, tools, config).map(|reply| ModelCompletion { reply, retries: 0 })
+        self.complete(messages, tools, config)
+            .map(|reply| ModelCompletion { reply, retries: 0 })
     }
 
     fn complete(

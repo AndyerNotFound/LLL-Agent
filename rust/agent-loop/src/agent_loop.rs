@@ -1,7 +1,9 @@
 use crate::config::AgentConfig;
 use crate::context_compactor::ContextCompactor;
 use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
-use crate::model::{Message, ModelClient, ModelContext, ModelFailure, ModelFailureKind, Role, Usage};
+use crate::model::{
+    Message, ModelClient, ModelContext, ModelFailure, ModelFailureKind, Role, Usage,
+};
 use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
@@ -130,9 +132,16 @@ impl AgentRuntime {
 
     /// Lazily initialized once; malformed transport settings fail closed.
     pub fn network(&self) -> Result<&NetworkClient, NetworkError> {
-        self.inner.network.get_or_init(|| {
-            NetworkClient::with_security_mode(self.inner.config.network.clone(), self.inner.security.clone())
-        }).as_ref().map_err(Clone::clone)
+        self.inner
+            .network
+            .get_or_init(|| {
+                NetworkClient::with_security_mode(
+                    self.inner.config.network.clone(),
+                    self.inner.security.clone(),
+                )
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Host security-module hook, shared by all model/tool network adapters.
@@ -872,14 +881,21 @@ impl AgentLoop {
             if self.is_aborted() {
                 return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
             }
-            let network = self.runtime.network().map_err(|error| {
-                ModelFailure::new(ModelFailureKind::Fatal, error.to_string())
-            })?;
+            let network = if self.runtime.inner.model.manages_network_retries() {
+                Some(self.runtime.network().map_err(|error| {
+                    ModelFailure::new(ModelFailureKind::Fatal, error.to_string())
+                })?)
+            } else {
+                None
+            };
             let outcome = self.runtime.inner.model.complete_with_context(
                 &self.messages,
                 &schemas,
                 &self.runtime.inner.config,
-                &ModelContext { network, cancellation: &self.cancellation },
+                &ModelContext {
+                    network,
+                    cancellation: &self.cancellation,
+                },
             );
             if let Err(error) = &outcome {
                 *retries_total = retries_total.saturating_add(error.retries);
@@ -910,8 +926,12 @@ impl AgentLoop {
                         .retry_backoff_millis
                         .saturating_mul(1_u64 << attempts.min(4));
                     let until = Instant::now().checked_add(Duration::from_millis(delay));
-                    while let Some(remaining) = until.map(|at| at.saturating_duration_since(Instant::now())) {
-                        if remaining.is_zero() { break; }
+                    while let Some(remaining) =
+                        until.map(|at| at.saturating_duration_since(Instant::now()))
+                    {
+                        if remaining.is_zero() {
+                            break;
+                        }
                         if self.is_aborted() {
                             return Err(ModelFailure::new(ModelFailureKind::Fatal, "aborted"));
                         }

@@ -1,4 +1,7 @@
-use super::{Backoff, ModuleKind, NetworkError, NetworkErrorKind, NetworkRequest, RetryErrorKind, RetryPolicy};
+use super::{
+    Backoff, ModuleKind, NetworkError, NetworkErrorKind, NetworkRequest, RetryErrorKind,
+    RetryPolicy,
+};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use std::time::{Duration, SystemTime};
 
@@ -28,7 +31,8 @@ pub(super) fn retry_status(
     request: &NetworkRequest,
     status: u16,
 ) -> bool {
-    kind == ModuleKind::Agent && request.replayable()
+    kind == ModuleKind::Agent
+        && request.replayable()
         && !matches!(status, 401 | 403 | 407)
         && policy.retry_statuses.contains(&status)
 }
@@ -43,28 +47,41 @@ pub(super) fn delay(
 ) -> Duration {
     let multiplier = match policy.backoff {
         Backoff::Fixed => 1,
-        Backoff::Exponential => 1_u64.checked_shl(retry_index.min(63) as u32).unwrap_or(u64::MAX),
+        Backoff::Exponential => 1_u64
+            .checked_shl(retry_index.min(63) as u32)
+            .unwrap_or(u64::MAX),
     };
-    let mut millis = policy.initial_interval_millis.saturating_mul(multiplier).min(policy.max_interval_millis);
+    let mut millis = policy
+        .initial_interval_millis
+        .saturating_mul(multiplier)
+        .min(policy.max_interval_millis);
     if policy.jitter && millis > 1 {
         millis = fastrand::u64(millis / 2..=millis);
     }
     let backoff = Duration::from_millis(millis);
-    if !policy.respect_retry_after { return backoff; }
-    let server = headers.and_then(|h| h.get(RETRY_AFTER)).and_then(|h| h.to_str().ok()).and_then(|raw| {
-        if let Ok(seconds) = raw.trim().parse::<u64>() {
-            Some(Duration::from_secs(seconds))
-        } else {
-            httpdate::parse_http_date(raw).ok().map(|at| at.duration_since(now).unwrap_or_default())
-        }
-    }).unwrap_or_default();
+    if !policy.respect_retry_after {
+        return backoff;
+    }
+    let server = headers
+        .and_then(|h| h.get(RETRY_AFTER))
+        .and_then(|h| h.to_str().ok())
+        .and_then(|raw| {
+            if let Ok(seconds) = raw.trim().parse::<u64>() {
+                Some(Duration::from_secs(seconds))
+            } else {
+                httpdate::parse_http_date(raw)
+                    .ok()
+                    .map(|at| at.duration_since(now).unwrap_or_default())
+            }
+        })
+        .unwrap_or_default();
     backoff.max(server)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::{Method, header::HeaderValue};
+    use reqwest::{header::HeaderValue, Method};
 
     #[test]
     fn tools_and_permanent_errors_cannot_be_retried_even_if_policy_is_permissive() {
@@ -73,8 +90,18 @@ mod tests {
         let connect = NetworkError::new(NetworkErrorKind::Connect, "connect").before_send();
         assert!(!retry_error(ModuleKind::Tool, &policy, &request, &connect));
         assert!(!retry_status(ModuleKind::Tool, &policy, &request, 503));
-        for kind in [NetworkErrorKind::Certificate, NetworkErrorKind::Forbidden, NetworkErrorKind::InvalidRequest, NetworkErrorKind::Cancelled] {
-            assert!(!retry_error(ModuleKind::Agent, &policy, &request, &NetworkError::new(kind, "failure")));
+        for kind in [
+            NetworkErrorKind::Certificate,
+            NetworkErrorKind::Forbidden,
+            NetworkErrorKind::InvalidRequest,
+            NetworkErrorKind::Cancelled,
+        ] {
+            assert!(!retry_error(
+                ModuleKind::Agent,
+                &policy,
+                &request,
+                &NetworkError::new(kind, "failure")
+            ));
         }
     }
 
@@ -94,14 +121,26 @@ mod tests {
 
     #[test]
     fn delay_is_bounded_and_honors_both_retry_after_formats() {
-        let policy = RetryPolicy { jitter: false, ..RetryPolicy::default() };
+        let policy = RetryPolicy {
+            jitter: false,
+            ..RetryPolicy::default()
+        };
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
         assert_eq!(delay(&policy, 0, None, now), Duration::from_millis(200));
         assert_eq!(delay(&policy, 100, None, now), Duration::from_millis(5000));
         let mut headers = HeaderMap::new();
         headers.insert(RETRY_AFTER, HeaderValue::from_static("20"));
-        assert_eq!(delay(&policy, 0, Some(&headers), now), Duration::from_secs(20));
-        headers.insert(RETRY_AFTER, HeaderValue::from_str(&httpdate::fmt_http_date(now + Duration::from_secs(30))).unwrap());
-        assert_eq!(delay(&policy, 0, Some(&headers), now), Duration::from_secs(30));
+        assert_eq!(
+            delay(&policy, 0, Some(&headers), now),
+            Duration::from_secs(20)
+        );
+        headers.insert(
+            RETRY_AFTER,
+            HeaderValue::from_str(&httpdate::fmt_http_date(now + Duration::from_secs(30))).unwrap(),
+        );
+        assert_eq!(
+            delay(&policy, 0, Some(&headers), now),
+            Duration::from_secs(30)
+        );
     }
 }

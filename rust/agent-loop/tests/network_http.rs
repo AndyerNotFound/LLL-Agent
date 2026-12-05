@@ -79,7 +79,11 @@ fn defaults_describe_the_documented_contract() {
     assert!(!config.strict_security, "strict mode defaults to off");
     assert!(config.trusted_http_hosts.is_empty());
     assert!(config.trusted_http_cidrs.is_empty());
-    assert_eq!(config.modules.len(), 1, "only the model module is predefined");
+    assert_eq!(
+        config.modules.len(),
+        1,
+        "only the model module is predefined"
+    );
 
     let model = config
         .modules
@@ -132,10 +136,7 @@ fn unknown_and_misclassified_modules_are_rejected() {
         ModuleKind::Tool
     );
     assert_eq!(
-        client
-            .agent_module("model")
-            .expect("agent module")
-            .kind(),
+        client.agent_module("model").expect("agent module").kind(),
         ModuleKind::Agent
     );
 }
@@ -233,7 +234,10 @@ fn post_without_idempotency_key_is_never_replayed() {
         .expect("a rejected POST is still a response");
 
     assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(response.attempts, 1, "an unsafe method without opt-in is not replayed");
+    assert_eq!(
+        response.attempts, 1,
+        "an unsafe method without opt-in is not replayed"
+    );
     assert_eq!(server.wait_for_hits(1, Duration::from_secs(2)), 1);
     assert_eq!(server.quiet(Duration::from_millis(200)), 1);
 }
@@ -276,8 +280,12 @@ fn each_module_reaches_only_its_own_proxy() {
     let second = MockServer::spawn(|_, _| Reply::text(200, "second-proxy"));
 
     let mut config = NetworkConfig::default();
-    config.modules.insert("alpha".to_string(), proxied(&first.base_url()));
-    config.modules.insert("beta".to_string(), proxied(&second.base_url()));
+    config
+        .modules
+        .insert("alpha".to_string(), proxied(&first.base_url()));
+    config
+        .modules
+        .insert("beta".to_string(), proxied(&second.base_url()));
     let client = NetworkClient::new(config).expect("config must build");
 
     let alpha = client.tool_module("alpha").expect("alpha module");
@@ -285,7 +293,10 @@ fn each_module_reaches_only_its_own_proxy() {
 
     // `.invalid` never resolves: correct routing means the proxy answers, not DNS.
     let response = alpha
-        .execute(request(Method::GET, "http://origin.invalid/alpha"), &token())
+        .execute(
+            request(Method::GET, "http://origin.invalid/alpha"),
+            &token(),
+        )
         .expect("proxied request must be answered by the proxy");
     assert_eq!(response.text().expect("utf-8 body"), "first-proxy");
 
@@ -299,7 +310,10 @@ fn each_module_reaches_only_its_own_proxy() {
 
     let alpha_seen = first.requests();
     assert_eq!(alpha_seen.len(), 1);
-    assert!(alpha_seen[0].is_absolute_form(), "a proxy receives absolute-form targets");
+    assert!(
+        alpha_seen[0].is_absolute_form(),
+        "a proxy receives absolute-form targets"
+    );
     assert_eq!(alpha_seen[0].target, "http://origin.invalid/alpha");
     assert_eq!(alpha_seen[0].origin_target(), "/alpha");
 
@@ -406,14 +420,16 @@ fn env_isolation_child_uses_only_the_direct_route() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.text().expect("utf-8 body"), "child-direct");
     assert_eq!(server.wait_for_hits(1, Duration::from_secs(2)), 1);
-    assert!(!server.requests()[0].is_absolute_form(), "no proxy was used");
+    assert!(
+        !server.requests()[0].is_absolute_form(),
+        "no proxy was used"
+    );
 }
 
 #[test]
 fn strict_mode_blocks_untrusted_plaintext_without_connecting() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "untrusted"));
-    let mut config = NetworkConfig::default();
-    config.strict_security = true;
+    let config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
 
@@ -432,8 +448,7 @@ fn strict_mode_blocks_untrusted_plaintext_without_connecting() {
 #[test]
 fn security_toggle_flips_an_existing_module_client() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "reachable"));
-    let mut config = NetworkConfig::default();
-    config.strict_security = true;
+    let config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
     let security = client.security_mode();
@@ -470,8 +485,7 @@ fn security_toggle_flips_an_existing_module_client() {
 fn trusted_host_and_cidr_authorize_literal_destinations_only() {
     let server = MockServer::spawn(|_, _| Reply::text(200, "trusted"));
 
-    let mut by_host = NetworkConfig::default();
-    by_host.strict_security = true;
+    let mut by_host = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
     by_host.trusted_http_hosts.push("127.0.0.1".to_string());
     let client = NetworkClient::new(by_host).expect("config must build");
     let module = client.agent_module("model").expect("model module");
@@ -480,8 +494,7 @@ fn trusted_host_and_cidr_authorize_literal_destinations_only() {
         .expect("an exactly trusted host is allowed over plaintext");
     assert_eq!(response.status, StatusCode::OK);
 
-    let mut by_cidr = NetworkConfig::default();
-    by_cidr.strict_security = true;
+    let mut by_cidr = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
     by_cidr
         .trusted_http_cidrs
         .push("127.0.0.0/8".parse().expect("loopback CIDR"));
@@ -554,9 +567,9 @@ fn redirect_hops_are_revalidated_and_strip_cross_origin_credentials() {
 #[test]
 fn redirect_to_untrusted_destination_is_refused_before_connecting() {
     // `.invalid` must never be dialled: the hop is rejected by policy, not by DNS.
-    let redirector = MockServer::spawn(|_, _| Reply::redirect(302, "http://untrusted.invalid/next"));
-    let mut config = NetworkConfig::default();
-    config.strict_security = true;
+    let redirector =
+        MockServer::spawn(|_, _| Reply::redirect(302, "http://untrusted.invalid/next"));
+    let mut config = NetworkConfig { strict_security: true, ..NetworkConfig::default() };
     config.trusted_http_hosts.push("127.0.0.1".to_string());
     let client = NetworkClient::new(config).expect("config must build");
     let module = client.agent_module("model").expect("model module");
@@ -711,7 +724,10 @@ fn cancelled_and_expired_deadlines_stop_before_sending() {
         .err()
         .expect("a cancelled token must stop the request");
     assert_eq!(error.kind, NetworkErrorKind::Cancelled);
-    assert_eq!(error.attempts, 0, "nothing was sent, so nothing was attempted");
+    assert_eq!(
+        error.attempts, 0,
+        "nothing was sent, so nothing was attempted"
+    );
 
     let expired = CancellationToken::default().with_timeout(Duration::ZERO);
     let error = module

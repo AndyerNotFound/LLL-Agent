@@ -77,6 +77,21 @@ jobs:
           path: rust/agent-loop/Cargo.lock
           if-no-files-found: warn
 
+  rust-msrv:
+    name: Rust 1.75 compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.75.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/agent-loop -> target
+      - name: Check declared minimum Rust version
+        working-directory: rust/agent-loop
+        run: cargo check --locked --all-targets
+
   android-unit-test:
     if: ${{ !inputs.rust_only }}
     name: Android unit + Compose UI tests (Robolectric)

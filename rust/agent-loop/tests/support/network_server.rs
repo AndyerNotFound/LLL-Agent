@@ -397,10 +397,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<RecordedRequest>> {
     let mut headers = Vec::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
-            headers.push((
-                name.trim().to_ascii_lowercase(),
-                value.trim().to_string(),
-            ));
+            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
         }
     }
 

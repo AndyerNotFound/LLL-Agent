@@ -98,7 +98,10 @@ fn assert_certificate_rejection(error: &NetworkError) {
         NetworkErrorKind::Certificate,
         "unexpected error kind for a certificate failure: {error}"
     );
-    assert_eq!(error.attempts, 1, "certificate failures must not be retried");
+    assert_eq!(
+        error.attempts, 1,
+        "certificate failures must not be retried"
+    );
 }
 
 #[test]
@@ -175,7 +178,11 @@ fn untrusted_self_signed_certificate_is_rejected_without_retry() {
     let error = get(&module, &url).expect_err("untrusted certificate");
 
     assert_certificate_rejection(&error);
-    assert_eq!(server.accepted(), 1, "a certificate failure must not be retried");
+    assert_eq!(
+        server.accepted(),
+        1,
+        "a certificate failure must not be retried"
+    );
     assert_eq!(server.wait_for(1, TEST_TIMEOUT), vec![Connection::Rejected]);
 }
 
@@ -297,7 +304,11 @@ fn trust_anchors_are_scoped_to_the_module_that_declares_them() {
 
     assert_eq!(server.accepted(), 3, "one socket per request, none retried");
     let observed = server.wait_for(3, TEST_TIMEOUT);
-    let expected = vec![Connection::Rejected, Connection::Rejected, Connection::Served];
+    let expected = vec![
+        Connection::Rejected,
+        Connection::Rejected,
+        Connection::Served,
+    ];
     assert_eq!(observed, expected);
 }
 

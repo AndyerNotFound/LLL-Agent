@@ -67,7 +67,9 @@ impl ToolLoop {
                     if context.config.tool_timeout_millis == 0 {
                         context.cancellation.child()
                     } else {
-                        context.cancellation.with_timeout(Duration::from_millis(context.config.tool_timeout_millis))
+                        context
+                            .cancellation
+                            .with_timeout(Duration::from_millis(context.config.tool_timeout_millis))
                     }
                 })
                 .collect();
@@ -168,8 +170,9 @@ impl ToolLoop {
             }
             let mut foreground = context.clone();
             if context.config.tool_timeout_millis != 0 {
-                foreground.cancellation = context.cancellation.with_timeout(
-                    Duration::from_millis(context.config.tool_timeout_millis));
+                foreground.cancellation = context
+                    .cancellation
+                    .with_timeout(Duration::from_millis(context.config.tool_timeout_millis));
             }
             return match tool.execute(&foreground, call) {
                 Ok(result) => result,
