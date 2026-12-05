@@ -271,7 +271,10 @@ mod tests {
         );
         assert!(result.report.reached_after_tool_batch);
         assert_eq!(result.omitted.len(), 2);
-        assert!(result.omitted.iter().all(|(_, revision)| *revision == Some(1)));
+        assert!(result
+            .omitted
+            .iter()
+            .all(|(_, revision)| *revision == Some(1)));
     }
 
     #[test]

@@ -1356,8 +1356,14 @@ mod tests {
         let mut agent = runtime.new_loop("session", "parent", 0, true);
         agent.set_system_prompt("stable system prefix");
 
-        assert_eq!(agent.run(Some("first request")).status, RunStatus::Completed);
-        assert_eq!(agent.run(Some("second request")).status, RunStatus::Completed);
+        assert_eq!(
+            agent.run(Some("first request")).status,
+            RunStatus::Completed
+        );
+        assert_eq!(
+            agent.run(Some("second request")).status,
+            RunStatus::Completed
+        );
         let schemas = schemas_model.schemas();
         assert_eq!(schemas.len(), 2);
         assert_eq!(schemas[0], schemas[1]);
@@ -1373,7 +1379,11 @@ mod tests {
         let model = Arc::new(SchemaRecordingModel::new([
             Message::assistant_calls(
                 None,
-                vec![tool_call("call-1", "echo", serde_json::json!({"text":"done"}))],
+                vec![tool_call(
+                    "call-1",
+                    "echo",
+                    serde_json::json!({"text":"done"}),
+                )],
             ),
             Message::assistant_calls(
                 None,
@@ -1424,15 +1434,27 @@ mod tests {
         let model = Arc::new(SchemaRecordingModel::new([
             Message::assistant_calls(
                 None,
-                vec![tool_call("call-1", "echo", serde_json::json!({"text":"one"}))],
+                vec![tool_call(
+                    "call-1",
+                    "echo",
+                    serde_json::json!({"text":"one"}),
+                )],
             ),
             Message::assistant_calls(
                 None,
-                vec![tool_call("call-2", "echo", serde_json::json!({"text":"two"}))],
+                vec![tool_call(
+                    "call-2",
+                    "echo",
+                    serde_json::json!({"text":"two"}),
+                )],
             ),
             Message::assistant_calls(
                 None,
-                vec![tool_call("call-3", "echo", serde_json::json!({"text":"three"}))],
+                vec![tool_call(
+                    "call-3",
+                    "echo",
+                    serde_json::json!({"text":"three"}),
+                )],
             ),
             Message::assistant("goal reached"),
         ]));

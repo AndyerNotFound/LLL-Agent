@@ -162,13 +162,19 @@ mod tests {
         for index in 0..64 {
             ledger.record(&call(&format!("recent-{index}"), "echo", "{}"), true);
         }
-        assert_eq!(ledger.accept(&review("r4", "old", 1)), Ok(("echo".into(), 1)));
+        assert_eq!(
+            ledger.accept(&review("r4", "old", 1)),
+            Ok(("echo".into(), 1))
+        );
         ledger.record(&call("stale", "echo", "{}"), true);
         for index in 0..65 {
             ledger.record(&call(&format!("new-{index}"), "echo", "{}"), true);
         }
         assert!(ledger.accept(&review("r5", "stale", 1)).is_err());
-        assert_eq!(ledger.accept(&review("r6", "new-64", 8)), Ok(("echo".into(), 8)));
+        assert_eq!(
+            ledger.accept(&review("r6", "new-64", 8)),
+            Ok(("echo".into(), 8))
+        );
     }
 
     #[test]
@@ -177,7 +183,10 @@ mod tests {
         for index in 0..2049 {
             ledger.record(&call(&format!("call-{index}"), "echo", "{}"), true);
         }
-        assert_eq!(ledger.accept(&review("r1", "call-2048", 4)), Ok(("echo".into(), 4)));
+        assert_eq!(
+            ledger.accept(&review("r1", "call-2048", 4)),
+            Ok(("echo".into(), 4))
+        );
 
         ledger.record(&call("revision-call", "echo", "{}"), true);
         ledger.invalidate();

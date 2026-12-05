@@ -288,8 +288,11 @@ impl AgentLoop {
 
     fn collect_task_traffic(&mut self) {
         let inbox = self.runtime.inbox();
-        self.pending
-            .extend(Harness::collect_inbox(inbox, &self.session_id, &self.agent_id));
+        self.pending.extend(Harness::collect_inbox(
+            inbox,
+            &self.session_id,
+            &self.agent_id,
+        ));
     }
 
     fn call_model(

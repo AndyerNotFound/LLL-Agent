@@ -162,13 +162,9 @@ mod tests {
             _: &[Value],
             _: &AgentConfig,
         ) -> Result<Reply, ModelFailure> {
-            self.0
-                .lock()
-                .unwrap()
-                .pop_front()
-                .ok_or_else(|| {
-                    ModelFailure::new(ModelFailureKind::Fatal, "no scripted reply remains")
-                })
+            self.0.lock().unwrap().pop_front().ok_or_else(|| {
+                ModelFailure::new(ModelFailureKind::Fatal, "no scripted reply remains")
+            })
         }
     }
 
@@ -206,8 +202,8 @@ mod tests {
 
     #[test]
     fn agent_loop_hands_model_tool_calls_through_harness_and_back() {
-        let model = ReplySequence(std::sync::Mutex::new(
-            std::collections::VecDeque::from(vec![
+        let model = ReplySequence(std::sync::Mutex::new(std::collections::VecDeque::from(
+            vec![
                 Reply {
                     message: Message::assistant_calls(
                         None,
@@ -219,8 +215,8 @@ mod tests {
                     message: Message::assistant("world observed"),
                     usage: Usage::default(),
                 },
-            ]),
-        ));
+            ],
+        )));
         let tools = ToolRegistry::new();
         tools.register(EchoTool);
         let runtime = AgentRuntime::new(AgentConfig::default(), Arc::new(model), tools);
@@ -363,8 +359,16 @@ mod tests {
         let messages = Harness::collect_inbox(&inbox, "session", "agent-a");
 
         assert_eq!(messages.len(), 2);
-        assert!(messages[0].content.as_deref().unwrap().contains("progress: halfway"));
-        assert!(messages[0].content.as_deref().unwrap().contains("latest: latest output"));
+        assert!(messages[0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("progress: halfway"));
+        assert!(messages[0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("latest: latest output"));
         assert!(messages[1].content.as_deref().unwrap().contains("finished"));
         assert_eq!(inbox.pending_messages_for("session", "agent-b").len(), 1);
         assert!(Harness::collect_inbox(&inbox, "session", "agent-a").is_empty());
