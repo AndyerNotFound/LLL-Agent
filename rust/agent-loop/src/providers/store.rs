@@ -1011,7 +1011,7 @@ mod tests {
         for _ in 0..(MAX_CONFIG_DEPTH + 8) {
             document.push_str("{\"a\":");
         }
-        document.push_str("1");
+        document.push('1');
         for _ in 0..(MAX_CONFIG_DEPTH + 8) {
             document.push('}');
         }

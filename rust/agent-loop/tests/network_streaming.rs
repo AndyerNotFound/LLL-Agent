@@ -16,9 +16,11 @@ use std::time::Duration;
 const BODY: &str = "data: first\n\ndata: second\n\n";
 
 fn client(modules: &[(&str, ModuleConfig)], trusted: bool) -> NetworkClient {
-    let mut config = NetworkConfig::default();
-    config.strict_security = trusted;
-    config.trusted_http_hosts = vec!["127.0.0.1".into()];
+    let mut config = NetworkConfig {
+        strict_security: trusted,
+        trusted_http_hosts: vec!["127.0.0.1".into()],
+        ..NetworkConfig::default()
+    };
     for (id, module) in modules {
         config.modules.insert((*id).to_string(), module.clone());
     }
