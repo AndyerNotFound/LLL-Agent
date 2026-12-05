@@ -382,9 +382,7 @@ fn duplicate_keys_and_over_deep_documents_are_rejected() {
         deep.extend_from_slice(b"{\"a\":");
     }
     deep.extend_from_slice(b"1");
-    for _ in 0..80 {
-        deep.push(b'}');
-    }
+    deep.resize(deep.len() + 80, b'}');
     let output = run_stdin(
         &["--config", path.to_str().expect("path"), "config", "import"],
         &deep,
