@@ -175,6 +175,12 @@ pub(super) fn validate_request(request: &NetworkRequest) -> Result<(), NetworkEr
             "unsupported method or zero request timeout",
         ));
     }
+    if request.upload.is_some() && !request.body.is_empty() {
+        return Err(NetworkError::new(
+            NetworkErrorKind::InvalidRequest,
+            "request mixes buffered and streaming bodies",
+        ));
+    }
     for name in request.headers.keys() {
         if matches!(
             name.as_str(),

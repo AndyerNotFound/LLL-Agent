@@ -19,8 +19,11 @@ const MAX_MODULE_ID_LEN: usize = 128;
 const MAX_TIMEOUT_MILLIS: u64 = 3_600_000;
 /// Upper bound for a backoff interval (one hour).
 const MAX_INTERVAL_MILLIS: u64 = 3_600_000;
-/// Upper bound for a buffered response body (256 MiB).
-const MAX_RESPONSE_BYTES_CEILING: usize = 256 * 1024 * 1024;
+/// Upper bound for a request or response body (256 MiB).
+const MAX_BODY_BYTES_CEILING: usize = 256 * 1024 * 1024;
+const MAX_WORKER_THREADS: usize = 32;
+const MAX_IN_FLIGHT_REQUESTS: usize = 128;
+const MAX_IO_BUFFER_BYTES: usize = 1024 * 1024;
 /// Upper bound for followed redirects.
 const MAX_REDIRECTS_CEILING: usize = 32;
 /// Upper bound for retries after the first attempt.
@@ -47,6 +50,8 @@ pub struct NetworkConfig {
     pub trusted_http_cidrs: Vec<IpNet>,
     /// Route used by modules whose `proxy` is `None`.
     pub default_proxy: ProxyRoute,
+    /// Shared workers and per-transfer buffering across all modules.
+    pub io: NetworkIoConfig,
     /// Hard ceilings applied to every request.
     pub limits: RequestLimits,
     /// Per-module overrides, keyed by module id.
@@ -61,6 +66,7 @@ impl Default for NetworkConfig {
             trusted_http_hosts: Vec::new(),
             trusted_http_cidrs: Vec::new(),
             default_proxy: ProxyRoute::default(),
+            io: NetworkIoConfig::default(),
             limits: RequestLimits::default(),
             modules: default_modules(),
         }
@@ -81,6 +87,7 @@ impl NetworkConfig {
         self.default_proxy.validate("default_proxy")?;
         super::policy::validate_proxy(&self.default_proxy)?;
         // `Network::module` is responsible for unknown ids; an empty map is legal here.
+        self.io.validate()?;
         self.limits.validate()?;
         for host in &self.trusted_http_hosts {
             validate_trusted_host(host)?;
@@ -434,6 +441,68 @@ impl fmt::Debug for TrustAnchor {
     }
 }
 
+/// Shared I/O settings. Buffer sizes describe application-level chunks and do
+/// not change the OS socket buffers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkIoConfig {
+    /// Tokio network worker threads owned by one NetworkClient.
+    pub worker_threads: usize,
+    /// Active logical requests, including retries and unconsumed open responses.
+    pub max_in_flight_requests: usize,
+    /// Target size of one encoded upload chunk, with one chunk queued ahead.
+    pub upload_buffer_bytes: usize,
+    /// Maximum bytes delivered in one response chunk.
+    pub download_buffer_bytes: usize,
+    /// Maximum wait for the next response data while a body read is pending.
+    pub stream_idle_timeout_millis: u64,
+}
+
+impl Default for NetworkIoConfig {
+    fn default() -> Self {
+        Self {
+            worker_threads: 2,
+            max_in_flight_requests: 16,
+            upload_buffer_bytes: 16 * 1024,
+            download_buffer_bytes: 16 * 1024,
+            stream_idle_timeout_millis: 30_000,
+        }
+    }
+}
+
+impl NetworkIoConfig {
+    fn validate(&self) -> Result<(), NetworkError> {
+        for (name, value, ceiling) in [
+            ("worker_threads", self.worker_threads, MAX_WORKER_THREADS),
+            (
+                "max_in_flight_requests",
+                self.max_in_flight_requests,
+                MAX_IN_FLIGHT_REQUESTS,
+            ),
+            (
+                "upload_buffer_bytes",
+                self.upload_buffer_bytes,
+                MAX_IO_BUFFER_BYTES,
+            ),
+            (
+                "download_buffer_bytes",
+                self.download_buffer_bytes,
+                MAX_IO_BUFFER_BYTES,
+            ),
+        ] {
+            if !(1..=ceiling).contains(&value) {
+                return Err(invalid(format!("io.{name} must be in 1..={ceiling}")));
+            }
+        }
+        if !(1..=MAX_TIMEOUT_MILLIS).contains(&self.stream_idle_timeout_millis) {
+            return Err(invalid(format!(
+                "io.stream_idle_timeout_millis must be in 1..={MAX_TIMEOUT_MILLIS}"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Per-request ceilings. All values must stay finite: an "unlimited" limit is a bug.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -442,6 +511,7 @@ pub struct RequestLimits {
     pub request_timeout_millis: u64,
     /// Ceiling for the whole operation, including retries.
     pub total_timeout_millis: u64,
+    pub max_request_bytes: usize,
     pub max_response_bytes: usize,
     /// Redirects followed; `0` disables redirects entirely.
     pub max_redirects: usize,
@@ -453,6 +523,7 @@ impl Default for RequestLimits {
             connect_timeout_millis: 20_000,
             request_timeout_millis: 120_000,
             total_timeout_millis: 180_000,
+            max_request_bytes: 8 * 1024 * 1024,
             max_response_bytes: 8 * 1024 * 1024,
             max_redirects: 5,
         }
@@ -481,16 +552,15 @@ impl RequestLimits {
                 self.total_timeout_millis, self.request_timeout_millis
             )));
         }
-        if self.max_response_bytes == 0 {
-            return Err(invalid(
-                "limits.max_response_bytes must be greater than zero",
-            ));
-        }
-        if self.max_response_bytes > MAX_RESPONSE_BYTES_CEILING {
-            return Err(invalid(format!(
-                "limits.max_response_bytes {} exceeds {MAX_RESPONSE_BYTES_CEILING}",
-                self.max_response_bytes
-            )));
+        for (name, value) in [
+            ("max_request_bytes", self.max_request_bytes),
+            ("max_response_bytes", self.max_response_bytes),
+        ] {
+            if !(1..=MAX_BODY_BYTES_CEILING).contains(&value) {
+                return Err(invalid(format!(
+                    "limits.{name} must be in 1..={MAX_BODY_BYTES_CEILING}"
+                )));
+            }
         }
         if self.max_redirects > MAX_REDIRECTS_CEILING {
             return Err(invalid(format!(
@@ -839,6 +909,35 @@ mod tests {
     }
 
     #[test]
+    fn io_settings_default_and_validate_independently() {
+        let old = parse(r#"{"limits":{"max_response_bytes":64}}"#);
+        assert_eq!(old.io, NetworkIoConfig::default());
+        assert_eq!(old.limits.max_request_bytes, 8 * 1024 * 1024);
+        assert_eq!(old.limits.max_response_bytes, 64);
+        let tuned = parse(r#"{"io":{"worker_threads":4,"upload_buffer_bytes":8192}}"#);
+        assert_eq!(tuned.io.worker_threads, 4);
+        assert_eq!(tuned.io.upload_buffer_bytes, 8192);
+        assert_eq!(tuned.io.download_buffer_bytes, 16 * 1024);
+        assert!(tuned.validate().is_ok());
+        assert!(serde_json::from_str::<NetworkConfig>(r#"{"io":{"upload_bytes":500}}"#).is_err());
+
+        let invalid_configs = [
+            config_with(|c| c.io.worker_threads = 0),
+            config_with(|c| c.io.max_in_flight_requests = MAX_IN_FLIGHT_REQUESTS + 1),
+            config_with(|c| c.io.upload_buffer_bytes = MAX_IO_BUFFER_BYTES + 1),
+            config_with(|c| c.io.download_buffer_bytes = 0),
+            config_with(|c| c.io.stream_idle_timeout_millis = MAX_TIMEOUT_MILLIS + 1),
+            config_with(|c| c.limits.max_request_bytes = 0),
+        ];
+        for config in invalid_configs {
+            assert_eq!(
+                config.validate().unwrap_err().kind,
+                NetworkErrorKind::InvalidConfiguration
+            );
+        }
+    }
+
+    #[test]
     fn limits_reject_zero_and_unbounded_values() {
         let zero_connect = config_with(|c| c.limits.connect_timeout_millis = 0);
         assert!(zero_connect.validate().is_err());
@@ -853,7 +952,7 @@ mod tests {
         assert!(zero_body.validate().is_err());
 
         let huge_body = config_with(|c| {
-            c.limits.max_response_bytes = MAX_RESPONSE_BYTES_CEILING + 1;
+            c.limits.max_response_bytes = MAX_BODY_BYTES_CEILING + 1;
         });
         assert!(huge_body.validate().is_err());
 

@@ -656,6 +656,8 @@ pub struct RunResult {
     pub messages: Vec<Message>,
 }
 
+type DeltaSink<'a> = dyn FnMut(&str) -> std::io::Result<()> + 'a;
+
 pub struct AgentLoop {
     runtime: AgentRuntime,
     session_id: String,
@@ -733,6 +735,25 @@ impl AgentLoop {
     }
 
     pub fn run(&mut self, user_input: Option<&str>) -> RunResult {
+        self.run_inner(user_input, None)
+    }
+
+    /// Deliver foreground model text as it becomes available. The assistant
+    /// message and tool calls are committed only after the model turn succeeds.
+    pub fn run_with_deltas(
+        &mut self,
+        user_input: Option<&str>,
+        on_delta: &mut dyn FnMut(&str) -> std::io::Result<()>,
+    ) -> RunResult {
+        let on_delta = self.foreground.then_some(on_delta);
+        self.run_inner(user_input, on_delta)
+    }
+
+    fn run_inner(
+        &mut self,
+        user_input: Option<&str>,
+        mut on_delta: Option<&mut DeltaSink<'_>>,
+    ) -> RunResult {
         if let Some(input) = user_input.filter(|text| !text.is_empty()) {
             self.messages.push(Message::user(input));
         }
@@ -751,7 +772,7 @@ impl AgentLoop {
                 );
             }
             self.collect_task_traffic();
-            let reply = match self.call_model(&mut retries_total) {
+            let reply = match self.call_model(&mut retries_total, &mut on_delta) {
                 Ok(reply) => reply,
                 Err(_) if self.is_aborted() => {
                     let reason = if self.cancellation.is_timed_out() {
@@ -873,6 +894,7 @@ impl AgentLoop {
     fn call_model(
         &mut self,
         retries_total: &mut usize,
+        on_delta: &mut Option<&mut DeltaSink<'_>>,
     ) -> Result<crate::model::Reply, ModelFailure> {
         let schemas = self.runtime.inner.tools.wire_schemas();
         let mut attempts = 0;
@@ -888,15 +910,27 @@ impl AgentLoop {
             } else {
                 None
             };
-            let outcome = self.runtime.inner.model.complete_with_context(
-                &self.messages,
-                &schemas,
-                &self.runtime.inner.config,
-                &ModelContext {
-                    network,
-                    cancellation: &self.cancellation,
-                },
-            );
+            let model = &self.runtime.inner.model;
+            let config = &self.runtime.inner.config;
+            let context = ModelContext {
+                network,
+                cancellation: &self.cancellation,
+            };
+            let mut emitted_text = false;
+            let outcome = if let Some(sink) = on_delta.as_deref_mut() {
+                model.complete_with_deltas(
+                    &self.messages,
+                    &schemas,
+                    config,
+                    &context,
+                    &mut |delta| {
+                        emitted_text |= !delta.is_empty();
+                        sink(delta)
+                    },
+                )
+            } else {
+                model.complete_with_context(&self.messages, &schemas, config, &context)
+            };
             if let Err(error) = &outcome {
                 *retries_total = retries_total.saturating_add(error.retries);
             }
@@ -906,7 +940,9 @@ impl AgentLoop {
                     return Ok(completion.reply);
                 }
                 Err(error)
-                    if error.kind == ModelFailureKind::ContextOverflow && !compacted_overflow =>
+                    if error.kind == ModelFailureKind::ContextOverflow
+                        && !compacted_overflow
+                        && !emitted_text =>
                 {
                     compacted_overflow = true;
                     self.messages =
@@ -914,6 +950,7 @@ impl AgentLoop {
                 }
                 Err(error)
                     if error.kind != ModelFailureKind::Fatal
+                        && !emitted_text
                         && !self.runtime.inner.model.manages_network_retries()
                         && attempts < self.runtime.inner.config.max_retries =>
                 {

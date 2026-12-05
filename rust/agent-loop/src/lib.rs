@@ -35,8 +35,8 @@ pub use model::{
     Role, ToolCall, Usage,
 };
 pub use network::{
-    ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkRequest, NetworkResponse,
-    StrictSecurityMode,
+    ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkIoConfig, NetworkRequest,
+    NetworkResponse, NetworkStreamResponse, StrictSecurityMode,
 };
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};

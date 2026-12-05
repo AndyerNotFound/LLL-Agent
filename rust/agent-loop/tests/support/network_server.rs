@@ -17,9 +17,10 @@
 
 #![allow(dead_code)]
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -102,6 +103,12 @@ pub enum Reply {
     },
     /// Exact bytes on the wire, for framing the `Respond` path cannot express.
     Raw(Vec<u8>),
+    /// Write a prefix immediately and wait for the test to release the suffix.
+    Gated {
+        prefix: Vec<u8>,
+        suffix: Vec<u8>,
+        release: Arc<Mutex<Receiver<()>>>,
+    },
     /// Close without answering at all (client sees a dropped connection).
     Close,
 }
@@ -120,6 +127,14 @@ impl Reply {
             status,
             headers: Vec::new(),
             body: body.to_vec(),
+        }
+    }
+
+    pub fn gated(prefix: &[u8], suffix: &[u8], release: Arc<Mutex<Receiver<()>>>) -> Self {
+        Self::Gated {
+            prefix: prefix.to_vec(),
+            suffix: suffix.to_vec(),
+            release,
         }
     }
 
@@ -177,8 +192,28 @@ impl MockServer {
         Self::spawn_bound(("127.0.0.1", 0), behavior).expect("mock server must bind loopback")
     }
 
+    pub fn on_first_upload_chunk<F>(notify: Sender<()>, behavior: F) -> MockServer
+    where
+        F: Fn(&RecordedRequest, usize) -> Reply + Send + Sync + 'static,
+    {
+        Self::start(("127.0.0.1", 0), behavior, Some(notify))
+            .expect("mock server must bind loopback")
+    }
+
     /// Bind on an explicit address; the caller decides what a bind failure means.
     pub fn spawn_bound<A, F>(address: A, behavior: F) -> io::Result<MockServer>
+    where
+        A: std::net::ToSocketAddrs,
+        F: Fn(&RecordedRequest, usize) -> Reply + Send + Sync + 'static,
+    {
+        Self::start(address, behavior, None)
+    }
+
+    fn start<A, F>(
+        address: A,
+        behavior: F,
+        first_chunk: Option<Sender<()>>,
+    ) -> io::Result<MockServer>
     where
         A: std::net::ToSocketAddrs,
         F: Fn(&RecordedRequest, usize) -> Reply + Send + Sync + 'static,
@@ -195,6 +230,7 @@ impl MockServer {
             hits: Arc::clone(&hits),
             requests: Arc::clone(&requests),
             stop: Arc::clone(&stop),
+            first_chunk,
         };
         let thread = thread::Builder::new()
             .name("mock-http".to_string())
@@ -283,6 +319,7 @@ struct Worker {
     hits: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<RecordedRequest>>>,
     stop: Arc<AtomicBool>,
+    first_chunk: Option<Sender<()>>,
 }
 
 fn accept_loop(listener: TcpListener, worker: &Worker) {
@@ -307,7 +344,7 @@ fn serve(stream: TcpStream, worker: &Worker, index: usize) {
     let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
     let _ = stream.set_nodelay(true);
     let mut stream = stream;
-    let request = match read_request(&mut stream) {
+    let request = match read_request(&mut stream, worker.first_chunk.as_ref()) {
         Ok(Some(request)) => request,
         _ => {
             let _ = stream.shutdown(Shutdown::Both);
@@ -359,6 +396,21 @@ fn serve(stream: TcpStream, worker: &Worker, index: usize) {
             let _ = stream.write_all(&bytes);
             let _ = stream.flush();
         }
+        Reply::Gated {
+            prefix,
+            suffix,
+            release,
+        } => {
+            if stream.write_all(&prefix).is_ok()
+                && release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .is_ok()
+            {
+                let _ = stream.write_all(&suffix);
+            }
+        }
         Reply::Close => {}
     }
     // Half-close first so the peer sees a clean end of body even when it stops reading.
@@ -366,7 +418,10 @@ fn serve(stream: TcpStream, worker: &Worker, index: usize) {
     let _ = stream.shutdown(Shutdown::Both);
 }
 
-fn read_request(stream: &mut TcpStream) -> io::Result<Option<RecordedRequest>> {
+fn read_request(
+    stream: &mut TcpStream,
+    first_chunk: Option<&Sender<()>>,
+) -> io::Result<Option<RecordedRequest>> {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 2048];
     let head_end = loop {
@@ -406,15 +461,22 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<RecordedRequest>> {
         .find(|(name, _)| name == "content-length")
         .and_then(|(_, value)| value.parse::<usize>().ok())
         .unwrap_or(0);
-    let mut body = buffer[head_end + 4..].to_vec();
-    while body.len() < content_length && body.len() <= MAX_BODY_BYTES {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => body.extend_from_slice(&chunk[..count]),
-            Err(_) => break,
+    let incoming = (&buffer[head_end + 4..]).chain(stream);
+    let body = if headers
+        .iter()
+        .any(|(name, value)| name == "transfer-encoding" && value.eq_ignore_ascii_case("chunked"))
+    {
+        read_chunked(&mut BufReader::new(incoming), first_chunk)?
+    } else {
+        if content_length > MAX_BODY_BYTES {
+            return Ok(None);
         }
-    }
-    body.truncate(content_length);
+        let mut body = Vec::new();
+        incoming
+            .take(content_length as u64)
+            .read_to_end(&mut body)?;
+        body
+    };
 
     Ok(Some(RecordedRequest {
         method,
@@ -422,6 +484,39 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<RecordedRequest>> {
         headers,
         body,
     }))
+}
+
+fn read_chunked(
+    reader: &mut impl BufRead,
+    first_chunk: Option<&Sender<()>>,
+) -> io::Result<Vec<u8>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid mock chunked body");
+    let mut body = Vec::new();
+    loop {
+        let mut line = String::new();
+        Read::take(&mut *reader, 128).read_line(&mut line)?;
+        let size = line.strip_suffix("\r\n").ok_or_else(invalid)?;
+        let size = usize::from_str_radix(size, 16).map_err(|_| invalid())?;
+        if size > MAX_BODY_BYTES - body.len() {
+            return Err(invalid());
+        }
+        let offset = body.len();
+        body.resize(offset + size, 0);
+        reader.read_exact(&mut body[offset..])?;
+        let mut delimiter = [0; 2];
+        reader.read_exact(&mut delimiter)?;
+        if &delimiter != b"\r\n" {
+            return Err(invalid());
+        }
+        if size == 0 {
+            return Ok(body);
+        }
+        if offset == 0 {
+            if let Some(notify) = first_chunk {
+                let _ = notify.send(());
+            }
+        }
+    }
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {

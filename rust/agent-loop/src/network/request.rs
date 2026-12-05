@@ -1,18 +1,21 @@
+use super::upload::Upload;
 use super::{NetworkError, NetworkErrorKind};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use reqwest::{Method, StatusCode, Url};
 use serde::Serialize;
 use std::fmt;
+use std::io::Read;
 use std::time::Duration;
 
-/// Buffered/replayable request. Replaying a non-safe method is opt-in and needs
-/// server-side idempotency support, not merely a conveniently named header.
+/// Buffered or streamed HTTP request. Replaying an unsafe method requires
+/// explicit server-side idempotency support and a reopenable request body.
 #[derive(Clone)]
 pub struct NetworkRequest {
     pub method: Method,
     pub url: Url,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
+    pub(super) upload: Option<Upload>,
     /// May only reduce the configured per-attempt timeout. Overall retry time
     /// remains bounded by RequestLimits::total_timeout_millis and cancellation.
     pub timeout: Option<Duration>,
@@ -36,6 +39,7 @@ impl NetworkRequest {
             url,
             headers: HeaderMap::new(),
             body: Vec::new(),
+            upload: None,
             timeout: None,
             idempotency_key: None,
         })
@@ -65,6 +69,7 @@ impl NetworkRequest {
     }
 
     pub fn json<T: Serialize + ?Sized>(mut self, body: &T) -> Result<Self, NetworkError> {
+        self.upload = None;
         self.body = serde_json::to_vec(body).map_err(|_| {
             NetworkError::new(
                 NetworkErrorKind::InvalidRequest,
@@ -74,6 +79,36 @@ impl NetworkRequest {
         self.headers
             .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         Ok(self)
+    }
+
+    /// Serialize JSON as the HTTP client consumes chunks. The owned value is
+    /// encoded again if policy authorizes a replay, so its serialization must
+    /// be stable across attempts.
+    pub fn json_stream<T: Serialize + Send + Sync + 'static>(
+        mut self,
+        value: T,
+    ) -> Result<Self, NetworkError> {
+        self.body = Vec::new();
+        self.upload = Some(Upload::json(value));
+        self.header("content-type", "application/json")
+    }
+
+    /// Stream from a reader once across all clones. A blocking user reader
+    /// should return promptly or implement its own timeout. Cancelling the
+    /// exchange closes the body channel but cannot interrupt arbitrary Read code.
+    pub fn stream_body(mut self, reader: impl Read + Send + 'static) -> Self {
+        self.body = Vec::new();
+        self.upload = Some(Upload::reader(reader));
+        self
+    }
+
+    pub(super) fn clear_body(&mut self) {
+        self.body.clear();
+        self.upload = None;
+    }
+
+    pub(super) fn can_reopen_body(&self) -> bool {
+        self.upload.as_ref().map_or(true, Upload::can_reopen)
     }
 
     /// Only use when the destination documents server-side deduplication for
@@ -95,11 +130,12 @@ impl NetworkRequest {
     }
 
     pub(crate) fn replayable(&self) -> bool {
-        self.is_safe_method()
-            || self.idempotency_key.as_ref().is_some_and(|key| {
-                self.headers.get("idempotency-key") == Some(key)
-                    && self.headers.get_all("idempotency-key").iter().count() == 1
-            })
+        self.can_reopen_body()
+            && (self.is_safe_method()
+                || self.idempotency_key.as_ref().is_some_and(|key| {
+                    self.headers.get("idempotency-key") == Some(key)
+                        && self.headers.get_all("idempotency-key").iter().count() == 1
+                }))
     }
 
     pub(crate) fn is_safe_method(&self) -> bool {
@@ -114,6 +150,7 @@ impl fmt::Debug for NetworkRequest {
             .field("url", &"<redacted>")
             .field("headers", &"<redacted>")
             .field("body_bytes", &self.body.len())
+            .field("streaming_body", &self.upload.is_some())
             .finish()
     }
 }
@@ -163,6 +200,21 @@ mod tests {
         assert!(opted_in.replayable());
         opted_in.headers.remove("idempotency-key");
         assert!(!opted_in.replayable());
+    }
+
+    #[test]
+    fn buffered_and_json_uploads_may_reopen_but_readers_are_one_shot() {
+        let request = NetworkRequest::new(Method::POST, "https://example.com/")
+            .unwrap()
+            .with_idempotency_key("supported")
+            .unwrap();
+        let json = request.clone().json_stream(vec![1, 2]).unwrap();
+        assert!(json.replayable());
+        assert!(json.body.is_empty());
+        let reader = request.stream_body(std::io::Cursor::new(vec![1, 2]));
+        assert!(!reader.replayable());
+        assert!(!reader.can_reopen_body());
+        assert!(reader.json(&vec![1, 2]).unwrap().replayable());
     }
 
     #[test]

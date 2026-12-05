@@ -150,6 +150,14 @@ impl ModelFailure {
         self.retries = retries;
         self
     }
+
+    /// The host's text sink failed (for example a closed stdout).
+    ///
+    /// Fatal and never retried: text may already have been painted, and the sink
+    /// error itself is not echoed because it can carry host-side path detail.
+    pub fn delta_sink() -> Self {
+        Self::new(ModelFailureKind::Fatal, "model text sink failed")
+    }
 }
 
 /// Host-owned network and cancellation state for one model operation.
@@ -180,6 +188,35 @@ pub trait ModelClient: Send + Sync {
     ) -> Result<ModelCompletion, ModelFailure> {
         self.complete(messages, tools, config)
             .map(|reply| ModelCompletion { reply, retries: 0 })
+    }
+
+    /// Streaming variant of [`ModelClient::complete_with_context`].
+    ///
+    /// `on_delta` receives model *text* while the turn is still open, so a host's
+    /// foreground loop can paint it before anything is committed. Deltas are
+    /// display only: the assistant message and its tool calls become history
+    /// solely through the returned [`ModelCompletion`], so an interrupted or
+    /// malformed stream leaves no partial turn behind.
+    ///
+    /// Adapters that speak no streaming protocol need no change: this provided
+    /// method runs the buffered call and hands the whole text to the sink once,
+    /// after the reply has already been validated. That keeps every existing
+    /// [`ModelClient`] implementor source-compatible.
+    fn complete_with_deltas(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &crate::config::AgentConfig,
+        context: &ModelContext<'_>,
+        on_delta: &mut dyn FnMut(&str) -> std::io::Result<()>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        let completion = self.complete_with_context(messages, tools, config, context)?;
+        if let Some(text) = completion.reply.message.content.as_deref() {
+            if !text.is_empty() {
+                on_delta(text).map_err(|_| ModelFailure::delta_sink())?;
+            }
+        }
+        Ok(completion)
     }
 
     fn complete(

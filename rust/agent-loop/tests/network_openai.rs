@@ -200,3 +200,38 @@ fn per_attempt_timeout_does_not_consume_the_entire_retry_budget() {
         "per-attempt timeouts leave the total budget available"
     );
 }
+
+#[test]
+fn interrupted_model_stream_never_commits_partial_text_or_a_complete_looking_tool_call() {
+    let stream = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"echo","arguments":"{\"text\":\"run\"}"}}]}}]}"#,
+        "\n\n",
+    );
+    let server = MockServer::spawn(move |_, _| {
+        Reply::with_headers(
+            200,
+            &[("content-type", "text/event-stream")],
+            stream.as_bytes(),
+        )
+    });
+    let model = OpenAiCompatibleClient::new(&server.url("/v1"), None, None, Duration::from_secs(2))
+        .unwrap()
+        .with_streaming_response(true)
+        .with_streaming_request(true)
+        .with_server_idempotency(true);
+    let tools = ToolRegistry::new();
+    tools.register(lll_agent_loop::tools::EchoTool);
+    let runtime = AgentRuntime::new(settings(), Arc::new(model), tools);
+    let mut agent = runtime.new_loop("session", "main", 0, true);
+    let mut visible = String::new();
+    let result = agent.run_with_deltas(Some("hello"), &mut |delta| {
+        visible.push_str(delta);
+        Ok(())
+    });
+    assert_eq!(visible, "partial");
+    assert_eq!(result.status, RunStatus::Error);
+    assert!(result.error.unwrap().contains("ended before completion"));
+    assert_eq!(agent.messages().len(), 1);
+    assert_eq!(server.requests().len(), 1);
+}

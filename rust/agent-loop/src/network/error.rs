@@ -7,6 +7,8 @@ use std::fmt;
 pub enum NetworkErrorKind {
     InvalidConfiguration,
     InvalidRequest,
+    RequestTooLarge,
+    RequestBody,
     UnknownModule,
     Forbidden,
     Certificate,
@@ -176,7 +178,7 @@ pub(crate) fn transport_error(error: &reqwest::Error, via_proxy: bool) -> Networ
     }
 }
 
-pub(crate) fn body_error(error: &std::io::Error) -> NetworkError {
+pub(crate) fn body_error(error: &(dyn Error + 'static)) -> NetworkError {
     let evidence = cause_evidence(error);
     if evidence.timeout {
         return NetworkError::new(NetworkErrorKind::Timeout, "response body timed out");

@@ -11,9 +11,12 @@
 //! proof of membership in a trusted network. Configure a hostname explicitly
 //! when it is trusted. No private/loopback address is implicitly trusted.
 //!
-//! Blocking I/O is bounded by request/deadline timeouts. Cancellation interrupts
-//! backoff and prevents further attempts/hops, but an in-flight blocking socket
-//! operation may run until its current timeout. Hosts can share
+//! Each client shares one network runtime across its registered modules.
+//! Use [`ModuleClient::open_stream`] to pull response chunks or
+//! [`ModuleClient::execute`] to collect a complete response. Cancellation and
+//! deadlines cover admission, backoff, sends, and active reads. Dropping an
+//! open response releases its request slot. Network workers and application
+//! chunk sizes are configurable in [`NetworkIoConfig`]. Hosts can share
 //! [`StrictSecurityMode`] with their security module to gate subsequent sends.
 //!
 //! # CLI/host configuration
@@ -54,12 +57,16 @@ mod exchange;
 mod policy;
 mod request;
 mod retry;
+mod runtime;
+mod stream;
+mod upload;
 
 pub use client::{ModuleClient, NetworkClient, StrictSecurityMode};
 pub use config::{
-    Backoff, ModuleConfig, ModuleKind, NetworkConfig, ProxyRoute, RequestLimits, RetryErrorKind,
-    RetryPolicy, TrustAnchor,
+    Backoff, ModuleConfig, ModuleKind, NetworkConfig, NetworkIoConfig, ProxyRoute, RequestLimits,
+    RetryErrorKind, RetryPolicy, TrustAnchor,
 };
 pub use error::{NetworkError, NetworkErrorKind};
 pub use request::{NetworkRequest, NetworkResponse};
 pub use reqwest::{header, Method, StatusCode, Url};
+pub use stream::NetworkStreamResponse;

@@ -1,0 +1,31 @@
+# Rust CLI
+
+Use `lll-agent --print-default-config > agent.json` to create a configuration file. Set `base_url` to the provider's OpenAI-compatible API base, such as `https://api.openai.com/v1`, and `model` to a model available at that endpoint. Store the API key in the environment variable named by `api_key_env`, which defaults to `LLL_AGENT_API_KEY`. For endpoints that accept requests without a key, set `api_key_env` to `null`.
+
+```sh
+lll-agent --config agent.json 'Calculate (1+2)*3/4'
+printf '%s\n' 'Summarize this request' | lll-agent --config agent.json
+```
+
+From the source tree, the binary can also be invoked with `cargo run --locked --bin lll-agent --` followed by the same arguments, from `rust/agent-loop`.
+
+By default the CLI serializes the request JSON as it uploads it using HTTP/1.1 chunked transfer. Completion text is printed as SSE events arrive. If a server or proxy requires `Content-Length`, use `--buffered-request` or set `stream_request` to `false` in the file. Set `stream_response` to `false` to request a regular JSON response. A provider that replies with JSON to the SSE request is handled from that same response.
+
+The CLI writes reply text to stdout, diagnostics to stderr, and returns a nonzero code if the run fails. If an SSE stream fails after printing text, the text already written remains visible. The agent commits a completed assistant turn before dispatching its tool calls. The CLI includes the `calc` and `echo` tools.
+
+## Network settings
+
+| JSON setting | Default | What it controls |
+| --- | ---: | --- |
+| `network.io.worker_threads` | 2 | Shared Tokio network workers |
+| `network.io.max_in_flight_requests` | 16 | Live requests across all configured modules, including retry waits and open response bodies |
+| `network.io.upload_buffer_bytes` | 16384 | Target encoded upload chunk size. One chunk can wait in the producer queue. |
+| `network.io.download_buffer_bytes` | 16384 | Maximum bytes delivered in one response read |
+| `network.io.stream_idle_timeout_millis` | 30000 | Maximum wait for data during a response body read |
+| `network.limits.max_request_bytes` | 8388608 | Maximum encoded bytes per request body |
+| `network.limits.max_response_bytes` | 8388608 | Maximum bytes per response body |
+| `network.limits.connect_timeout_millis` | 20000 | Connection timeout |
+| `network.limits.request_timeout_millis` | 120000 | Per-attempt timeout, including the body |
+| `network.limits.total_timeout_millis` | 180000 | Whole request budget, including admission and retries |
+
+Buffer sizes are application-level values in bytes. When strict transport is on, plaintext HTTP destinations must be explicitly trusted with `network.trusted_http_hosts` or `network.trusted_http_cidrs`. The CLI enables strict transport by default. `network.default_proxy` and `network.modules.model` select the route, trust anchors and retry policy. Once the streaming response is handed to the consumer, subsequent read errors terminate that exchange.

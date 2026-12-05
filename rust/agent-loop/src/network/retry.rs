@@ -11,7 +11,10 @@ pub(super) fn retry_error(
     request: &NetworkRequest,
     error: &NetworkError,
 ) -> bool {
-    if kind == ModuleKind::Tool || (!request.replayable() && !error.request_not_sent) {
+    if kind == ModuleKind::Tool
+        || !request.can_reopen_body()
+        || (!request.replayable() && !error.request_not_sent)
+    {
         return false;
     }
     let category = match error.kind {

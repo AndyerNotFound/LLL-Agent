@@ -7,15 +7,18 @@ description = "Modular Rust agent loop and task inbox for LLL-Agent"
 license = "MIT"
 
 [dependencies]
+bytes = "=1.12.2"
 fastrand = "=2.3.0"
+http-body = "=1.1.0"
 httpdate = "=1.0.3"
 ipnet = { version = "=2.11.0", features = ["serde"] }
-reqwest = { version = "=0.12.15", default-features = false, features = ["blocking", "json", "rustls-tls", "socks"] }
+reqwest = { version = "=0.12.15", default-features = false, features = ["rustls-tls", "socks"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "=2.2.0"
 serde = { version = "=1.0.219", features = ["derive"] }
 serde_json = "=1.0.140"
 threadpool = "=1.8.1"
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "sync", "time", "net"] }
 
 [dev-dependencies]
 rcgen = { version = "=0.13.2", default-features = false, features = ["pem", "ring"] }
@@ -23,3 +26,7 @@ rcgen = { version = "=0.13.2", default-features = false, features = ["pem", "rin
 [[bin]]
 name = "agent-loop-demo"
 path = "src/main.rs"
+
+[[bin]]
+name = "lll-agent"
+path = "src/cli/main.rs"
