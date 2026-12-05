@@ -31,8 +31,25 @@ jobs:
       - name: Formatting
         run: cargo +1.97.1 fmt --all -- --check
       - name: Type check
+        if: ${{ !cancelled() }}
         run: cargo +1.97.1 check --locked --all-targets
       - name: Lint
+        if: ${{ !cancelled() }}
         run: cargo +1.97.1 clippy --locked --all-targets -- -D warnings
       - name: Tests
+        if: ${{ !cancelled() }}
         run: cargo +1.97.1 test --locked
+
+      # Keep formatting reproducible when the editing Workspace has no Rust tools.
+      # CI returns artifacts but never receives repository write permission.
+      - name: Prepare formatted source
+        if: ${{ always() && matrix.os == 'ubuntu-24.04' }}
+        run: cargo +1.97.1 fmt --all
+      - name: Upload formatted source
+        if: ${{ always() && matrix.os == 'ubuntu-24.04' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-formatted-source
+          path: |
+            crates/lll-agent-cli/src
+            crates/lll-agent-cli/tests

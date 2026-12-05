@@ -7,11 +7,19 @@ This corrects the withdrawn preview.1's Termux attachment naming: GitHub normali
 ## Available commands
 
 - `lll-agent --version`
-- `lll-agent doctor` — check temporary storage, SQLite, and inbox delivery.
+- `lll-agent doctor` — check storage under `~/.lllwa`, SQLite, and inbox delivery.
 - `lll-agent demo` — demonstrate direct-parent approval with a harmless echo tool.
 - `lll-agent demo --route fallback --decision deny --json` — inspect the user-fallback and refusal path.
 
 This is **not a model-chat release**. Provider configuration, model calls, streaming chat, and the complete agent runtime are not yet implemented. The preview does not ask for API keys or contact a model service. Demo decisions do not grant persistent tool permissions.
+
+## Configuration and resource-data home
+
+The application home is always **`~/.lllwa`** under the current user's home directory, on Linux, macOS, Windows, and Termux. Both `config_dir` and `data_dir` resolve to this root; resources live in `~/.lllwa/resources`. XDG config/data variables and the current working directory do not relocate application data. Executable installation locations below are unchanged.
+
+`doctor --json` reports `app_home`, `config_dir`, `data_dir`, `resources_dir`, and `temp_dir`. Doctor and demo SQLite/inbox scratch files now use isolated directories under `~/.lllwa/tmp`, removed when the command finishes. New directories are owner-only (`0700`) on Unix; existing permissions and user files are left unchanged. If the home is missing or an application path is blocked, the command fails instead of writing elsewhere.
+
+The preview still has no provider configuration format or persistent conversation store: these paths establish their common root without pretending those features already exist. No old config/data directories are automatically migrated or deleted. `--help` and `--version` do not create the application home.
 
 ## Install on Linux / macOS / Termux
 

@@ -1,4 +1,4 @@
-use crate::args::{Decision, Route};
+use crate::{args::{Decision, Route}, paths::AppPaths};
 use agent_inbox::{
     AgentAddress, AgentInbox, ApprovalDecision, ApprovalInbox, ApprovalPolicy, ApprovalRoute,
     ApprovalTimeouts, InboxConfig, MessageKind, ReplyStatus, SqliteHistory, ToolDispatcher,
@@ -33,7 +33,12 @@ pub struct Report {
 /// Only this fixed, harmless handler is exposed. --decision is a demonstration
 /// input, not a persistent grant or a shortcut for real agent tool approvals.
 pub fn exercise(decision: Decision, route: Route) -> Result<Report, &'static str> {
-    let temp = tempfile::tempdir().map_err(|_| "temporary storage unavailable")?;
+    let paths = AppPaths::discover().map_err(|_| "agent home directory unavailable")?;
+    exercise_in(decision, route, &paths)
+}
+
+fn exercise_in(decision: Decision, route: Route, paths: &AppPaths) -> Result<Report, &'static str> {
+    let temp = paths.scratch("demo-").map_err(|_| "agent home storage unavailable")?;
     let config = InboxConfig::default();
     let mut parent = AgentInbox::new_in(
         AgentAddress::new("demo", "main").map_err(|_| "invalid demo address")?,
@@ -202,5 +207,37 @@ fn shutdown_on_failure(
 ) {
     if !matches!(result, Ok(Ok(()))) {
         shutdown.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn every_demo_route_uses_home_storage_and_removes_only_its_scratch() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_home(home.path()).unwrap();
+        fs::create_dir(paths.root()).unwrap();
+        let sentinel = paths.root().join("existing-resource");
+        fs::write(&sentinel, b"preserve").unwrap();
+        for route in [Route::Root, Route::Parent, Route::Fallback] {
+            let report = exercise_in(Decision::Approve, route, &paths).unwrap();
+            assert!(report.success);
+            assert_eq!(fs::read_dir(paths.temp_dir()).unwrap().count(), 0);
+            assert_eq!(fs::read(&sentinel).unwrap(), b"preserve");
+        }
+    }
+
+    #[test]
+    fn demo_does_not_write_elsewhere_if_resources_path_is_blocked() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_home(home.path()).unwrap();
+        fs::create_dir(paths.root()).unwrap();
+        fs::write(paths.resources_dir(), b"blocked-resource-path").unwrap();
+        assert!(exercise_in(Decision::Approve, Route::Parent, &paths).is_err());
+        assert_eq!(fs::read(paths.resources_dir()).unwrap(), b"blocked-resource-path");
+        assert!(!paths.temp_dir().exists());
     }
 }

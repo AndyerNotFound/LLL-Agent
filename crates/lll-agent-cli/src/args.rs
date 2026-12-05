@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
     name = "lll-agent",
     version,
     about = "LLL-Agent native preview (offline)",
-    long_about = "LLL-Agent native preview. Includes offline environment diagnostics and real inbox/tool-approval demonstrations. No model calls, provider configuration, or API keys are used in this preview."
+    long_about = "LLL-Agent native preview. Includes offline environment diagnostics and real inbox/tool-approval demonstrations. Configuration and resource data use ~/.lllwa in the current user's home directory, regardless of the working directory or XDG settings. Diagnostic/demo scratch data use ~/.lllwa/tmp and are removed after the command. No model calls, provider configuration, or API keys are used in this preview."
 )]
 pub struct Args {
     #[command(subcommand)]
@@ -14,7 +14,7 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Check temporary storage and SQLite/inbox operation without changing user data.
+    /// Check ~/.lllwa storage and SQLite/inbox; existing user files are preserved.
     Doctor {
         #[arg(long)]
         json: bool,

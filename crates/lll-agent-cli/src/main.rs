@@ -3,6 +3,7 @@
 mod args;
 mod demo;
 mod doctor;
+mod paths;
 
 use clap::Parser;
 use serde::Serialize;
@@ -27,11 +28,14 @@ fn run(args: args::Args) -> Result<bool, &'static str> {
     match args.command {
         args::Command::Doctor { json } => {
             let report = doctor::inspect();
+            let home = report.app_home.as_ref().map(|p| p.display().to_string())
+                .unwrap_or_else(|| "unavailable".to_owned());
             let text = format!(
-                "LLL-Agent {} (preview, offline)\nTarget: {}\nTermux: {}\nStorage/inbox/SQLite: {}\nNo model configured or contacted. No credentials read.",
+                "LLL-Agent {} (preview, offline)\nTarget: {}\nTermux: {}\nAgent home: {}\nStorage/inbox/SQLite: {}\nNo model configured or contacted. No credentials read.",
                 report.version,
                 report.target,
                 report.termux,
+                home,
                 if report.success { "PASS" } else { "FAIL" }
             );
             emit(&report, json, &text)?;
