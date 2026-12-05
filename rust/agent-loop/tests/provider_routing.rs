@@ -193,7 +193,7 @@ fn per_key_proxies_are_isolated_and_credentials_are_not_forwarded_between_them()
         )],
         vec![json!({"provider":"p","model":"m"})],
     );
-    cfg.network.trusted_http_hosts = vec!["upstream.invalid".into()];
+    cfg.network.trusted_http_hosts = vec!["upstream.invalid".into(), "127.0.0.1".into()];
     for (key, proxy) in cfg.providers[0].keys.iter_mut().zip([&proxy_a, &proxy_b]) {
         key.proxy = Some(ProxyRoute::Proxy {
             url: proxy.base_url(),
