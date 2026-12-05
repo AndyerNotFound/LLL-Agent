@@ -3,7 +3,12 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Role { System, User, Assistant, Tool }
+pub enum Role {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
@@ -19,21 +24,51 @@ pub struct Message {
 }
 
 impl Message {
-    pub fn system(content: impl Into<String>) -> Self { Self::plain(Role::System, content) }
-    pub fn user(content: impl Into<String>) -> Self { Self::plain(Role::User, content) }
-    pub fn assistant(content: impl Into<String>) -> Self { Self::plain(Role::Assistant, content) }
-    pub fn assistant_calls(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
-        Self { role: Role::Assistant, content, tool_calls, tool_call_id: None, name: None }
+    pub fn system(content: impl Into<String>) -> Self {
+        Self::plain(Role::System, content)
     }
-    pub fn tool(call_id: impl Into<String>, name: impl Into<String>, content: impl Into<String>) -> Self {
-        Self { role: Role::Tool, content: Some(content.into()), tool_calls: Vec::new(), tool_call_id: Some(call_id.into()), name: Some(name.into()) }
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::plain(Role::User, content)
+    }
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self::plain(Role::Assistant, content)
+    }
+    pub fn assistant_calls(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: Role::Assistant,
+            content,
+            tool_calls,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+    pub fn tool(
+        call_id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            role: Role::Tool,
+            content: Some(content.into()),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.into()),
+            name: Some(name.into()),
+        }
     }
     fn plain(role: Role, content: impl Into<String>) -> Self {
-        Self { role, content: Some(content.into()), tool_calls: Vec::new(), tool_call_id: None, name: None }
+        Self {
+            role,
+            content: Some(content.into()),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            name: None,
+        }
     }
 }
 
-fn default_tool_kind() -> String { "function".into() }
+fn default_tool_kind() -> String {
+    "function".into()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -67,9 +102,16 @@ pub struct Usage {
 }
 
 impl Usage {
-    pub fn total(self) -> usize { self.prompt_tokens.saturating_add(self.completion_tokens) }
+    pub fn total(self) -> usize {
+        self.prompt_tokens.saturating_add(self.completion_tokens)
+    }
     pub fn plus(self, other: Self) -> Self {
-        Self { prompt_tokens: self.prompt_tokens.saturating_add(other.prompt_tokens), completion_tokens: self.completion_tokens.saturating_add(other.completion_tokens) }
+        Self {
+            prompt_tokens: self.prompt_tokens.saturating_add(other.prompt_tokens),
+            completion_tokens: self
+                .completion_tokens
+                .saturating_add(other.completion_tokens),
+        }
     }
 }
 
@@ -80,7 +122,12 @@ pub struct Reply {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelFailureKind { Transient, RateLimit, Fatal, ContextOverflow }
+pub enum ModelFailureKind {
+    Transient,
+    RateLimit,
+    Fatal,
+    ContextOverflow,
+}
 
 #[derive(Clone, Debug)]
 pub struct ModelFailure {
@@ -89,9 +136,19 @@ pub struct ModelFailure {
 }
 
 impl ModelFailure {
-    pub fn new(kind: ModelFailureKind, detail: impl Into<String>) -> Self { Self { kind, detail: detail.into() } }
+    pub fn new(kind: ModelFailureKind, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            detail: detail.into(),
+        }
+    }
 }
 
 pub trait ModelClient: Send + Sync {
-    fn complete(&self, messages: &[Message], tools: &[Value], config: &crate::config::AgentConfig) -> Result<Reply, ModelFailure>;
+    fn complete(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &crate::config::AgentConfig,
+    ) -> Result<Reply, ModelFailure>;
 }

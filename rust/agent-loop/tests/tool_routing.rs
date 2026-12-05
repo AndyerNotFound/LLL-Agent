@@ -124,7 +124,11 @@ fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
 }
 
 fn runtime_with_rule_model() -> AgentRuntime {
-    AgentRuntime::new(AgentConfig::default(), Arc::new(RuleModel::new()), registry())
+    AgentRuntime::new(
+        AgentConfig::default(),
+        Arc::new(RuleModel::new()),
+        registry(),
+    )
 }
 
 #[test]
@@ -161,10 +165,7 @@ fn poll_dispatch_returns_a_uid_and_keeps_a_replaceable_snapshot() {
     assert!(result.content.contains(&uid));
 
     assert!(
-        wait_until(|| runtime
-            .tasks()
-            .get(&uid)
-            .is_some_and(|task| task.is_done())),
+        wait_until(|| runtime.tasks().get(&uid).is_some_and(|task| task.is_done())),
         "poll task must reach a terminal state"
     );
 
@@ -181,7 +182,10 @@ fn poll_dispatch_returns_a_uid_and_keeps_a_replaceable_snapshot() {
         .expect("poll tasks keep a pull snapshot");
     assert_eq!(snapshot.state, TaskState::Completed);
     assert_eq!(
-        runtime.inbox().drain_messages_for("session", "parent").len(),
+        runtime
+            .inbox()
+            .drain_messages_for("session", "parent")
+            .len(),
         1,
         "completion is exactly one ordinary message"
     );
@@ -203,7 +207,10 @@ fn linear_dispatch_pushes_progress_and_never_keeps_a_snapshot() {
     let uid = result.task_uid.clone().expect("task uid");
 
     assert!(
-        wait_until(|| runtime.inbox().pending_status_for(&uid, "session", "parent") > 0),
+        wait_until(|| runtime
+            .inbox()
+            .pending_status_for(&uid, "session", "parent")
+            > 0),
         "linear tasks must push in-flight progress"
     );
     assert!(
@@ -264,11 +271,19 @@ fn different_background_arguments_create_distinct_tasks() {
 
     let first = ToolLoop::execute_one(
         &context,
-        &call("c1", "run_in_background", json!({"label": "a", "millis": 30})),
+        &call(
+            "c1",
+            "run_in_background",
+            json!({"label": "a", "millis": 30}),
+        ),
     );
     let second = ToolLoop::execute_one(
         &context,
-        &call("c2", "run_in_background", json!({"label": "b", "millis": 30})),
+        &call(
+            "c2",
+            "run_in_background",
+            json!({"label": "b", "millis": 30}),
+        ),
     );
 
     assert_ne!(first.task_uid, second.task_uid);
@@ -294,10 +309,7 @@ fn background_subagent_is_a_poll_task() {
 
     let uid = tasks[0].uid.clone();
     assert!(
-        wait_until(|| runtime
-            .tasks()
-            .get(&uid)
-            .is_some_and(|task| task.is_done())),
+        wait_until(|| runtime.tasks().get(&uid).is_some_and(|task| task.is_done())),
         "sub-agent must finish"
     );
     // The parent loop already returned, so the single completion message must still be
@@ -315,7 +327,10 @@ fn background_subagent_is_a_poll_task() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].content.contains("child answer"));
     assert!(messages[0].content.contains(&uid));
-    assert!(runtime.inbox().drain_messages_for("session", "parent").is_empty());
+    assert!(runtime
+        .inbox()
+        .drain_messages_for("session", "parent")
+        .is_empty());
 }
 
 #[test]
@@ -344,11 +359,17 @@ fn query_task_returns_poll_snapshot_without_consuming_it() {
             label: "job".into(),
         });
 
-    let first = ToolLoop::execute_one(&context, &call("q1", "query_task", json!({"task_uid": record.uid})));
+    let first = ToolLoop::execute_one(
+        &context,
+        &call("q1", "query_task", json!({"task_uid": record.uid})),
+    );
     assert!(first.content.contains("Snapshot revision: 7"));
     assert!(first.content.contains("Snapshot status: running"));
 
-    let second = ToolLoop::execute_one(&context, &call("q2", "query_task", json!({"task_uid": record.uid})));
+    let second = ToolLoop::execute_one(
+        &context,
+        &call("q2", "query_task", json!({"task_uid": record.uid})),
+    );
     assert!(
         second.content.contains("Snapshot revision: 7"),
         "poll snapshots must be readable repeatedly"

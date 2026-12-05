@@ -21,7 +21,11 @@ impl Tool for SubAgentTool {
 
     fn execution_mode(&self, call: &ToolCall) -> Result<ToolExecutionMode, String> {
         let args = call.parsed_arguments()?;
-        if args.get("foreground").and_then(Value::as_bool).unwrap_or(true) {
+        if args
+            .get("foreground")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+        {
             Ok(ToolExecutionMode::Foreground)
         } else {
             Ok(ToolExecutionMode::BackgroundPoll)
@@ -34,12 +38,22 @@ impl Tool for SubAgentTool {
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
         let args = call.parsed_arguments()?;
-        let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim();
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if prompt.is_empty() {
             return Err("prompt cannot be empty".into());
         }
-        if !args.get("foreground").and_then(Value::as_bool).unwrap_or(true) {
-            return Err("background sub-agent execution must be routed through the task loop".into());
+        if !args
+            .get("foreground")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+        {
+            return Err(
+                "background sub-agent execution must be routed through the task loop".into(),
+            );
         }
         if context.depth + 1 >= context.config.max_agent_depth {
             return Err(format!(
@@ -59,12 +73,15 @@ impl Tool for SubAgentTool {
         child.set_system_prompt("You are a delegated sub-agent. Complete only the assigned task.");
         let result = child.run(Some(prompt));
         match result.status {
-            crate::agent_loop::RunStatus::Completed | crate::agent_loop::RunStatus::MaxSteps => Ok(
-                ToolResult::ok(
+            crate::agent_loop::RunStatus::Completed | crate::agent_loop::RunStatus::MaxSteps => {
+                Ok(ToolResult::ok(
                     call,
-                    format!("[Sub-agent {} {:?}]\n{}", result.agent_id, result.status, result.output),
-                ),
-            ),
+                    format!(
+                        "[Sub-agent {} {:?}]\n{}",
+                        result.agent_id, result.status, result.output
+                    ),
+                ))
+            }
             _ => Err(format!(
                 "sub-agent failed: {}",
                 result
@@ -81,7 +98,11 @@ impl Tool for SubAgentTool {
         task: crate::TaskHandle,
     ) -> Result<String, String> {
         let args = call.parsed_arguments()?;
-        let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim();
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if prompt.is_empty() {
             return Err("prompt cannot be empty".into());
         }
@@ -91,7 +112,11 @@ impl Tool for SubAgentTool {
                 context.config.max_agent_depth
             ));
         }
-        task.update(TaskState::Running, "sub-agent started", Some("sub-agent started".into()));
+        task.update(
+            TaskState::Running,
+            "sub-agent started",
+            Some("sub-agent started".into()),
+        );
         let agent_id = format!("sub-bg-{}", task.uid());
         // Link the child to the task token: cancelling the task stops the child loop.
         let mut child = context.runtime.new_loop_with_cancellation(

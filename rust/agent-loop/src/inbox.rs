@@ -196,7 +196,11 @@ impl Inbox {
                 state.latest.insert(snapshot.uid.clone(), snapshot.clone());
             }
         }
-        if state.terminal_uids.insert(snapshot.uid.clone(), ()).is_some() {
+        if state
+            .terminal_uids
+            .insert(snapshot.uid.clone(), ())
+            .is_some()
+        {
             return false;
         }
         state.status.retain(|queued| queued.uid != snapshot.uid);

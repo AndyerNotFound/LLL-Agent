@@ -26,7 +26,10 @@ impl CancellationToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
-            || self.parents.iter().any(|parent| parent.load(Ordering::Acquire))
+            || self
+                .parents
+                .iter()
+                .any(|parent| parent.load(Ordering::Acquire))
             || self.is_timed_out()
     }
 
@@ -139,7 +142,11 @@ impl ToolResult {
     }
 
     pub fn render(&self) -> String {
-        format!("{}: {}", if self.error { "ERROR" } else { "OK" }, self.content)
+        format!(
+            "{}: {}",
+            if self.error { "ERROR" } else { "OK" },
+            self.content
+        )
     }
 }
 
@@ -346,7 +353,9 @@ mod tests {
         assert_eq!(ToolResult::ok(&call, "fine").render(), "OK: fine");
         assert_eq!(ToolResult::err(&call, "boom").render(), "ERROR: boom");
         assert_eq!(
-            ToolResult::background(&call, "bg-1", "queued").task_uid.as_deref(),
+            ToolResult::background(&call, "bg-1", "queued")
+                .task_uid
+                .as_deref(),
             Some("bg-1")
         );
     }

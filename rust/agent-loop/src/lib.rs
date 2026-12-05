@@ -29,7 +29,9 @@ pub use agent_loop::{
 };
 pub use config::AgentConfig;
 pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
-pub use model::{Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage};
+pub use model::{
+    Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage,
+};
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};
 pub use tool::{

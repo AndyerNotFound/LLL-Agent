@@ -16,7 +16,8 @@ impl Tool for QueryTaskTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema {
             name: "query_task".into(),
-            description: "Query a task dispatched by this parent agent, or list this session's tasks".into(),
+            description:
+                "Query a task dispatched by this parent agent, or list this session's tasks".into(),
             parameters: json!({"type":"object","properties":{"task_uid":{"type":"string"},"consume_progress":{"type":"boolean","default":true}},"required":[]}),
         }
     }
@@ -44,7 +45,11 @@ impl Tool for QueryTaskTool {
         let mut output = self.render_record(&task);
         match task.mode {
             TaskMode::Poll => {
-                if let Some(snapshot) = context.inbox.latest_for(uid, &context.session_id, &context.agent_id) {
+                if let Some(snapshot) =
+                    context
+                        .inbox
+                        .latest_for(uid, &context.session_id, &context.agent_id)
+                {
                     output.push_str(&format!(
                         "\nSnapshot revision: {}\nSnapshot status: {}",
                         snapshot.revision,
@@ -110,7 +115,11 @@ impl QueryTaskTool {
                     task.label,
                     task.mode.as_str(),
                     task.state.as_str(),
-                    if task.is_done() { "finished" } else { "running" }
+                    if task.is_done() {
+                        "finished"
+                    } else {
+                        "running"
+                    }
                 )
             })
             .collect::<Vec<_>>()

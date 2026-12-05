@@ -188,7 +188,15 @@ impl TaskStore {
         parent_agent_id: impl Into<String>,
         label: impl Into<String>,
     ) -> TaskRecord {
-        self.create_with_key(kind, mode, session_id, parent_agent_id, label, String::new()).0
+        self.create_with_key(
+            kind,
+            mode,
+            session_id,
+            parent_agent_id,
+            label,
+            String::new(),
+        )
+        .0
     }
 
     /// Insert a task, or return the existing one when `idempotency_key` already matches an
@@ -405,7 +413,9 @@ mod tests {
             "job",
             "key-1",
         );
-        assert!(store.update(&first.uid, |task| task.complete("done")).is_some());
+        assert!(store
+            .update(&first.uid, |task| task.complete("done"))
+            .is_some());
         let (second, created) = store.create_with_key(
             TaskKind::Background,
             TaskMode::Poll,
@@ -438,8 +448,12 @@ mod tests {
     #[test]
     fn terminal_states_are_immutable() {
         let (store, record) = store_with_task();
-        assert!(store.update(&record.uid, |task| task.complete("done")).is_some());
-        assert!(store.update(&record.uid, |task| task.fail("late failure")).is_some());
+        assert!(store
+            .update(&record.uid, |task| task.complete("done"))
+            .is_some());
+        assert!(store
+            .update(&record.uid, |task| task.fail("late failure"))
+            .is_some());
         let stored = store.get(&record.uid).unwrap();
         assert_eq!(stored.state, TaskState::Completed);
         assert!(stored.error.is_none());
@@ -477,7 +491,9 @@ mod tests {
         let store = TaskStore::new();
         let running = store.create(TaskKind::Background, TaskMode::Poll, "s", "p", "running");
         let done = store.create(TaskKind::Background, TaskMode::Poll, "s", "p", "done");
-        assert!(store.update(&done.uid, |task| task.complete("ok")).is_some());
+        assert!(store
+            .update(&done.uid, |task| task.complete("ok"))
+            .is_some());
         let unfinished: Vec<String> = store
             .unfinished("s")
             .into_iter()

@@ -169,7 +169,13 @@ impl AgentRuntime {
         depth: usize,
         foreground: bool,
     ) -> AgentLoop {
-        AgentLoop::new(self.clone(), session_id.into(), agent_id.into(), depth, foreground)
+        AgentLoop::new(
+            self.clone(),
+            session_id.into(),
+            agent_id.into(),
+            depth,
+            foreground,
+        )
     }
 
     pub fn new_loop_with_cancellation(
@@ -265,10 +271,7 @@ impl AgentRuntime {
             ));
         }
         if kind == TaskKind::SubAgent
-            && self
-                .inner
-                .active_subagents
-                .load(Ordering::Acquire)
+            && self.inner.active_subagents.load(Ordering::Acquire)
                 >= self.inner.config.max_subagent_parallelism
         {
             return Err(format!(
@@ -331,7 +334,9 @@ impl AgentRuntime {
                 subagents: (kind == TaskKind::SubAgent).then_some(active_subagents),
             };
             if cancellation.is_cancelled() {
-                let _ = tasks.update(&worker_uid, |task| task.cancel("cancelled before execution"));
+                let _ = tasks.update(&worker_uid, |task| {
+                    task.cancel("cancelled before execution")
+                });
                 task_handle.publish_current();
             } else {
                 let _ = tasks.update(&worker_uid, |task| {
@@ -402,14 +407,11 @@ impl AgentRuntime {
         {
             token.cancel();
         }
-        let _ = self
-            .inner
-            .tasks
-            .update(uid, |task| {
-                if !task.is_done() {
-                    task.cancel(reason);
-                }
-            });
+        let _ = self.inner.tasks.update(uid, |task| {
+            if !task.is_done() {
+                task.cancel(reason);
+            }
+        });
         if let Some(task) = self.inner.tasks.get(uid) {
             TaskHandle {
                 uid: uid.to_owned(),
@@ -443,7 +445,10 @@ impl AgentRuntime {
                 self.inner.config.max_agent_depth
             ));
         }
-        let child_id = format!("sub-{}", self.inner.child_seq.fetch_add(1, Ordering::Relaxed));
+        let child_id = format!(
+            "sub-{}",
+            self.inner.child_seq.fetch_add(1, Ordering::Relaxed)
+        );
         let runtime = self.clone();
         let child_depth = context.depth + 1;
         self.spawn_task(
@@ -826,7 +831,8 @@ impl AgentLoop {
             .inbox
             .drain_status_for(&self.session_id, &self.agent_id)
         {
-            self.messages.push(Message::system(render_status_update(&update)));
+            self.messages
+                .push(Message::system(render_status_update(&update)));
         }
         for item in self
             .runtime
@@ -1058,7 +1064,9 @@ mod tests {
             .update(&record.uid, |task| task.complete("all steps finished"))
             .is_some());
         let finished = runtime.tasks().get(&record.uid).expect("task record");
-        assert!(runtime.inbox().publish_terminal(TaskSnapshot::from(&finished)));
+        assert!(runtime
+            .inbox()
+            .publish_terminal(TaskSnapshot::from(&finished)));
 
         let mut agent = runtime.new_loop("session", "parent", 0, true);
         assert_eq!(agent.run(Some("go")).status, RunStatus::Completed);
@@ -1100,7 +1108,9 @@ mod tests {
             .update(&record.uid, |task| task.complete("done elsewhere"))
             .is_some());
         let finished = runtime.tasks().get(&record.uid).expect("task record");
-        assert!(runtime.inbox().publish_terminal(TaskSnapshot::from(&finished)));
+        assert!(runtime
+            .inbox()
+            .publish_terminal(TaskSnapshot::from(&finished)));
 
         let mut agent = runtime.new_loop("session", "parent", 0, true);
         agent.run(Some("go"));
@@ -1111,17 +1121,19 @@ mod tests {
             "another agent's mail must stay queued"
         );
         let prompt = model.last_prompt();
-        assert!(prompt
-            .iter()
-            .all(|message| !message.content.as_deref().unwrap_or("").contains("finished")));
+        assert!(prompt.iter().all(|message| !message
+            .content
+            .as_deref()
+            .unwrap_or("")
+            .contains("finished")));
     }
 
     #[test]
     fn dispatch_reuses_a_running_task_and_starts_a_new_one_after_completion() {
         let model = Arc::new(RecordingModel::new());
         let runtime = runtime_with(model, AgentConfig::default());
-        let spec = TaskSpec::new(TaskKind::Background, TaskMode::Poll, "job")
-            .with_idempotency_key("key");
+        let spec =
+            TaskSpec::new(TaskKind::Background, TaskMode::Poll, "job").with_idempotency_key("key");
 
         let first = runtime
             .dispatch_task("session", "parent", spec.clone(), |_| Ok("first".into()))
@@ -1312,11 +1324,7 @@ mod tests {
         let model = Arc::new(ChildModel {
             calls: Mutex::new(0),
         });
-        let runtime = AgentRuntime::new(
-            AgentConfig::default(),
-            model,
-            subagent_tool(),
-        );
+        let runtime = AgentRuntime::new(AgentConfig::default(), model, subagent_tool());
         let context = ToolContext {
             session_id: "session".into(),
             agent_id: "parent".into(),
@@ -1347,7 +1355,13 @@ mod tests {
         assert_eq!(task.mode, TaskMode::Poll);
         assert_eq!(task.state, TaskState::Completed);
         assert_eq!(task.result, "child result");
-        assert_eq!(runtime.inbox().drain_messages_for("session", "parent").len(), 1);
+        assert_eq!(
+            runtime
+                .inbox()
+                .drain_messages_for("session", "parent")
+                .len(),
+            1
+        );
         assert_eq!(runtime.inbox().pending_message_count(), 0);
     }
 

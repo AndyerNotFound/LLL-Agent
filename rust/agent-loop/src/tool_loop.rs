@@ -194,7 +194,10 @@ impl ToolLoop {
                         task_call.parsed_arguments()?,
                     )
                 {
-                    return Err(format!("approval denied for tool {}", task_call.function.name));
+                    return Err(format!(
+                        "approval denied for tool {}",
+                        task_call.function.name
+                    ));
                 }
                 tool_for_task.execute_background(&task_context, &task_call, handle)
             },
@@ -442,9 +445,14 @@ mod tests {
         let runtime = runtime(config, tools);
         let context = context(&runtime);
 
-        let results = ToolLoop::execute_batch(&context, &[call("outer", "nested_batch", json!({}))]);
+        let results =
+            ToolLoop::execute_batch(&context, &[call("outer", "nested_batch", json!({}))]);
         assert_eq!(results.len(), 1);
-        assert!(!results[0].error, "nested batch must not deadlock: {}", results[0].content);
+        assert!(
+            !results[0].error,
+            "nested batch must not deadlock: {}",
+            results[0].content
+        );
         assert!(results[0].content.contains("inner-result"));
     }
 }
