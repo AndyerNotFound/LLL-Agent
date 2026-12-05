@@ -15,9 +15,14 @@ use std::time::{Duration, Instant};
 /// Foreground stream events. Text stays provisional until the model attempt is accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunStreamEvent<'a> {
-    Delta { turn_id: u64, text: &'a str },
+    Delta {
+        turn_id: u64,
+        text: &'a str,
+    },
     /// Withdraw the draft for this ID after feedback preempts the attempt.
-    Interrupted { turn_id: u64 },
+    Interrupted {
+        turn_id: u64,
+    },
 }
 
 type EventSink<'a> = dyn for<'text> FnMut(RunStreamEvent<'text>) -> io::Result<()> + 'a;
@@ -73,9 +78,16 @@ impl AgentLoop {
         mut sink: Option<&mut EventSink<'_>>,
     ) -> RunResult {
         let mut progress = Progress::default();
-        let Some(mut run) = self.runtime.inbox().start_feedback_run(&self.session_id, &self.agent_id)
+        let Some(mut run) = self
+            .runtime
+            .inbox()
+            .start_feedback_run(&self.session_id, &self.agent_id)
         else {
-            return self.result(RunStatus::Error, Some("agent address is already running".into()), progress);
+            return self.result(
+                RunStatus::Error,
+                Some("agent address is already running".into()),
+                progress,
+            );
         };
         if let Some(text) = user_input.filter(|text| !text.is_empty()) {
             self.pending.push_back(Message::user(text));
@@ -90,7 +102,9 @@ impl AgentLoop {
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
             }
-            let budget = config.context_token_limit.saturating_sub(self.system_prompt_tokens());
+            let budget = config
+                .context_token_limit
+                .saturating_sub(self.system_prompt_tokens());
             let attempt = match run.begin(&self.cancellation, budget) {
                 Ok(attempt) => attempt,
                 Err(AttemptBlocked::Aborted) => return self.aborted(progress),
@@ -105,10 +119,17 @@ impl AgentLoop {
             };
             let feedback = attempt.messages();
             let more_feedback = attempt.more;
-            let mut prompt = Prompt::prepare(self, &feedback, attempt.remaining_budget, more_feedback);
+            let mut prompt =
+                Prompt::prepare(self, &feedback, attempt.remaining_budget, more_feedback);
             self.turn_id = self.turn_id.saturating_add(1);
             let mut draft = Draft::default();
-            let reply = self.call_model(&mut prompt, &attempt.token, &mut sink, &mut draft, &mut progress.retries);
+            let reply = self.call_model(
+                &mut prompt,
+                &attempt.token,
+                &mut sink,
+                &mut draft,
+                &mut progress.retries,
+            );
             let verdict = attempt.finish(reply.is_ok() && !draft.sink_failed, &self.cancellation);
             if matches!(verdict, AttemptVerdict::Aborted) {
                 return self.aborted(progress);
@@ -116,8 +137,16 @@ impl AgentLoop {
             if matches!(verdict, AttemptVerdict::Interrupted) && !draft.sink_failed {
                 if draft.visible {
                     if let Some(on_event) = sink.as_deref_mut() {
-                        if on_event(RunStreamEvent::Interrupted { turn_id: self.turn_id }).is_err() {
-                            return self.result(RunStatus::Error, Some(ModelFailure::delta_sink().detail), progress);
+                        if on_event(RunStreamEvent::Interrupted {
+                            turn_id: self.turn_id,
+                        })
+                        .is_err()
+                        {
+                            return self.result(
+                                RunStatus::Error,
+                                Some(ModelFailure::delta_sink().detail),
+                                progress,
+                            );
                         }
                     }
                 }
@@ -125,18 +154,26 @@ impl AgentLoop {
                     return self.aborted(progress);
                 }
                 if progress.interrupts >= config.max_feedback_interrupts {
-                    return self.result(RunStatus::MaxSteps, Some("feedback interruption limit reached".into()), progress);
+                    return self.result(
+                        RunStatus::MaxSteps,
+                        Some("feedback interruption limit reached".into()),
+                        progress,
+                    );
                 }
                 progress.interrupts += 1;
                 continue;
             }
             progress.steps += 1;
-            let reply = if draft.sink_failed { Err(ModelFailure::delta_sink()) } else { reply };
+            let reply = if draft.sink_failed {
+                Err(ModelFailure::delta_sink())
+            } else {
+                reply
+            };
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(error) => {
                     // Keep the ordinary transcript on failures as in an unprioritized turn.
-                    if matches!(verdict, AttemptVerdict::Settled) && feedback.is_empty() {
+                    if matches!(verdict, AttemptVerdict::Settled) && !prompt.keeps_input_on_failure() {
                         prompt.commit(self, feedback);
                     }
                     return self.result(RunStatus::Error, Some(error.detail), progress);
@@ -159,10 +196,15 @@ impl AgentLoop {
                     runtime: runtime.clone(),
                     cancellation: self.cancellation.child(),
                 };
-                self.messages.extend(ToolLoop::execute_batch(&context, &calls).into_iter().map(|result| {
-                    let content = result.render();
-                    Message::tool(result.call_id, result.name, content)
-                }));
+                self.messages
+                    .extend(
+                        ToolLoop::execute_batch(&context, &calls)
+                            .into_iter()
+                            .map(|result| {
+                                let content = result.render();
+                                Message::tool(result.call_id, result.name, content)
+                            }),
+                    );
             }
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
@@ -200,26 +242,39 @@ impl AgentLoop {
 
     fn observe_context(&mut self) -> Result<(), crate::feedback::FeedbackError> {
         let current = ContextCompactor::estimate_tokens(&self.messages).saturating_add(
-            self.pending.iter().map(ContextCompactor::message_tokens).sum(),
+            self.pending
+                .iter()
+                .map(ContextCompactor::message_tokens)
+                .sum(),
         );
         let previous = std::mem::replace(&mut self.observed_tokens, current);
         if previous != current {
-            self.runtime.feedback().signal(FeedbackSignal::ContextLength {
-                session_id: self.session_id.clone(),
-                agent_id: self.agent_id.clone(),
-                previous,
-                current,
-            })?;
+            self.runtime
+                .feedback()
+                .signal(FeedbackSignal::ContextLength {
+                    session_id: self.session_id.clone(),
+                    agent_id: self.agent_id.clone(),
+                    previous,
+                    current,
+                })?;
         }
         Ok(())
     }
 
     fn collect_task_traffic(&mut self) {
         let inbox = self.runtime.inbox();
-        self.pending.extend(inbox.drain_status_for(&self.session_id, &self.agent_id)
-            .iter().map(|update| Message::system(super::render_status_update(update))));
-        self.pending.extend(inbox.drain_messages_for(&self.session_id, &self.agent_id)
-            .into_iter().map(|item| Message::system(item.content)));
+        self.pending.extend(
+            inbox
+                .drain_status_for(&self.session_id, &self.agent_id)
+                .iter()
+                .map(|update| Message::system(super::render_status_update(update))),
+        );
+        self.pending.extend(
+            inbox
+                .drain_messages_for(&self.session_id, &self.agent_id)
+                .into_iter()
+                .map(|item| Message::system(item.content)),
+        );
     }
 
     fn call_model(
@@ -235,34 +290,52 @@ impl AgentLoop {
         let manages_retries = model.manages_network_retries();
         let config = runtime.config();
         let schemas = runtime.tools().wire_schemas();
-        let network = if manages_retries {
-            Some(runtime.network().map_err(|error| ModelFailure::new(ModelFailureKind::Fatal, error.to_string()))?)
-        } else {
-            None
+        let network =
+            if manages_retries {
+                Some(runtime.network().map_err(|error| {
+                    ModelFailure::new(ModelFailureKind::Fatal, error.to_string())
+                })?)
+            } else {
+                None
+            };
+        let context = ModelContext {
+            network,
+            cancellation: token,
         };
-        let context = ModelContext { network, cancellation: token };
         let mut attempts = 0;
         let mut compacted = false;
         loop {
             if token.is_cancelled() {
-                return Err(ModelFailure::new(ModelFailureKind::Fatal, "model attempt cancelled"));
+                return Err(ModelFailure::new(
+                    ModelFailureKind::Fatal,
+                    "model attempt cancelled",
+                ));
             }
             let outcome = if let Some(on_event) = sink.as_deref_mut() {
-                model.complete_with_deltas(&prompt.messages, &schemas, config, &context, &mut |text| {
-                    if token.is_cancelled() {
-                        return Err(io::ErrorKind::Interrupted.into());
-                    }
-                    if draft.sink_failed {
-                        return Err(io::ErrorKind::BrokenPipe.into());
-                    }
-                    if text.is_empty() {
-                        return Ok(());
-                    }
-                    draft.visible = true;
-                    let result = on_event(RunStreamEvent::Delta { turn_id: self.turn_id, text });
-                    draft.sink_failed = result.is_err();
-                    result
-                })
+                model.complete_with_deltas(
+                    &prompt.messages,
+                    &schemas,
+                    config,
+                    &context,
+                    &mut |text| {
+                        if token.is_cancelled() {
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        if draft.sink_failed {
+                            return Err(io::ErrorKind::BrokenPipe.into());
+                        }
+                        if text.is_empty() {
+                            return Ok(());
+                        }
+                        draft.visible = true;
+                        let result = on_event(RunStreamEvent::Delta {
+                            turn_id: self.turn_id,
+                            text,
+                        });
+                        draft.sink_failed = result.is_err();
+                        result
+                    },
+                )
             } else {
                 model.complete_with_context(&prompt.messages, &schemas, config, &context)
             };
@@ -281,11 +354,14 @@ impl AgentLoop {
                 compacted = true;
                 prompt.shrink(self);
             } else if error.kind != ModelFailureKind::Fatal
-                && !manages_retries && attempts < config.max_retries
+                && !manages_retries
+                && attempts < config.max_retries
             {
                 attempts += 1;
                 *retries = retries.saturating_add(1);
-                let delay = config.retry_backoff_millis.saturating_mul(1_u64 << attempts.min(4));
+                let delay = config
+                    .retry_backoff_millis
+                    .saturating_mul(1_u64 << attempts.min(4));
                 wait_for_retry(token, Duration::from_millis(delay));
             } else {
                 return Err(error);
@@ -294,7 +370,11 @@ impl AgentLoop {
     }
 
     fn aborted(&self, progress: Progress) -> RunResult {
-        let reason = if self.cancellation.is_timed_out() { "timed out" } else { "aborted" };
+        let reason = if self.cancellation.is_timed_out() {
+            "timed out"
+        } else {
+            "aborted"
+        };
         self.result(RunStatus::Aborted, Some(reason.into()), progress)
     }
 
@@ -303,7 +383,11 @@ impl AgentLoop {
             status,
             session_id: self.session_id.clone(),
             agent_id: self.agent_id.clone(),
-            output: if error.is_none() { progress.last_text } else { String::new() },
+            output: if error.is_none() {
+                progress.last_text
+            } else {
+                String::new()
+            },
             error,
             steps: progress.steps,
             retries: progress.retries,

@@ -1,7 +1,7 @@
 use crate::inbox::ToolBlocked;
 use crate::model::ToolCall;
 use crate::task_key;
-use crate::tool::{CancellationToken, ToolContext, ToolExecutionMode, ToolResult};
+use crate::tool::{ToolContext, ToolExecutionMode, ToolResult};
 use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -86,10 +86,12 @@ impl ToolLoop {
             let chunk = if timeout == 0 {
                 context.cancellation.child()
             } else {
-                context.cancellation.with_timeout(Duration::from_millis(timeout))
+                context
+                    .cancellation
+                    .with_timeout(Duration::from_millis(timeout))
             };
-            for index in base..end {
-                let call = calls[index].clone();
+            for (offset, call) in calls[base..end].iter().cloned().enumerate() {
+                let index = base + offset;
                 let tx = sender.clone();
                 let mut ctx = context.clone();
                 ctx.cancellation = chunk.child();
@@ -104,7 +106,9 @@ impl ToolLoop {
             while remaining > 0 {
                 let received = match chunk.remaining_time() {
                     Some(remaining) => receiver.recv_timeout(remaining),
-                    None => receiver.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                    None => receiver
+                        .recv()
+                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
                 };
                 match received {
                     Ok((index, result)) => {
@@ -114,13 +118,15 @@ impl ToolLoop {
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         chunk.cancel();
                         let error = if context.cancellation.is_timed_out() {
-                            "tool timed out at the inherited deadline; cancellation requested".into()
+                            "tool timed out at the inherited deadline; cancellation requested"
+                                .into()
                         } else {
                             format!("tool timed out after {timeout}ms; cancellation requested")
                         };
                         for index in base..end {
                             if ordered[index].is_none() {
-                                ordered[index] = Some(ToolResult::err(&calls[index], error.clone()));
+                                ordered[index] =
+                                    Some(ToolResult::err(&calls[index], error.clone()));
                             }
                         }
                         break;
@@ -256,15 +262,22 @@ impl ToolLoop {
     }
 
     fn blocked(context: &ToolContext) -> Option<ToolBlocked> {
-        context.inbox.tool_blocked(&context.session_id, &context.agent_id, &context.cancellation)
+        context.inbox.tool_blocked(
+            &context.session_id,
+            &context.agent_id,
+            &context.cancellation,
+        )
     }
 
     fn skipped(call: &ToolCall, reason: ToolBlocked) -> ToolResult {
-        ToolResult::err(call, match reason {
-            ToolBlocked::TimedOut => SKIPPED_EXPIRED,
-            ToolBlocked::Cancelled => SKIPPED_CANCELLED,
-            ToolBlocked::Interrupt => SKIPPED_INTERRUPT,
-        })
+        ToolResult::err(
+            call,
+            match reason {
+                ToolBlocked::TimedOut => SKIPPED_EXPIRED,
+                ToolBlocked::Cancelled => SKIPPED_CANCELLED,
+                ToolBlocked::Interrupt => SKIPPED_INTERRUPT,
+            },
+        )
     }
 }
 
@@ -274,7 +287,9 @@ mod tests {
     use crate::agent_loop::AgentRuntime;
     use crate::config::AgentConfig;
     use crate::model::{FunctionCall, Message, ModelClient, ModelFailure, ModelFailureKind, Reply};
-    use crate::tool::{ApprovalHandler, Tool, ToolApproval, ToolRegistry, ToolSchema};
+    use crate::tool::{
+        ApprovalHandler, CancellationToken, Tool, ToolApproval, ToolRegistry, ToolSchema,
+    };
     use crate::{Inbox, TaskStore};
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};

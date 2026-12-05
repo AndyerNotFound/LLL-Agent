@@ -9,6 +9,7 @@ pub(super) struct Prompt {
     feedback_start: usize,
     feedback_count: usize,
     system_count: usize,
+    budgeted: bool,
     compacted_history: bool,
 }
 
@@ -23,13 +24,16 @@ impl Prompt {
         let (system, history) = agent.messages.split_at(system_count);
         let mut start = history.len();
         let mut ordinary_count = 0;
-        if feedback.is_empty() {
+        let budgeted = !feedback.is_empty() || agent.deferred_input;
+        if !budgeted {
             // Keep the existing provider-overflow behavior for ordinary turns.
             start = 0;
             ordinary_count = agent.pending.len();
         } else {
-            // Budget the last tool exchange as a unit, before admitting new ordinary inputs.
-            if history.last().is_some_and(|message| message.role == Role::Tool) {
+            // When processing feedback, keep the last tool exchange first if it fits.
+            if !feedback.is_empty()
+                && history.last().is_some_and(|message| message.role == Role::Tool)
+            {
                 take_history(history, &mut start, &mut budget);
             }
             if !more_feedback {
@@ -38,6 +42,12 @@ impl Prompt {
                         break;
                     }
                     ordinary_count += 1;
+                }
+                if feedback.is_empty() && ordinary_count == 0 && !agent.pending.is_empty() {
+                    // Try one oversized ordinary message on its own, letting the provider
+                    // decide if it fits. The message stays queued if the provider rejects it.
+                    ordinary_count = 1;
+                    budget = 0;
                 }
             }
             while take_history(history, &mut start, &mut budget) {}
@@ -54,20 +64,28 @@ impl Prompt {
             feedback_start,
             feedback_count: feedback.len(),
             system_count,
+            budgeted,
             compacted_history: false,
         }
     }
 
     /// Leave reserved observations intact when the provider has a smaller effective window.
     pub(super) fn shrink(&mut self, agent: &AgentLoop) {
-        if self.feedback_count == 0 {
+        if !self.budgeted {
             self.messages = ContextCompactor::compact(&self.messages, agent.runtime.config());
             self.compacted_history = true;
         } else {
-            self.messages.truncate(self.feedback_start + self.feedback_count);
+            // Clear lower-priority context. If feedback has already been delivered, try
+            // the first deferred ordinary message by itself before leaving it queued.
+            self.ordinary_count = if self.feedback_count == 0 { self.ordinary_count.min(1) } else { 0 };
+            self.messages
+                .truncate(self.feedback_start + self.feedback_count + self.ordinary_count);
             self.messages.drain(self.system_count..self.feedback_start);
-            self.ordinary_count = 0;
         }
+    }
+
+    pub(super) fn keeps_input_on_failure(&self) -> bool {
+        self.budgeted
     }
 
     pub(super) fn commit(self, agent: &mut AgentLoop, feedback: Vec<Message>) {
@@ -78,8 +96,11 @@ impl Prompt {
             drop(agent.pending.drain(..self.ordinary_count));
         } else {
             agent.messages.extend(feedback);
-            agent.messages.extend(agent.pending.drain(..self.ordinary_count));
+            agent
+                .messages
+                .extend(agent.pending.drain(..self.ordinary_count));
         }
+        agent.deferred_input = self.budgeted && !agent.pending.is_empty();
     }
 }
 
@@ -100,7 +121,10 @@ fn take_history(history: &[Message], end: &mut usize, budget: &mut usize) -> boo
     while start > 0 && history[start].role == Role::Tool {
         start -= 1;
     }
-    if !reserve(budget, ContextCompactor::estimate_tokens(&history[start..*end])) {
+    if !reserve(
+        budget,
+        ContextCompactor::estimate_tokens(&history[start..*end]),
+    ) {
         return false;
     }
     *end = start;

@@ -60,7 +60,9 @@ impl FeedbackSignal {
     /// returns `false`.
     pub fn crosses_context(&self, tokens: usize) -> bool {
         match self {
-            Self::ContextLength { previous, current, .. } => rising(*previous, tokens, *current),
+            Self::ContextLength {
+                previous, current, ..
+            } => rising(*previous, tokens, *current),
             _ => false,
         }
     }
@@ -104,15 +106,12 @@ impl Rule {
     where
         F: Fn(&FeedbackSignal) -> Vec<FeedbackAction> + Send + Sync + 'static,
     {
-        // Bind through the alias so the unsizing coercion to the trait object is explicit.
-        let callback: Arc<Callback> = Arc::new(rule);
-        Self(callback)
+        Self(Arc::new(rule))
     }
 
-    /// Invoke the callback. `&dyn Fn` is callable, and no registry lock is held here.
+    /// Invoke the callback without holding the registry lock.
     fn call(&self, signal: &FeedbackSignal) -> Vec<FeedbackAction> {
-        let callback: &Callback = &self.0;
-        callback(signal)
+        self.0.as_ref()(signal)
     }
 }
 

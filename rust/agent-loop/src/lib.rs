@@ -30,7 +30,8 @@ pub mod tool_loop;
 pub mod tools;
 
 pub use agent_loop::{
-    AgentLoop, AgentRuntime, RunResult, RunStatus, RunStreamEvent, TaskDispatch, TaskHandle, TaskSpec,
+    AgentLoop, AgentRuntime, RunResult, RunStatus, RunStreamEvent, TaskDispatch, TaskHandle,
+    TaskSpec,
 };
 pub use config::AgentConfig;
 pub use feedback::{

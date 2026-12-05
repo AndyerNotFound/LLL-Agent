@@ -1,6 +1,8 @@
 mod feedback;
 
-pub(crate) use self::feedback::{AttemptBlocked, AttemptVerdict, FeedbackRun, PriorityInbox, RunningTool, ToolBlocked};
+pub(crate) use self::feedback::{
+    AttemptBlocked, AttemptVerdict, FeedbackRun, PriorityInbox, RunningTool, ToolBlocked,
+};
 
 use crate::feedback::{FeedbackEvent, FeedbackId};
 use crate::task::{TaskKind, TaskMode, TaskRecord, TaskState};
@@ -126,7 +128,8 @@ impl Inbox {
         agent_id: &str,
         cancellation: &CancellationToken,
     ) -> Option<ToolBlocked> {
-        self.priority.tool_blocked(session_id, agent_id, cancellation)
+        self.priority
+            .tool_blocked(session_id, agent_id, cancellation)
     }
 
     pub(crate) fn admit_tool(
@@ -138,7 +141,11 @@ impl Inbox {
         self.priority.admit_tool(session_id, agent_id, cancellation)
     }
 
-    pub(crate) fn start_feedback_run(&self, session_id: &str, agent_id: &str) -> Option<FeedbackRun> {
+    pub(crate) fn start_feedback_run(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Option<FeedbackRun> {
         self.priority.start_run(session_id, agent_id)
     }
 

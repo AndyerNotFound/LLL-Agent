@@ -1,23 +1,33 @@
 //! Integration coverage for feedback delivery at model step boundaries.
+//!
+//! Every fixture is in memory: a scripted model, the echo tool, and a virtual clock. Each
+//! test pins one observable contract, from a host-side signal through rule evaluation to the
+//! observation a model prompt actually receives.
 
+use lll_agent_loop::context_compactor::ContextCompactor;
 use lll_agent_loop::model::FunctionCall;
 use lll_agent_loop::tools::EchoTool;
 use lll_agent_loop::{
-    AgentConfig, AgentRuntime, FeedbackSpec, Message, ModelClient, ModelFailure, Reply, Role,
-    RunStatus, TaskKind, TaskMode, TaskSnapshot, TaskState, TaskStatusUpdate, Tool, ToolCall,
-    ToolContext, ToolRegistry, ToolResult, ToolSchema,
+    AgentConfig, AgentRuntime, FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec,
+    Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, RunStatus, TaskKind, TaskMode,
+    TaskSnapshot, TaskState, TaskStatusUpdate, Tool, ToolCall, ToolContext, ToolRegistry, ToolResult,
+    ToolSchema,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 struct RecordingModel {
-    replies: Mutex<VecDeque<Message>>,
+    replies: Mutex<VecDeque<Result<Message, ModelFailure>>>,
     prompts: Mutex<Vec<Vec<Message>>>,
 }
 
 impl RecordingModel {
     fn new(replies: impl IntoIterator<Item = Message>) -> Self {
+        Self::scripted(replies.into_iter().map(Ok))
+    }
+
+    fn scripted(replies: impl IntoIterator<Item = Result<Message, ModelFailure>>) -> Self {
         Self {
             replies: Mutex::new(replies.into_iter().collect()),
             prompts: Mutex::default(),
@@ -39,7 +49,7 @@ impl ModelClient for RecordingModel {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .expect("script exhausted"),
+                .expect("script exhausted")?,
             usage: Default::default(),
         })
     }
@@ -323,15 +333,20 @@ fn released_feedback_coexists_with_task_inbox() {
     assert_eq!(feedback.release_for("session-a", "agent-a", &[id]), 1);
 
     let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
-    assert_eq!(agent.run(None).status, RunStatus::Completed);
+    agent.set_system_prompt("host prompt");
+    assert_eq!(agent.run(Some("ordinary input")).status, RunStatus::Completed);
     let prompts = model.prompts.lock().unwrap();
     let prompt = &prompts[0];
-    assert_eq!(prompt.len(), 3);
-    for (message, expected) in prompt.iter().zip(["fixture progress", "terminal fixture"]) {
+    assert_eq!(prompt.len(), 5);
+    assert_eq!(prompt[0].role, Role::System);
+    assert_eq!(prompt[0].content.as_deref(), Some("host prompt"));
+    assert_eq!(observations(&prompt[1..2])[0]["id"], json!(id));
+    assert_eq!(prompt[2].role, Role::User);
+    assert_eq!(prompt[2].content.as_deref(), Some("ordinary input"));
+    for (message, expected) in prompt[3..].iter().zip(["fixture progress", "terminal fixture"]) {
         assert_eq!(message.role, Role::System);
         assert!(message.content.as_deref().unwrap().contains(expected));
     }
-    assert_eq!(observations(&prompt[2..])[0]["id"], json!(id));
     assert_eq!(inbox.pending_message_count(), 0);
     assert_eq!(inbox.pending_status_count(), 0);
     assert_eq!(
@@ -339,4 +354,229 @@ fn released_feedback_coexists_with_task_inbox() {
         "partial fixture"
     );
     assert!(runtime.tasks().is_empty());
+}
+
+#[test]
+fn clock_device_and_notification_rules_deliver_through_the_same_inbox() {
+    let model = Arc::new(RecordingModel::new([Message::assistant("ack")]));
+    let runtime = runtime(model.clone(), ToolRegistry::new());
+    let feedback = runtime.feedback();
+    feedback.register_rule("host-signals", |signal| {
+        let (source, payload, delivery) = match signal {
+            FeedbackSignal::ClockAdvanced { previous, current } if signal.crosses_tick(10) => {
+                ("clock", json!([previous, current]), FeedbackDelivery::Inbox)
+            }
+            FeedbackSignal::DeviceChange { key, previous, current }
+                if key == "battery"
+                    && previous.as_ref().and_then(Value::as_u64).is_some_and(|reading| reading >= 20)
+                    && current.as_u64().is_some_and(|reading| reading < 20) =>
+            {
+                ("battery", json!({"old": previous, "new": current}), FeedbackDelivery::Inbox)
+            }
+            FeedbackSignal::Notification { topic, payload } if topic == "alarm" => {
+                ("alarm", payload.clone(), FeedbackDelivery::Interrupt)
+            }
+            _ => return Vec::new(),
+        };
+        vec![FeedbackAction::new(
+            FeedbackSpec::new("session-a", "agent-a", source, payload),
+            delivery,
+        )]
+    });
+
+    feedback.advance_to(4).unwrap();
+    feedback.advance_to(30).unwrap();
+    feedback.advance_to(30).unwrap();
+    assert_eq!(runtime.inbox().pending_feedback_for("session-a", "agent-a").len(), 1);
+    let battery = feedback.signal(FeedbackSignal::DeviceChange {
+        key: "battery".into(),
+        previous: Some(json!(42)),
+        current: json!(12),
+    }).unwrap();
+    let alarm = feedback.signal(FeedbackSignal::Notification {
+        topic: "alarm".into(),
+        payload: json!({"code": "fixture"}),
+    }).unwrap();
+
+    let queued = runtime.inbox().pending_feedback_for("session-a", "agent-a");
+    assert_eq!(queued.len(), 3);
+    assert_eq!(queued[0].id, alarm[0]);
+    assert_eq!(queued[0].spec.payload, json!({"code": "fixture"}));
+    assert_eq!(queued[1].spec.source, "clock");
+    assert_eq!(queued[1].spec.payload, json!([4, 30]));
+    assert_eq!(queued[2].id, battery[0]);
+    assert_eq!(queued[2].spec.payload, json!({"old": 42, "new": 12}));
+    assert!(queued.iter().all(|event| event.due_at == 30));
+    assert!(model.prompts.lock().unwrap().is_empty());
+
+    let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
+    assert_eq!(agent.run(None).status, RunStatus::Completed);
+    assert_eq!(json!(observations(&model.prompts.lock().unwrap()[0])), json!(queued));
+    assert!(runtime.inbox().pending_feedback_for("session-a", "agent-a").is_empty());
+}
+
+#[test]
+fn context_threshold_is_sampled_before_compaction_and_does_not_repeat() {
+    const THRESHOLD: usize = 370;
+    let model = Arc::new(RecordingModel::new([
+        Message::assistant_calls(None, vec![tool_call("call-echo", "echo", json!({"text": "e".repeat(400)}))]),
+        Message::assistant("ack"),
+        Message::assistant("ack"),
+    ]));
+    let tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    let runtime = AgentRuntime::new(AgentConfig {
+        context_token_limit: 320,
+        keep_recent_messages: 1,
+        tool_timeout_millis: 0,
+        ..AgentConfig::default()
+    }, model.clone(), tools);
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let recorded = samples.clone();
+    runtime.feedback().register_rule("context-growth", move |signal| {
+        let FeedbackSignal::ContextLength { session_id, agent_id, previous, current } = signal else {
+            return Vec::new();
+        };
+        recorded.lock().unwrap().push((*previous, *current));
+        if signal.crosses_context(THRESHOLD) {
+            vec![FeedbackAction::new(
+                FeedbackSpec::new(session_id.clone(), agent_id.clone(), "context-growth", json!([previous, current])),
+                FeedbackDelivery::Inbox,
+            )]
+        } else {
+            Vec::new()
+        }
+    });
+
+    let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
+    let first = agent.run(Some(&"u".repeat(1000)));
+    assert_eq!(first.status, RunStatus::Completed);
+    assert!(ContextCompactor::estimate_tokens(&first.messages) < THRESHOLD);
+    assert_eq!(agent.run(None).status, RunStatus::Completed);
+    let samples = samples.lock().unwrap();
+    let hits: Vec<_> = samples.iter().copied().filter(|&(old, new)| old < THRESHOLD && THRESHOLD <= new).collect();
+    assert_eq!(hits.len(), 1, "samples: {samples:?}");
+    assert!(samples.iter().all(|(old, new)| old != new));
+    let prompts = model.prompts.lock().unwrap();
+    assert!(observations(&prompts[0]).is_empty());
+    let event = &observations(&prompts[1])[0];
+    assert_eq!(event["source"], "context-growth");
+    assert_eq!(event["payload"], json!([hits[0].0, hits[0].1]));
+    assert_eq!(observations(agent.messages()).len(), 1);
+    assert!(runtime.inbox().pending_feedback_for("session-a", "agent-a").is_empty());
+}
+
+#[test]
+fn priority_batches_fit_whole_and_ordinary_input_is_delivered_after_feedback() {
+    let model = Arc::new(RecordingModel::new((0..5).map(|_| Message::assistant("ack"))));
+    let runtime = AgentRuntime::new(AgentConfig {
+        context_token_limit: 115,
+        ..AgentConfig::default()
+    }, model.clone(), ToolRegistry::new());
+    let feedback = runtime.feedback();
+    let payload = json!("e".repeat(280));
+    let spec = || FeedbackSpec::new("session-a", "agent-a", "fixture", payload.clone());
+    let queued = feedback.schedule(2, spec()).unwrap();
+    let later = feedback.schedule(12, spec()).unwrap();
+    let earlier = feedback.schedule(4, spec()).unwrap();
+    let same_tick = feedback.schedule(4, spec()).unwrap();
+    feedback.advance_to(12).unwrap();
+    assert_eq!(feedback.release_for("session-a", "agent-a", &[queued]), 1);
+    assert_eq!(feedback.release_for_with_delivery(
+        "session-a", "agent-a", &[later, same_tick, earlier], FeedbackDelivery::Interrupt,
+    ), 3);
+
+    let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
+    agent.set_system_prompt("policy");
+    let user = "u".repeat(124);
+    let result = agent.run(Some(&user));
+    assert_eq!(result.status, RunStatus::Completed);
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 5);
+    for (prompt, id) in prompts.iter().zip([earlier, same_tick, later, queued]) {
+        let events = observations(prompt);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["id"], id);
+        assert_eq!(events[0]["payload"], payload);
+        assert!(!prompt.iter().any(|message| message.content.as_deref() == Some(user.as_str())));
+    }
+    for prompt in prompts.iter() {
+        assert_eq!(prompt[0].content.as_deref(), Some("policy"));
+        assert!(ContextCompactor::estimate_tokens(prompt) <= runtime.config().context_token_limit);
+    }
+    assert_eq!(prompts[4].last().unwrap().content.as_deref(), Some(user.as_str()));
+    assert_eq!(observations(&result.messages).len(), 4);
+    assert_eq!(result.messages.iter().filter(|m| m.content.as_deref() == Some(user.as_str())).count(), 1);
+}
+
+#[test]
+fn oversized_feedback_remains_queued_until_host_discards_it() {
+    let model = Arc::new(RecordingModel::new([Message::assistant("ack")]));
+    let runtime = AgentRuntime::new(AgentConfig {
+        context_token_limit: 128,
+        ..AgentConfig::default()
+    }, model.clone(), ToolRegistry::new());
+    let feedback = runtime.feedback();
+    let large = feedback.deliver(FeedbackAction::new(
+        FeedbackSpec::new("session-a", "agent-a", "large", json!("e".repeat(2048))),
+        FeedbackDelivery::Interrupt,
+    )).unwrap();
+    let small = feedback.deliver(FeedbackAction::new(
+        FeedbackSpec::new("session-a", "agent-a", "small", Value::Null),
+        FeedbackDelivery::Inbox,
+    )).unwrap();
+
+    let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
+    let result = agent.run(Some("keep this request"));
+    assert_eq!(result.status, RunStatus::Error);
+    assert!(result.error.unwrap().contains(&format!("feedback {large}")));
+    assert!(model.prompts.lock().unwrap().is_empty());
+    assert_eq!(runtime.inbox().pending_feedback_for("session-a", "agent-a").len(), 2);
+    assert!(runtime.inbox().discard_feedback_for("session-a", "agent-a", large));
+
+    let resumed = agent.run(None);
+    assert_eq!(resumed.status, RunStatus::Completed);
+    assert_eq!(observations(&resumed.messages)[0]["id"], small);
+    assert_eq!(resumed.messages[1].content.as_deref(), Some("keep this request"));
+    assert!(runtime.inbox().pending_feedback_for("session-a", "agent-a").is_empty());
+}
+
+#[test]
+fn provider_overflow_keeps_whole_feedback_and_failed_attempts_leave_it_queued() {
+    let overflow = || Err(ModelFailure::new(ModelFailureKind::ContextOverflow, "fixture overflow"));
+    let model = Arc::new(RecordingModel::scripted([
+        overflow(),
+        Err(ModelFailure::new(ModelFailureKind::Fatal, "fixture failure")),
+        overflow(),
+        Ok(Message::assistant("feedback accepted")),
+        Ok(Message::assistant("request accepted")),
+    ]));
+    let runtime = runtime(model.clone(), ToolRegistry::new());
+    let id = runtime.feedback().deliver(FeedbackAction::new(
+        FeedbackSpec::new("session-a", "agent-a", "fixture", json!({"whole": "observation"})),
+        FeedbackDelivery::Inbox,
+    )).unwrap();
+    let mut agent = runtime.new_loop("session-a", "agent-a", 0, true);
+    agent.set_system_prompt("policy");
+    let failed = agent.run(Some("user request"));
+    assert_eq!(failed.status, RunStatus::Error);
+    assert_eq!(failed.messages.len(), 1);
+    assert_eq!(runtime.inbox().pending_feedback_for("session-a", "agent-a")[0].id, id);
+
+    let resumed = agent.run(None);
+    assert_eq!(resumed.status, RunStatus::Completed);
+    assert_eq!(resumed.output, "request accepted");
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 5);
+    for (index, prompt) in prompts[..4].iter().enumerate() {
+        let events = observations(prompt);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["id"], id);
+        assert_eq!(events[0]["payload"], json!({"whole": "observation"}));
+        assert_eq!(prompt[0].content.as_deref(), Some("policy"));
+        assert_eq!(prompt.iter().any(|m| m.content.as_deref() == Some("user request")), index % 2 == 0);
+    }
+    assert_eq!(prompts[4].last().unwrap().content.as_deref(), Some("user request"));
+    assert_eq!(observations(&resumed.messages).len(), 1);
+    assert!(runtime.inbox().pending_feedback_for("session-a", "agent-a").is_empty());
 }

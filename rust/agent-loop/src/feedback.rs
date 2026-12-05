@@ -25,8 +25,8 @@
 
 mod trigger;
 
-pub use self::trigger::{FeedbackAction, FeedbackSignal};
 use self::trigger::FeedbackRules;
+pub use self::trigger::{FeedbackAction, FeedbackSignal};
 use crate::inbox::PriorityInbox;
 use crate::model::{Message, Role};
 use serde::Serialize;
@@ -156,7 +156,10 @@ impl Feedback {
     }
 
     pub(crate) fn with_priority(priority: PriorityInbox) -> Self {
-        Self { priority, ..Self::default() }
+        Self {
+            priority,
+            ..Self::default()
+        }
     }
 
     pub fn now(&self) -> VirtualTick {
@@ -168,12 +171,21 @@ impl Feedback {
         let previous = {
             let mut state = self.inner.lock().expect("feedback poisoned");
             if tick < state.now {
-                return Err(FeedbackError::ClockRewind { now: state.now, requested: tick });
+                return Err(FeedbackError::ClockRewind {
+                    now: state.now,
+                    requested: tick,
+                });
             }
             std::mem::replace(&mut state.now, tick)
         };
         if tick > previous {
-            self.evaluate_at(&FeedbackSignal::ClockAdvanced { previous, current: tick }, tick)?;
+            self.evaluate_at(
+                &FeedbackSignal::ClockAdvanced {
+                    previous,
+                    current: tick,
+                },
+                tick,
+            )?;
         }
         Ok(())
     }
@@ -199,16 +211,33 @@ impl Feedback {
         self.evaluate_at(&signal, self.now())
     }
 
-    fn evaluate_at(&self, signal: &FeedbackSignal, tick: VirtualTick) -> Result<Vec<FeedbackId>, FeedbackError> {
+    fn evaluate_at(
+        &self,
+        signal: &FeedbackSignal,
+        tick: VirtualTick,
+    ) -> Result<Vec<FeedbackId>, FeedbackError> {
         let actions = self.rules.evaluate(signal);
         if actions.is_empty() {
             return Ok(Vec::new());
         }
         let previous = self.priority.allocate(actions.len() as u64)?;
         let ids: Vec<_> = (previous + 1..=previous + actions.len() as u64).collect();
-        self.priority.enqueue(actions.into_iter().zip(ids.iter().copied()).map(|(action, id)| {
-            (action.delivery, FeedbackEvent { id, due_at: tick, spec: action.spec })
-        }).collect());
+        self.priority.enqueue(
+            actions
+                .into_iter()
+                .zip(ids.iter().copied())
+                .map(|(action, id)| {
+                    (
+                        action.delivery,
+                        FeedbackEvent {
+                            id,
+                            due_at: tick,
+                            spec: action.spec,
+                        },
+                    )
+                })
+                .collect(),
+        );
         Ok(ids)
     }
 
@@ -216,7 +245,14 @@ impl Feedback {
     pub fn deliver(&self, action: FeedbackAction) -> Result<FeedbackId, FeedbackError> {
         let due_at = self.now();
         let id = self.priority.allocate(1)? + 1;
-        self.priority.enqueue(vec![(action.delivery, FeedbackEvent { id, due_at, spec: action.spec })]);
+        self.priority.enqueue(vec![(
+            action.delivery,
+            FeedbackEvent {
+                id,
+                due_at,
+                spec: action.spec,
+            },
+        )]);
         Ok(id)
     }
 
@@ -287,9 +323,15 @@ impl Feedback {
         if count == 0 {
             return 0;
         }
-        let released = selected.into_iter().map(|key| {
-            (delivery, mailbox.remove(&key).expect("selected event missing"))
-        }).collect();
+        let released = selected
+            .into_iter()
+            .map(|key| {
+                (
+                    delivery,
+                    mailbox.remove(&key).expect("selected event missing"),
+                )
+            })
+            .collect();
         if mailbox.is_empty() {
             agents.remove(agent_id);
             if agents.is_empty() {

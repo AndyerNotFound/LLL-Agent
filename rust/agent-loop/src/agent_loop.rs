@@ -672,6 +672,7 @@ pub struct AgentLoop {
     foreground: bool,
     messages: Vec<Message>,
     pending: VecDeque<Message>,
+    deferred_input: bool,
     has_system_prompt: bool,
     observed_tokens: usize,
     turn_id: u64,
@@ -712,6 +713,7 @@ impl AgentLoop {
             foreground,
             messages: Vec::new(),
             pending: VecDeque::new(),
+            deferred_input: false,
             has_system_prompt: false,
             observed_tokens: 0,
             turn_id: 0,
@@ -776,6 +778,7 @@ fn render_status_update(update: &TaskStatusUpdate) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feedback::{FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec};
     use crate::model::{ModelFailure, Reply};
     use crate::tool::ToolRegistry;
     use serde_json::Value;
@@ -824,6 +827,35 @@ mod tests {
 
     fn runtime_with(model: Arc<RecordingModel>, config: AgentConfig) -> AgentRuntime {
         AgentRuntime::new(config, model, ToolRegistry::new())
+    }
+
+    #[test]
+    fn interrupt_triggered_by_the_final_reply_runs_before_the_agent_goes_idle() {
+        let model = Arc::new(RecordingModel::new());
+        let runtime = runtime_with(model.clone(), AgentConfig::default());
+        runtime.feedback().register_rule("final-reply", |signal| {
+            let FeedbackSignal::ContextLength { session_id, agent_id, .. } = signal else {
+                return Vec::new();
+            };
+            // "hi" and "ack" each contribute four estimated tokens.
+            if signal.crosses_context(8) {
+                vec![FeedbackAction::new(
+                    FeedbackSpec::new(session_id.clone(), agent_id.clone(), "final-reply", Value::Null),
+                    FeedbackDelivery::Interrupt,
+                )]
+            } else {
+                Vec::new()
+            }
+        });
+
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        let result = agent.run(Some("hi"));
+        assert_eq!(result.status, RunStatus::Completed);
+        assert_eq!(result.steps, 2);
+        let prompt = model.last_prompt();
+        assert_eq!(prompt[1].content.as_deref(), Some("ack"));
+        assert!(prompt[2].content.as_deref().unwrap().contains("final-reply"));
+        assert!(runtime.inbox().pending_feedback_for("session", "parent").is_empty());
     }
 
     fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
