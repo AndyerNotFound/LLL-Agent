@@ -324,16 +324,17 @@ impl AgentRuntime {
         let active_subagents = self.inner.active_subagents.clone();
         let tasks = self.inner.tasks.clone();
         let cancellation_map = self.inner.task_cancellations.clone();
+        let worker_uid = uid.clone();
         pool.execute(move || {
             let _permit = ActiveTaskPermit {
                 background: active_background,
                 subagents: (kind == TaskKind::SubAgent).then_some(active_subagents),
             };
             if cancellation.is_cancelled() {
-                let _ = tasks.update(&uid, |task| task.cancel("cancelled before execution"));
+                let _ = tasks.update(&worker_uid, |task| task.cancel("cancelled before execution"));
                 task_handle.publish_current();
             } else {
-                let _ = tasks.update(&uid, |task| {
+                let _ = tasks.update(&worker_uid, |task| {
                     if !task.is_done() {
                         task.set_state(TaskState::Running);
                     }
@@ -342,21 +343,21 @@ impl AgentRuntime {
                 let outcome = catch_unwind(AssertUnwindSafe(|| work(task_handle.clone())));
                 match outcome {
                     Ok(Ok(result)) => {
-                        let _ = tasks.update(&uid, |task| {
+                        let _ = tasks.update(&worker_uid, |task| {
                             if !task.is_done() {
                                 task.complete(result);
                             }
                         });
                     }
                     Ok(Err(error)) => {
-                        let _ = tasks.update(&uid, |task| {
+                        let _ = tasks.update(&worker_uid, |task| {
                             if !task.is_done() {
                                 task.fail(error);
                             }
                         });
                     }
                     Err(_) => {
-                        let _ = tasks.update(&uid, |task| {
+                        let _ = tasks.update(&worker_uid, |task| {
                             if !task.is_done() {
                                 task.fail("background task panicked");
                             }
@@ -366,7 +367,7 @@ impl AgentRuntime {
                 task_handle.publish_current();
             }
             if let Ok(mut tokens) = cancellation_map.lock() {
-                tokens.remove(&uid);
+                tokens.remove(&worker_uid);
             }
         });
 
