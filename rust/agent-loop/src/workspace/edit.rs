@@ -183,10 +183,7 @@ fn apply_field(buffer: &mut String, edit: &Edit) -> Result<usize, WorkspaceError
     let mut from = 0;
     let mut found = 0;
     let mut target = None;
-    loop {
-        let Some(offset) = buffer[from..].find(field) else {
-            break;
-        };
+    while let Some(offset) = buffer[from..].find(field) {
         found += 1;
         let at = from + offset;
         if found == occurrence {
