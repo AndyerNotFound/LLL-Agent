@@ -29,7 +29,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(all(test, unix))]
+use std::os::unix::fs::PermissionsExt;
 
 pub const TASK_LIST_TOOL: &str = "update_task_list";
 pub const DEFAULT_REMIND_EVERY_ROUNDS: u32 = 3;
@@ -1107,9 +1109,10 @@ impl TaskListStore {
         &self,
         slot: &str,
         id: Option<String>,
-        content: String,
+        content: impl Into<String>,
         status: TaskStatus,
     ) -> Result<TaskListView, TaskListError> {
+        let content = content.into();
         let mut inner = self.lock()?;
         inner.load_slot(slot, self.disk.as_deref())?;
         let mut next = inner
@@ -1669,7 +1672,7 @@ fn read_limited(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, std::io::Err
         ));
     }
     let mut bytes = Vec::new();
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(std::io::Error::new(

@@ -179,7 +179,8 @@ pub(super) fn validate_task(
     request.validate().map_err(|_| "invalid task request")
 }
 
-/// Encode without allowing a large snapshot to grow an unbounded output buffer.pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+/// Encode without allowing a large snapshot to grow an unbounded output buffer.
+pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
     struct Bounded {
         bytes: Vec<u8>,
         limit: usize,

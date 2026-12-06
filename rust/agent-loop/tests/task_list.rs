@@ -147,7 +147,7 @@ fn automatic_completion_notice_arrives_after_the_tool_result() {
         reply_text("done"),
     ]);
 
-    let result = agent.run(Some("plan"));
+    let result = agent.run("plan");
     assert_eq!(result.status, RunStatus::Completed, "{:?}", result.error);
 
     let prompts = prompts.lock().unwrap();
@@ -202,7 +202,7 @@ fn reminders_repeat_only_in_progress_tasks() {
         reply_text("done"),
     ]);
 
-    assert_eq!(agent.run(Some("plan")).status, RunStatus::Completed);
+    assert_eq!(agent.run("plan").status, RunStatus::Completed);
 
     let prompts = prompts.lock().unwrap();
     assert_eq!(prompts.len(), 4);
@@ -251,7 +251,7 @@ fn a_revision_conflict_does_not_overwrite_a_user_status() {
         ),
         reply_text("done"),
     ]);
-    assert_eq!(agent.run(Some("plan")).status, RunStatus::Completed);
+    assert_eq!(agent.run("plan").status, RunStatus::Completed);
 
     let slot = agent.agent().task_slot().to_string();
     let store = agent.runtime().task_lists().clone();
