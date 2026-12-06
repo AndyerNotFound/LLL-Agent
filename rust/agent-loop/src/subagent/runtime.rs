@@ -59,11 +59,14 @@ impl AgentRuntime {
         parent: &str,
         uid: &str,
     ) -> Result<(), String> {
-        let snapshot = self.query_subagents(session, parent, Some(uid))?
-            .pop().ok_or("sub-agent not found")?;
+        let snapshot = self
+            .query_subagents(session, parent, Some(uid))?
+            .pop()
+            .ok_or("sub-agent not found")?;
         for task_uid in snapshot.task_uids {
             if self.tasks().get(&task_uid).is_some_and(|task| {
-                task.session_id == session && task.parent_agent_id == parent
+                task.session_id == session
+                    && task.parent_agent_id == parent
                     && task.agent_uid.as_deref() == Some(uid)
             }) {
                 self.enable_task_notification(&task_uid);

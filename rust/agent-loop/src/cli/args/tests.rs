@@ -266,3 +266,20 @@ fn paths_may_be_non_utf8_but_text_must_be_utf8() {
     assert_eq!(args.source.config, Some(PathBuf::from(path.clone())));
     assert!(parse(vec!["subagent".into(), "dispatch".into(), path]).is_err());
 }
+
+#[test]
+fn help_after_endpoint_options_keeps_the_legacy_parse_contract() {
+    assert!(matches!(
+        command(&["--config", "missing.json", "--help"]),
+        Ok(Command::Help)
+    ));
+    assert!(matches!(
+        command(&["--providers", "missing.yaml", "-h"]),
+        Ok(Command::Help)
+    ));
+    let parsed = command(&["--config", "missing.json", "--", "--help"]).unwrap();
+    let Command::Run(args) = parsed else {
+        panic!("literal prompt expected");
+    };
+    assert_eq!(args.prompt.as_deref(), Some("--help"));
+}

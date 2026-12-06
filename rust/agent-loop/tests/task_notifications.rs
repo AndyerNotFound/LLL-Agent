@@ -79,27 +79,53 @@ fn old_task_records_default_to_notifying_the_parent() {
     assert!(restored.notify_parent);
 }
 
-
 #[test]
 fn host_notification_uses_typed_stable_identity_and_is_idempotent() {
     struct Answer;
     impl ModelClient for Answer {
-        fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
-            Ok(Reply { message: Message::assistant("answer"), usage: Default::default() })
+        fn complete(
+            &self,
+            _: &[Message],
+            _: &[Value],
+            _: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            Ok(Reply {
+                message: Message::assistant("answer"),
+                usage: Default::default(),
+            })
         }
     }
-    let runtime = AgentRuntime::new(AgentConfig::default(), Arc::new(Answer), ToolRegistry::new());
+    let runtime = AgentRuntime::new(
+        AgentConfig::default(),
+        Arc::new(Answer),
+        ToolRegistry::new(),
+    );
     let _parent = runtime.new_loop("s", "p", 0, true);
     let context = runtime.subagent_context("s", "p").unwrap();
-    let child = runtime.dispatch_subagent(&context, lll_agent_loop::subagent::DispatchRequest {
-        task: "answer".into(), background: false, ..Default::default()
-    }).unwrap();
+    let child = runtime
+        .dispatch_subagent(
+            &context,
+            lll_agent_loop::subagent::DispatchRequest {
+                task: "answer".into(),
+                background: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert!(runtime.inbox().pending_messages_for("s", "p").is_empty());
-    assert!(runtime.notify_subagent_results("s", "other", &child.uid).is_err());
-    runtime.notify_subagent_results("s", "p", &child.uid).unwrap();
-    runtime.notify_subagent_results("s", "p", &child.uid).unwrap();
+    assert!(runtime
+        .notify_subagent_results("s", "other", &child.uid)
+        .is_err());
+    runtime
+        .notify_subagent_results("s", "p", &child.uid)
+        .unwrap();
+    runtime
+        .notify_subagent_results("s", "p", &child.uid)
+        .unwrap();
     let messages = runtime.inbox().drain_messages_for("s", "p");
     assert_eq!(messages.len(), 1);
     assert!(messages[0].content.contains(&format!("uid={}", child.uid)));
-    assert!(messages[0].content.contains(&format!("task_uid={}", child.task_uid.unwrap())));
+    assert!(messages[0]
+        .content
+        .contains(&format!("task_uid={}", child.task_uid.unwrap())));
 }

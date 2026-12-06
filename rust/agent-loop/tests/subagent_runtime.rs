@@ -785,16 +785,27 @@ fn allowed_tools_are_enforced_at_tool_dispatch() {
         "the child never asked for the permitted tool"
     );
 
-    // The refusal is recorded in the transcript the child then reasons over.
+    // Tool identity is structured metadata, not part of Message::text(). Check
+    // the committed call/result pairing as well as the visible denial.
     let follow_up = model.prompt(1, 1);
-    let transcript = follow_up.all_text();
+    let denied_call = follow_up
+        .messages
+        .iter()
+        .flat_map(|message| &message.tool_calls)
+        .find(|call| call.function.name == "hidden")
+        .expect("the refused tool call stays in the transcript");
+    let denied_result = follow_up
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::Tool
+                && message.tool_call_id.as_deref() == Some(denied_call.id.as_str())
+        })
+        .expect("the denied call has a matching tool result");
+    assert_eq!(denied_result.name.as_deref(), Some("hidden"));
     assert!(
-        transcript.contains("hidden"),
-        "the refused call stays in the transcript: {transcript}"
-    );
-    assert!(
-        transcript.contains("ERROR"),
-        "the model sees a failed tool result, not a silent drop: {transcript}"
+        denied_result.text().starts_with("ERROR:"),
+        "the model sees a failed tool result, not a silent drop"
     );
 }
 

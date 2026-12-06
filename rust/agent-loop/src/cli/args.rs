@@ -152,6 +152,7 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
                     positional_only = true;
                     continue;
                 }
+                Some("--help" | "-h") => return Ok(Command::Help),
                 Some("--config") => {
                     unique(&mut seen, "config")?;
                     config = Some(path_value(&mut args)?);

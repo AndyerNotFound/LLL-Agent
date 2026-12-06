@@ -343,10 +343,11 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
                 .map(body)
                 .filter(|value| !delegated(value))
                 .collect();
-            if parent
-                .iter()
-                .any(|value| value["messages"].to_string().contains(continued["task_uid"].as_str().unwrap()))
-            {
+            if parent.iter().any(|value| {
+                value["messages"]
+                    .to_string()
+                    .contains(continued["task_uid"].as_str().unwrap())
+            }) {
                 // Native terminal messages are delivered once per internal task,
                 // not once per query, UID, or status poll.
                 for value in parent {

@@ -244,7 +244,9 @@ fn execute(shared: &Shared, request: Request) -> Response {
                 Ok(mut snapshot) => {
                     // Preserve stable agent/execution identities and native
                     // exactly-once delivery for foreground IPC results as well.
-                    let _ = shared.runtime.notify_subagent_results(SESSION, ROOT, &snapshot.uid);
+                    let _ = shared
+                        .runtime
+                        .notify_subagent_results(SESSION, ROOT, &snapshot.uid);
                     redact_snapshot(&mut snapshot);
                     success(snapshot)
                 }
