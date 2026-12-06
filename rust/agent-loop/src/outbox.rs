@@ -217,6 +217,17 @@ pub enum OutboxPolicy {
     Bypass,
 }
 
+/// How a background task is admitted to its lane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutboxAdmission {
+    /// The worker waits in the lane until a permit is free.
+    #[default]
+    Queue,
+    /// Refuse the dispatch when the lane is already full at dispatch time. Control-plane
+    /// commands use this so a status reply never parks behind the work it inspects.
+    Try,
+}
+
 /// How a background worker is admitted to a lane.
 #[derive(Clone, Debug)]
 pub(crate) enum WorkerAdmission {
@@ -448,7 +459,7 @@ impl Outbox {
             let mut state = self.lock();
             state.stats.bypassed = state.stats.bypassed.saturating_add(1);
         }
-        OutboxPermit::bypassed(request.lane, request.name)
+        OutboxPermit::from_bypass(request.lane, request.name)
     }
 
     /// Admit `request`, queueing when its lane or its per-tool cap is saturated.
@@ -739,7 +750,7 @@ impl OutboxPermit {
         }
     }
 
-    fn bypassed(lane: OutboxLane, name: String) -> Self {
+    fn from_bypass(lane: OutboxLane, name: String) -> Self {
         Self {
             outbox: None,
             lane,
