@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(runtime.available_tool_slots(), 0);
 
         let mut context = context(&runtime);
-        context.agent_id = "agent-sibling".into();
+        context.agent_id = "sibling".into();
         let token = context.cancellation.clone();
         let batch = thread::spawn(move || {
             ToolLoop::execute_batch(

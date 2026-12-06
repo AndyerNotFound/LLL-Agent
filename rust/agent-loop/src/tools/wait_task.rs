@@ -316,11 +316,14 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_rejected_without_echoing_values() {
-        let error =
-            strict_request::<WaitArgs>(&call(json!({"poll": "x"})), WAIT_TOOL, WAIT_FIELDS)
-                .expect_err("unknown fields are rejected");
+        let error = strict_request::<WaitArgs>(
+            &call(json!({"poll": "do-not-echo"})),
+            WAIT_TOOL,
+            WAIT_FIELDS,
+        )
+        .expect_err("unknown fields are rejected");
         assert!(error.contains("unknown field `poll`"), "{error}");
-        assert!(!error.contains("x"), "{error}");
+        assert!(!error.contains("do-not-echo"), "{error}");
     }
 
     #[test]

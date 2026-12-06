@@ -793,6 +793,7 @@ impl Drop for OutboxPermit {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -828,6 +829,25 @@ mod tests {
                 .submit(request, &CancellationToken::default())
                 .expect("queued admission");
         })
+    }
+
+    /// Hold one permit on a helper thread so the test thread's nesting depth stays zero.
+    fn hold_elsewhere(
+        outbox: &Outbox,
+        request: OutboxRequest,
+    ) -> (std::thread::JoinHandle<()>, mpsc::Sender<()>) {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (gate_tx, gate_rx) = mpsc::channel();
+        let outbox = outbox.clone();
+        let holder = std::thread::spawn(move || {
+            let _permit = outbox
+                .submit(request, &CancellationToken::default())
+                .expect("holder admission");
+            let _ = ready_tx.send(());
+            let _ = gate_rx.recv_timeout(Duration::from_secs(5));
+        });
+        ready_rx.recv_timeout(WAIT).expect("holder started");
+        (holder, gate_tx)
     }
 
     #[test]
@@ -903,7 +923,7 @@ mod tests {
             subagent: 1,
             per_tool,
         });
-        let held = admit(&outbox, "heavy");
+        let (holder, gate) = hold_elsewhere(&outbox, OutboxRequest::tool("heavy"));
         let waiting = queued_request(&outbox, OutboxRequest::tool("heavy"));
         wait_until(|| outbox.snapshot().tool_queued == 1);
         // A different tool still fits: the capped waiter must not close the lane.
@@ -911,7 +931,8 @@ mod tests {
         let snapshot = outbox.snapshot();
         assert_eq!(snapshot.tool_running, 2);
         assert_eq!(snapshot.tool_queued, 1);
-        drop(held);
+        gate.send(()).expect("release the permit");
+        holder.join().expect("holder thread");
         waiting.join().expect("waiter thread");
         drop(light);
         assert_eq!(outbox.available(OutboxLane::Tool), 4);
@@ -987,7 +1008,7 @@ mod tests {
     #[test]
     fn a_timeout_reports_while_the_permit_stays_with_its_owner() {
         let outbox = single_tool();
-        let held = admit(&outbox, "held");
+        let (holder, gate) = hold_elsewhere(&outbox, OutboxRequest::tool("held"));
         let expiring = CancellationToken::default().with_timeout(Duration::from_millis(30));
         assert_eq!(
             outbox
@@ -997,7 +1018,8 @@ mod tests {
         );
         assert_eq!(outbox.snapshot().stats.timed_out, 1);
         assert_eq!(outbox.available(OutboxLane::Tool), 0);
-        drop(held);
+        gate.send(()).expect("release the permit");
+        holder.join().expect("holder thread");
         assert_eq!(outbox.available(OutboxLane::Tool), 1);
     }
 
@@ -1022,7 +1044,7 @@ mod tests {
     #[test]
     fn a_bypass_runs_while_the_lane_is_saturated() {
         let outbox = single_tool();
-        let held = admit(&outbox, "held");
+        let (holder, gate) = hold_elsewhere(&outbox, OutboxRequest::tool("held"));
         let permit = outbox.bypass(OutboxRequest::tool("kill"));
         assert!(permit.bypassed());
         assert_eq!(permit.ticket(), 0);
@@ -1032,7 +1054,8 @@ mod tests {
         assert!(!permits_held_here(OutboxLane::Tool));
         drop(permit);
         assert_eq!(outbox.snapshot().stats.completed, 0);
-        drop(held);
+        gate.send(()).expect("release the permit");
+        holder.join().expect("holder thread");
     }
 
     #[test]
