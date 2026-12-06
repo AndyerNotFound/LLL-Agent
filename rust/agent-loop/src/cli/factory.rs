@@ -234,7 +234,7 @@ mod tests {
         fs::create_dir_all(&root).expect("create root");
         let mut source = source(None);
         source.workspace = Some(Some(root.clone()));
-        let workspace = open_workspace(&source, true)
+        let workspace = open_workspace(&source, true, WorkspaceConfig::default())
             .expect("open")
             .expect("a root opens a workspace");
         let tools = cli_tools(false);
