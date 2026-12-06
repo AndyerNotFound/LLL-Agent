@@ -14,6 +14,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+/// Foreground text sink: display-only deltas, host I/O errors are fatal.
+type DeltaSink<'a> = dyn FnMut(&str) -> std::io::Result<()> + 'a;
+
 /// Immutable provider/credential snapshot plus shared in-process health state.
 /// Only route-listed candidates can receive data. There is no implicit provider
 /// discovery, cross-provider fallback, background probe or environment proxy.
@@ -271,7 +274,7 @@ impl ProviderRouter {
         tools: &[Value],
         config: &AgentConfig,
         context: &ModelContext<'_>,
-        mut sink: Option<&mut dyn FnMut(&str) -> std::io::Result<()>>,
+        mut sink: Option<&mut DeltaSink<'_>>,
     ) -> Result<ModelCompletion, ModelFailure> {
         let route = self
             .settings
@@ -332,7 +335,9 @@ impl ProviderRouter {
                     fatal("provider network identity is missing or has the wrong caller class")
                 })?;
             let sent = if streaming {
-                module.open_stream(request, &budget).map(Sent::Stream)
+                module
+                    .open_stream(request, &budget)
+                    .map(|stream| Sent::Stream(Box::new(stream)))
             } else {
                 module.execute(request, &budget).map(Sent::Buffered)
             };
@@ -496,7 +501,7 @@ impl ProviderRouter {
 
 enum Sent {
     Buffered(crate::network::NetworkResponse),
-    Stream(crate::network::NetworkStreamResponse),
+    Stream(Box<crate::network::NetworkStreamResponse>),
 }
 
 impl ModelClient for ProviderRouter {
