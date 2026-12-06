@@ -278,20 +278,14 @@ impl AgentLoop {
                 // The batch has finished, so the foreground work the compaction was
                 // queued behind no longer exists. Interrupt the run here, summarize,
                 // then continue from the next step.
-                match self.run_pending_compaction(config) {
-                    Ok(Some(report)) => {
-                        progress.compactions.push(report);
-                        if let Err(error) = self.observe_context() {
-                            return self.result(
-                                RunStatus::Error,
-                                Some(error.to_string()),
-                                progress,
-                            );
-                        }
+                //
+                // No compaction queued, or a summary that failed: either way the
+                // transcript is intact, so the run continues on the full history.
+                if let Ok(Some(report)) = self.run_pending_compaction(config) {
+                    progress.compactions.push(report);
+                    if let Err(error) = self.observe_context() {
+                        return self.result(RunStatus::Error, Some(error.to_string()), progress);
                     }
-                    // No compaction was queued, or the summary failed. Either way the
-                    // transcript is intact, so the run continues on the full history.
-                    Ok(None) | Err(_) => {}
                 }
             }
         }
