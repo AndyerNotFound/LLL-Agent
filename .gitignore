@@ -3,7 +3,11 @@ out/
 out-test/
 sources.txt
 test-sources.txt
+rust/agent-loop/target/
 *.class
+
+# 根目录下遗留的 Java 源码：已移出版本控制，保留在工作区仅供本地参考
+/src/
 
 # Android / Gradle
 .gradle/

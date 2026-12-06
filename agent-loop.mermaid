@@ -14,6 +14,7 @@ subgraph MAIN["① 主代理循环"]
     M_exist{"工具是否存在"}
     M_need{"是否有工具审批"}
     M_pass{"审批是否通过"}
+    M_outbox["发件箱：并行上限判定与排队"]
     M_run["主代理工具运行"]
     M_toolErr["主代理工具错误"]
     M_fg["主代理前台任务"]
@@ -33,16 +34,19 @@ subgraph MAIN["① 主代理循环"]
     U --> M_pass
     U --> M_result
     M_agent --> M_crash --> M_result
-    M_agent --> M_req --> M_limit
+    M_agent --> M_req
     M_agent --> M_stream --> M_result
-    M_limit -->|是| M_queue --> M_exist
-    M_limit -->|否| M_exist
+    M_req --> M_exist
     M_exist -->|否| M_toolErr
+    M_exist -->|特权工具（kill/exit/clear）| M_run
     M_exist -->|是| M_need
-    M_need -->|否| M_run
+    M_need -->|否| M_outbox
     M_need -->|是| M_pass
-    M_pass -->|是| M_run
+    M_pass -->|是| M_outbox
     M_pass -->|否| M_toolErr
+    M_outbox --> M_limit
+    M_limit -->|是| M_queue --> M_run
+    M_limit -->|否| M_run
     M_run -.->|推测| M_fg
     M_fg --> M_uid
     M_uid --> M_store
@@ -128,8 +132,8 @@ end
 %% ========== 4. 子代理 ==========
 subgraph SUB["④ 子代理"]
     S_task["子代理任务"]
-    S_limit{"是否达到子代理并行上限"}
-    S_queue["待启动任务列表"]
+    S_limit{"发件箱：子代理并行是否已达上限"}
+    S_queue["发件箱排队"]
     S_isFg{"是否前台任务"}
     S_in["子代理输入"]
     S_fg["前台子代理"]
@@ -139,6 +143,7 @@ subgraph SUB["④ 子代理"]
     S_exist{"子代理工具是否存在"}
     S_need{"子代理工具是否有审批"}
     S_who{"子代理工具审批者"}
+    S_outbox["发件箱：并行上限判定与排队"]
     S_run["子代理工具运行"]
     S_toolErr["子代理工具错误"]
     S_msg["主代理发送消息"]
@@ -174,7 +179,7 @@ subgraph SUB["④ 子代理"]
     S_req --> S_exist
     S_exist -->|否| S_toolErr
     S_exist -->|是| S_need
-    S_need -->|否| S_run
+    S_need -->|否| S_outbox
     S_need -->|是| S_who
     S_who -->|主代理| A_isFg
     S_who -->|用户| A_user
@@ -186,8 +191,9 @@ subgraph SUB["④ 子代理"]
     A_res --> A_fail --> A_back
     A_back -->|是| A_user --> A_pass
     A_back -.->|否（推测）| S_toolErr
-    A_pass -->|是| S_run
+    A_pass -->|是| S_outbox
     A_pass -->|否| S_toolErr
+    S_outbox --> S_run
     S_run --> S_loop --> S_send
     S_msg --> S_loop
     S_toolErr --> S_send
