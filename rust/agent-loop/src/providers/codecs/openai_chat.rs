@@ -21,7 +21,7 @@
 use super::sse::Frame;
 use super::{
     failure, function_specs, normalized_arguments, provider_error, refused,
-    require_replayable_metadata, usage_from, FunctionSpec, RequestOptions, StreamState,
+    require_replayable_metadata, usage_with_cached, FunctionSpec, RequestOptions, StreamState,
     ToolAccumulator,
 };
 use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage};
@@ -142,7 +142,12 @@ pub fn parse_reply(root: &Value) -> Result<Reply, ModelFailure> {
     let finish = choice.get("finish_reason").and_then(Value::as_str);
     let text = content_text(message);
     let calls = parse_calls(message.get("tool_calls"))?;
-    let usage = usage_from(root.get("usage"), "prompt_tokens", "completion_tokens");
+    let usage = usage_with_cached(
+        root.get("usage"),
+        "prompt_tokens",
+        "completion_tokens",
+        "/prompt_tokens_details/cached_tokens",
+    );
     validated_reply(finish, text, calls, usage)
 }
 
@@ -276,7 +281,12 @@ impl StreamState for ChatStream {
             }
         }
         if let Some(usage) = root.get("usage").filter(|value| !value.is_null()) {
-            self.usage = usage_from(Some(usage), "prompt_tokens", "completion_tokens");
+            self.usage = usage_with_cached(
+                Some(usage),
+                "prompt_tokens",
+                "completion_tokens",
+                "/prompt_tokens_details/cached_tokens",
+            );
             sink(ModelEvent::Usage(self.usage));
         }
         let Some(choice) = root
@@ -509,9 +519,43 @@ mod tests {
         let usage = Usage {
             prompt_tokens: 11,
             completion_tokens: 3,
+            ..Usage::default()
         };
         assert!(events.contains(&ModelEvent::Usage(usage)));
         assert_eq!(reply.unwrap().usage.total(), 14);
+    }
+
+    #[test]
+    fn cached_prompt_tokens_are_a_subset_of_prompt_tokens() {
+        let root = json!({
+            "choices": [{"message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 7,
+                "prompt_tokens_details": {"cached_tokens": 64}
+            }
+        });
+        let reply = parse_reply(&root).unwrap();
+        assert_eq!(reply.usage.prompt_tokens, 100);
+        assert_eq!(reply.usage.cached_tokens, 64);
+        assert_eq!(reply.usage.uncached_tokens(), 36);
+    }
+
+    #[test]
+    fn streamed_cached_prompt_tokens_reach_the_usage_event() {
+        let (events, reply) = decode(&[
+            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":64}}}\n\n",
+            "data: [DONE]\n\n",
+        ]);
+        let expected = Usage {
+            prompt_tokens: 100,
+            completion_tokens: 7,
+            cached_tokens: 64,
+            ..Usage::default()
+        };
+        assert!(events.contains(&ModelEvent::Usage(expected)));
+        assert_eq!(reply.unwrap().usage.cached_tokens, 64);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 mod network_server;
 
 use lll_agent_loop::inbox::{TakeKind, TakeOutcome};
-use lll_agent_loop::model::{ModelClient, ModelContext};
+use lll_agent_loop::model::{CacheHint, ModelClient, ModelContext};
 use lll_agent_loop::network::{NetworkClient, ProxyRoute};
 use lll_agent_loop::providers::{ProviderRouter, ProvidersConfig};
 use lll_agent_loop::{
@@ -55,6 +55,7 @@ fn call(
         &ModelContext {
             network: Some(network),
             cancellation: &CancellationToken::default(),
+            cache: None,
         },
     )
 }
@@ -269,6 +270,44 @@ fn round_robin_selects_keys_for_new_requests_without_executing_retries() {
 }
 
 #[test]
+fn one_cache_epoch_stays_on_one_key_until_the_next_epoch() {
+    let server = MockServer::spawn(|_, _| Reply::text(200, ANSWER));
+    let mut cfg = settings(
+        vec![provider("p", server.url("/v1"), &["one", "two"])],
+        vec![json!({"provider":"p","model":"m"})],
+    );
+    cfg.routes.get_mut("default").unwrap().strategy =
+        lll_agent_loop::providers::SelectionStrategy::RoundRobin;
+    let (router, config, network) = bind(cfg);
+    let call_with_epoch = |epoch: u64| {
+        router
+            .complete_with_context(
+                &[Message::user("hello")],
+                &[],
+                &config,
+                &ModelContext {
+                    network: Some(&network),
+                    cancellation: &CancellationToken::default(),
+                    cache: Some(CacheHint {
+                        key: "conversation",
+                        epoch,
+                    }),
+                },
+            )
+            .unwrap();
+    };
+    call_with_epoch(7);
+    call_with_epoch(7);
+    call_with_epoch(8);
+    let requests = server.requests();
+    let keys: Vec<&str> = requests
+        .iter()
+        .map(|request| request.header("authorization").unwrap_or_default())
+        .collect();
+    assert_eq!(keys, ["Bearer one", "Bearer one", "Bearer two"]);
+}
+
+#[test]
 fn shared_quota_cooldown_skips_other_keys_in_the_same_group() {
     let limited =
         MockServer::spawn(|_, _| Reply::with_headers(429, &[("retry-after", "120")], b"limited"));
@@ -324,7 +363,8 @@ fn cancelled_calls_never_send_and_reservations_do_not_leak() {
             &config,
             &ModelContext {
                 network: Some(&network),
-                cancellation: &cancellation
+                cancellation: &cancellation,
+                cache: None,
             }
         )
         .is_err());

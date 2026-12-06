@@ -8,6 +8,7 @@ use crate::model::{
     ModelFailureKind, Reply,
 };
 use crate::network::{header::HeaderMap, NetworkError, NetworkErrorKind};
+use crate::tool_detail::ToolDetail;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -37,6 +38,23 @@ struct RouterState {
     keys: Vec<Vec<KeyHealth>>,
     groups: BTreeMap<String, Instant>,
     cursors: BTreeMap<String, usize>,
+    /// Credential slot pinned to one conversation's prefix epoch. A slot is a
+    /// cache domain, protocol, model and detail policy, because a provider cache is
+    /// keyed by all four. Entries are replaced on the next epoch or after a failure.
+    pins: BTreeMap<(String, u64), Slot>,
+}
+
+/// One provider cache namespace: credentials that share an account-level cache,
+/// speaking one protocol, serving one model. Rotating inside a slot is free;
+/// leaving it pays a cold prefill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Slot {
+    domain: String,
+    protocol: super::Protocol,
+    model: String,
+    /// The body reduction policy is part of the prefix: a provider that withholds
+    /// successful tool output sees different bytes for the same transcript.
+    detail: ToolDetail,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +70,9 @@ struct Candidate {
 struct Reservation<'a> {
     router: &'a ProviderRouter,
     candidate: Candidate,
+    /// True when this reservation came from the conversation's warm pin rather
+    /// than a fresh strategy choice. Only a pinned attempt may wait out a 429.
+    pinned: bool,
 }
 
 impl Drop for Reservation<'_> {
@@ -102,6 +123,7 @@ impl ProviderRouter {
                 keys: health,
                 groups: BTreeMap::new(),
                 cursors: BTreeMap::new(),
+                pins: BTreeMap::new(),
             }),
         })
     }
@@ -140,11 +162,17 @@ impl ProviderRouter {
         Ok(json!({"providers":providers}))
     }
 
+    /// Pick one credential for this attempt.
+    ///
+    /// A pinned slot wins while it still has an eligible key: the point is to keep
+    /// the provider's prefix cache warm for the duration of one epoch. Only a
+    /// failure, a cooldown, capacity pressure or a new epoch moves it.
     fn reserve<'a>(
         &'a self,
         name: &str,
         route: &RouteConfig,
         tried: &BTreeSet<(usize, usize)>,
+        pin: Option<(&str, u64)>,
     ) -> Result<Option<Reservation<'a>>, ModelFailure> {
         let mut state = self
             .state
@@ -160,30 +188,42 @@ impl ProviderRouter {
                 .position(|provider| provider.id == target.provider)
                 .ok_or_else(|| fatal("route references an unknown provider"))?;
             for (k, key) in self.settings.providers[p].keys.iter().enumerate() {
-                let health = &state.keys[p][k];
-                let group_cooling = key
-                    .rate_limit_group
-                    .as_ref()
-                    .and_then(|group| state.groups.get(group))
-                    .is_some_and(|until| *until > now);
-                if !key.enabled
-                    || health.rejected
-                    || tried.contains(&(target_index, k))
-                    || self.credentials[p][k].is_none()
-                    || (!target.keys.is_empty() && !target.keys.contains(&key.id))
-                    || health.in_flight >= key.max_in_flight
-                    || health.cooldown_until.is_some_and(|until| until > now)
-                    || group_cooling
-                {
-                    continue;
-                }
-                candidates.push(Candidate {
+                let candidate = Candidate {
                     target: target_index,
                     provider: p,
                     key: k,
                     priority: target.priority,
                     weight: u64::from(key.weight),
-                });
+                };
+                if self.eligible(&state, route, candidate, tried, now) {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        if let Some((pin_key, epoch)) = pin {
+            let pin_key = (pin_key.to_owned(), epoch);
+            if let Some(slot) = state.pins.get(&pin_key).cloned() {
+                let mut pinned: Vec<Candidate> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|candidate| self.in_slot(route, &slot, *candidate))
+                    .collect();
+                if let Some(priority) = pinned.iter().map(|candidate| candidate.priority).max() {
+                    pinned.retain(|candidate| candidate.priority == priority);
+                    let candidate = *pinned
+                        .iter()
+                        .min_by_key(|candidate| {
+                            state.keys[candidate.provider][candidate.key].in_flight
+                        })
+                        .unwrap_or(&pinned[0]);
+                    state.keys[candidate.provider][candidate.key].in_flight += 1;
+                    return Ok(Some(Reservation {
+                        router: self,
+                        candidate,
+                        pinned: true,
+                    }));
+                }
+                state.pins.remove(&pin_key);
             }
         }
         let Some(priority) = candidates.iter().map(|candidate| candidate.priority).max() else {
@@ -222,11 +262,72 @@ impl ProviderRouter {
             }
         };
         let candidate = candidates[index];
+        if let Some((pin_key, epoch)) = pin {
+            // Bounded: a host may run many short conversations through one router.
+            // Clearing costs at most one cold prefill per live conversation.
+            if state.pins.len() >= 256 {
+                state.pins.clear();
+            }
+            state
+                .pins
+                .insert((pin_key.to_owned(), epoch), self.slot_of(route, candidate));
+        }
         state.keys[candidate.provider][candidate.key].in_flight += 1;
         Ok(Some(Reservation {
             router: self,
             candidate,
+            pinned: false,
         }))
+    }
+
+    /// Health and route-filter test shared by pinning and fresh selection.
+    fn eligible(
+        &self,
+        state: &RouterState,
+        route: &RouteConfig,
+        candidate: Candidate,
+        tried: &BTreeSet<(usize, usize)>,
+        now: Instant,
+    ) -> bool {
+        let target = &route.candidates[candidate.target];
+        let provider = &self.settings.providers[candidate.provider];
+        let key = &provider.keys[candidate.key];
+        let health = &state.keys[candidate.provider][candidate.key];
+        let group_cooling = key
+            .rate_limit_group
+            .as_ref()
+            .and_then(|group| state.groups.get(group))
+            .is_some_and(|until| *until > now);
+        key.enabled
+            && !health.rejected
+            && !tried.contains(&(candidate.target, candidate.key))
+            && self.credentials[candidate.provider][candidate.key].is_some()
+            && (target.keys.is_empty() || target.keys.contains(&key.id))
+            && health.in_flight < key.max_in_flight
+            && !health.cooldown_until.is_some_and(|until| until > now)
+            && !group_cooling
+    }
+
+    fn slot_of(&self, route: &RouteConfig, candidate: Candidate) -> Slot {
+        let provider = &self.settings.providers[candidate.provider];
+        Slot {
+            domain: provider
+                .cache_domain
+                .clone()
+                .unwrap_or_else(|| provider.id.clone()),
+            protocol: provider.protocol,
+            model: route.candidates[candidate.target].model.clone(),
+            detail: provider.tool_detail(),
+        }
+    }
+
+    fn in_slot(&self, route: &RouteConfig, slot: &Slot, candidate: Candidate) -> bool {
+        let provider = &self.settings.providers[candidate.provider];
+        let domain = provider.cache_domain.as_deref().unwrap_or(&provider.id);
+        domain == slot.domain.as_str()
+            && provider.protocol == slot.protocol
+            && provider.tool_detail() == slot.detail
+            && route.candidates[candidate.target].model.as_str() == slot.model.as_str()
     }
 
     fn reject_key(&self, candidate: Candidate) -> Result<(), ModelFailure> {
@@ -243,7 +344,7 @@ impl ProviderRouter {
         candidate: Candidate,
         route: &RouteConfig,
         headers: &HeaderMap,
-    ) -> Result<(), ModelFailure> {
+    ) -> Result<Duration, ModelFailure> {
         let configured = Duration::from_millis(route.cooldown_millis);
         let delay = retry_after(headers).map_or(configured, |delay| delay.max(configured));
         let mut state = self
@@ -268,7 +369,7 @@ impl ProviderRouter {
                 .and_modify(|old| *old = (*old).max(until))
                 .or_insert(until);
         }
-        Ok(())
+        Ok(delay)
     }
 
     fn run(
@@ -296,18 +397,21 @@ impl ProviderRouter {
         let mut tried = BTreeSet::new();
         let mut attempts = 0_usize;
         let mut last_failure = None;
+        // A pin is advisory: adapters without a router never set it.
+        let pin = context.cache.as_ref().map(|cache| (cache.key, cache.epoch));
         for _ in 0..route.max_attempts {
             if budget.is_cancelled() {
                 return Err(fatal("provider operation cancelled or deadline exceeded")
                     .with_retries(attempts.saturating_sub(1)));
             }
             let reservation = self
-                .reserve(&config.model, route, &tried)
+                .reserve(&config.model, route, &tried, pin)
                 .map_err(|error| error.with_retries(attempts.saturating_sub(1)))?;
             let Some(reservation) = reservation else {
                 break;
             };
             let candidate = reservation.candidate;
+            let pinned = reservation.pinned;
             tried.insert((candidate.target, candidate.key));
             let provider = &self.settings.providers[candidate.provider];
             let target = &route.candidates[candidate.target];
@@ -374,7 +478,7 @@ impl ProviderRouter {
                             .with_model(target.model.as_str())
                             .with_tool_detail(detail));
                     }
-                    self.handle_status(
+                    let wait = self.handle_status(
                         candidate,
                         route,
                         response.status,
@@ -383,6 +487,9 @@ impl ProviderRouter {
                         retries,
                         &mut last_failure,
                     )?;
+                    Self::wait_for_cached_key(
+                        route, &budget, &mut tried, candidate, pinned, wait,
+                    );
                 }
                 Sent::Stream(mut stream) => {
                     attempts = attempts.saturating_add(stream.attempts);
@@ -391,7 +498,7 @@ impl ProviderRouter {
                         let buffered = stream.collect().map_err(|error| {
                             network_failure(&error).with_retries(attempts.saturating_sub(1))
                         })?;
-                        self.handle_status(
+                        let wait = self.handle_status(
                             candidate,
                             route,
                             buffered.status,
@@ -400,6 +507,9 @@ impl ProviderRouter {
                             retries,
                             &mut last_failure,
                         )?;
+                        Self::wait_for_cached_key(
+                            route, &budget, &mut tried, candidate, pinned, wait,
+                        );
                         continue;
                     }
                     if has_json_content_type(&stream.headers) {
@@ -481,6 +591,49 @@ impl ProviderRouter {
         }))
     }
 
+    /// Prefer waiting out the pinned key's cooldown over paying a cold prefill.
+    ///
+    /// The wait is bounded by the route's `warm_wait_millis` and by the operation's
+    /// cancellation token. On success the candidate is removed from `tried`, so the
+    /// next reservation may select it again now that its cooldown has elapsed.
+    fn wait_for_cached_key(
+        route: &RouteConfig,
+        budget: &crate::tool::CancellationToken,
+        tried: &mut BTreeSet<(usize, usize)>,
+        candidate: Candidate,
+        pinned: bool,
+        delay: Option<Duration>,
+    ) {
+        // A fresh strategy choice has no warm prefix to protect; failing over
+        // immediately is cheaper than waiting for a key that never served it.
+        if !pinned {
+            return;
+        }
+        let Some(delay) = delay else {
+            return;
+        };
+        if route.warm_wait_millis == 0 {
+            return;
+        }
+        let Some(wait) = delay.checked_add(Duration::from_millis(50)) else {
+            return;
+        };
+        if wait > Duration::from_millis(route.warm_wait_millis) {
+            return;
+        }
+        let Some(deadline) = Instant::now().checked_add(wait) else {
+            return;
+        };
+        while !budget.is_cancelled() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                tried.remove(&(candidate.target, candidate.key));
+                return;
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_status(
         &self,
@@ -491,16 +644,18 @@ impl ProviderRouter {
         body: &[u8],
         retries: usize,
         last_failure: &mut Option<ModelFailure>,
-    ) -> Result<(), ModelFailure> {
+    ) -> Result<Option<Duration>, ModelFailure> {
         match status.as_u16() {
             401 => {
                 self.reject_key(candidate)
                     .map_err(|error| error.with_retries(retries))?;
                 *last_failure =
                     Some(fatal("upstream rejected a credential (HTTP 401)").with_retries(retries));
+                Ok(None)
             }
             429 => {
-                self.cool_key(candidate, route, headers)
+                let delay = self
+                    .cool_key(candidate, route, headers)
                     .map_err(|error| error.with_retries(retries))?;
                 *last_failure = Some(
                     ModelFailure::new(
@@ -509,6 +664,7 @@ impl ProviderRouter {
                     )
                     .with_retries(retries),
                 );
+                Ok(Some(delay))
             }
             status => {
                 // A missing answer/500/timeout does not prove the POST was
@@ -520,14 +676,13 @@ impl ProviderRouter {
                 } else {
                     ModelFailureKind::Fatal
                 };
-                return Err(ModelFailure::new(
+                Err(ModelFailure::new(
                     kind,
                     format!("upstream request failed (HTTP {status})"),
                 )
-                .with_retries(retries));
+                .with_retries(retries))
             }
         }
-        Ok(())
     }
 }
 
@@ -679,7 +834,7 @@ mod tests {
         let mut small = 0;
         for _ in 0..5000 {
             let reservation = router
-                .reserve("default", route, &BTreeSet::new())
+                .reserve("default", route, &BTreeSet::new(), None)
                 .unwrap()
                 .unwrap();
             small += usize::from(reservation.candidate.provider == 0);
@@ -699,7 +854,7 @@ mod tests {
         let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
         let route = &router.settings.routes["default"];
         let reservation = router
-            .reserve("default", route, &BTreeSet::new())
+            .reserve("default", route, &BTreeSet::new(), None)
             .unwrap()
             .unwrap();
         let mut headers = HeaderMap::new();
@@ -718,5 +873,69 @@ mod tests {
         assert!(!context_overflow(
             br#"{"error":{"message":"secret prompt mentions context_length_exceeded"}}"#
         ));
+    }
+
+    #[test]
+    fn a_pin_holds_one_slot_until_the_epoch_changes() {
+        let settings: ProvidersConfig = serde_json::from_value(json!({"providers":[
+            {"id":"a","protocol":"openai_chat","keys":[{"id":"one","secret":{"source":"none"}}]},
+            {"id":"b","protocol":"openai_chat","keys":[{"id":"two","secret":{"source":"none"}}]}],
+            "routes":{"default":{"strategy":"round_robin","candidates":[
+                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}})).unwrap();
+        let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
+        let route = &router.settings.routes["default"];
+        let first = router
+            .reserve("default", route, &BTreeSet::new(), Some(("s", 7)))
+            .unwrap()
+            .unwrap()
+            .candidate;
+        let again = router
+            .reserve("default", route, &BTreeSet::new(), Some(("s", 7)))
+            .unwrap()
+            .unwrap()
+            .candidate;
+        assert_eq!(
+            (again.provider, again.key),
+            (first.provider, first.key),
+            "the same epoch must not rotate away from its warm key"
+        );
+        let next = router
+            .reserve("default", route, &BTreeSet::new(), Some(("s", 8)))
+            .unwrap()
+            .unwrap()
+            .candidate;
+        assert_ne!(
+            (next.provider, next.key),
+            (first.provider, first.key),
+            "a new epoch is the only free moment to rebalance"
+        );
+    }
+
+    #[test]
+    fn keys_in_one_cache_domain_share_a_pin() {
+        let settings: ProvidersConfig = serde_json::from_value(json!({"providers":[
+            {"id":"a","protocol":"openai_chat","cache_domain":"org","keys":[
+                {"id":"one","secret":{"source":"none"}},{"id":"two","secret":{"source":"none"}}]},
+            {"id":"b","protocol":"openai_chat","cache_domain":"org","keys":[
+                {"id":"three","secret":{"source":"none"}}]}],
+            "routes":{"default":{"strategy":"ordered","candidates":[
+                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}})).unwrap();
+        let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
+        let route = &router.settings.routes["default"];
+        let first = router
+            .reserve("default", route, &BTreeSet::new(), Some(("s", 1)))
+            .unwrap()
+            .unwrap()
+            .candidate;
+        assert_eq!((first.provider, first.key), (0, 0));
+        // Saturate the pinned key. The sibling key in the same domain must serve
+        // the request instead of paying a cold prefill on the other provider.
+        router.state.lock().unwrap().keys[0][0].in_flight = 4;
+        let second = router
+            .reserve("default", route, &BTreeSet::new(), Some(("s", 1)))
+            .unwrap()
+            .unwrap()
+            .candidate;
+        assert_eq!((second.provider, second.key), (0, 1));
     }
 }

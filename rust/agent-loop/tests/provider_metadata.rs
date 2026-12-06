@@ -19,6 +19,7 @@ fn legacy_openai_client_strips_optional_metadata_and_rejects_required_foreign_da
     let context = ModelContext {
         network: Some(&network),
         cancellation: &cancellation,
+        cache: None,
     };
     let model = OpenAiCompatibleClient::new(
         &server.url("/v1"),

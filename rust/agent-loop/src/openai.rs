@@ -216,6 +216,7 @@ impl ModelClient for OpenAiCompatibleClient {
             &ModelContext {
                 network: Some(&network),
                 cancellation: &CancellationToken::default(),
+                cache: None,
             },
         )
         .map(|completion| completion.reply)
@@ -416,6 +417,11 @@ pub fn parse_reply(text: &str) -> Result<Reply, String> {
                 .get("completion_tokens")
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize,
+            cached_tokens: usage
+                .pointer("/prompt_tokens_details/cached_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize,
+            ..Usage::default()
         });
     Ok(Reply {
         message: Message {

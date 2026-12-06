@@ -1201,6 +1201,101 @@ mod tests {
         }
     }
 
+    /// Records the cache epoch the loop hands to a context-aware adapter.
+    struct CacheRecordingModel {
+        epochs: Mutex<Vec<Option<u64>>>,
+        replies: Mutex<VecDeque<Message>>,
+    }
+
+    impl CacheRecordingModel {
+        fn new(replies: impl IntoIterator<Item = Message>) -> Self {
+            Self {
+                epochs: Mutex::new(Vec::new()),
+                replies: Mutex::new(replies.into_iter().collect()),
+            }
+        }
+
+        fn epochs(&self) -> Vec<Option<u64>> {
+            self.epochs.lock().unwrap().clone()
+        }
+    }
+
+    impl ModelClient for CacheRecordingModel {
+        fn complete_with_context(
+            &self,
+            _messages: &[Message],
+            _tools: &[Value],
+            _config: &AgentConfig,
+            context: &crate::model::ModelContext<'_>,
+        ) -> Result<crate::model::ModelCompletion, ModelFailure> {
+            self.epochs
+                .lock()
+                .unwrap()
+                .push(context.cache.map(|cache| cache.epoch));
+            let message = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Message::assistant("done"));
+            Ok(crate::model::ModelCompletion::new(
+                Reply {
+                    message,
+                    usage: Usage::default(),
+                },
+                0,
+            ))
+        }
+
+        fn complete(
+            &self,
+            _messages: &[Message],
+            _tools: &[Value],
+            _config: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            unreachable!("the loop always supplies a context")
+        }
+    }
+
+    #[test]
+    fn cache_epoch_is_stable_across_appends_and_changes_with_the_system_prompt() {
+        let model = Arc::new(CacheRecordingModel::new([
+            Message::assistant_calls(
+                None,
+                vec![ToolCall {
+                    id: "c1".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "echo".into(),
+                        arguments: "{}".into(),
+                    },
+                }],
+            ),
+            Message::assistant("done"),
+        ]));
+        let mut config = AgentConfig::default();
+        config.max_steps = 3;
+        let runtime = AgentRuntime::new(config, model.clone(), ToolRegistry::new());
+        let mut agent = runtime.new_loop("cache-session", "cache-agent", 0, true);
+        agent.set_system_prompt("stable prefix");
+        assert_eq!(agent.run(Some("hello")).status, RunStatus::Completed);
+
+        let epochs = model.epochs();
+        assert_eq!(epochs.len(), 2, "one epoch per model step");
+        assert_eq!(
+            epochs[0], epochs[1],
+            "appending the assistant turn and tool result must not invalidate the pin"
+        );
+
+        agent.set_system_prompt("changed prefix");
+        assert_eq!(agent.run(Some("again")).status, RunStatus::Completed);
+        let epochs = model.epochs();
+        assert_ne!(
+            epochs[2], epochs[0],
+            "a replaced system prompt is a new prefix epoch"
+        );
+    }
+
     #[test]
     fn interrupt_triggered_by_the_final_reply_runs_before_the_agent_goes_idle() {
         let model = Arc::new(RecordingModel::new());
@@ -1866,6 +1961,7 @@ mod tests {
                 usage: Usage {
                     prompt_tokens: self.prompt_tokens,
                     completion_tokens: 1,
+                    ..Usage::default()
                 },
             })
         }
@@ -2038,6 +2134,7 @@ mod tests {
                     usage: Usage {
                         prompt_tokens: 5_000,
                         completion_tokens: 1,
+                        ..Usage::default()
                     },
                 })
             }
@@ -2119,6 +2216,7 @@ mod tests {
                     usage: Usage {
                         prompt_tokens: 5_000,
                         completion_tokens: 1,
+                        ..Usage::default()
                     },
                 })
             }

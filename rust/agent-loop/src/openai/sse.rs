@@ -172,6 +172,12 @@ impl Decoder {
             self.usage.completion_tokens = usage
                 .completion_tokens
                 .unwrap_or(self.usage.completion_tokens);
+            if let Some(cached) = usage
+                .prompt_tokens_details
+                .and_then(|details| details.cached_tokens)
+            {
+                self.usage.cached_tokens = cached;
+            }
         }
         let mut choices = choices.into_iter().filter(|choice| choice.index == 0);
         let Some(choice) = choices.next() else {
@@ -241,6 +247,13 @@ struct Delta {
 struct StreamUsage {
     prompt_tokens: Option<usize>,
     completion_tokens: Option<usize>,
+    #[serde(default)]
+    prompt_tokens_details: Option<PromptTokensDetails>,
+}
+
+#[derive(Deserialize)]
+struct PromptTokensDetails {
+    cached_tokens: Option<usize>,
 }
 
 #[derive(Deserialize)]

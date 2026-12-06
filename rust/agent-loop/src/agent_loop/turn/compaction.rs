@@ -166,6 +166,9 @@ impl AgentLoop {
         let context = ModelContext {
             network,
             cancellation: &self.cancellation,
+            // The summary is a different prompt; pinning it to the conversation's
+            // epoch would only evict the live pin.
+            cache: None,
         };
         let completion = model
             .complete_with_context(request, &[], &self.config, &context)

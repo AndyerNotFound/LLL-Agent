@@ -13,6 +13,12 @@ pub(super) struct Prompt {
     budgeted: bool,
     compacted_history: bool,
     omitted_history: bool,
+    /// Absolute index in the agent transcript where the retained history begins.
+    /// It changes when the window slides, which invalidates a warm prefix cache.
+    window_start: usize,
+    /// Leading messages that form the stable cache prefix: the system prompt plus
+    /// any installed compaction summary. Appends never touch this region.
+    stable_head: usize,
 }
 
 impl Prompt {
@@ -29,6 +35,7 @@ impl Prompt {
         // The installed prefix stands in for everything the transcript still holds
         // before `tail_start`; only the retained tail is walkable by the budget.
         let retained_start = agent.retained_start();
+        let prefix_len = agent.prefix_messages().len();
         let history = &agent.messages[retained_start..];
         let mut start = history.len();
         let mut ordinary_count = 0;
@@ -76,6 +83,7 @@ impl Prompt {
         }
 
         let mut messages = system.to_vec();
+        let stable_head = system_count.saturating_add(prefix_len);
         messages.extend(agent.prefix_messages().iter().cloned());
         messages.extend_from_slice(&history[start..]);
         let feedback_start = messages.len();
@@ -101,7 +109,21 @@ impl Prompt {
             // reported to the optimizer once, when it is installed, so a run does not
             // look like it received a new instruction on every later step.
             omitted_history: start != 0,
+            window_start: retained_start.saturating_add(start),
+            stable_head,
         }
+    }
+
+    /// Leading messages whose token sequence is stable for this epoch: the system
+    /// prompt plus any installed compaction summary. A cache epoch hashes exactly
+    /// this region, so an append to the tail does not move it.
+    pub(super) fn cache_head(&self) -> &[Message] {
+        &self.messages[..self.stable_head.min(self.messages.len())]
+    }
+
+    /// Absolute transcript index of the first retained history message.
+    pub(super) fn window_start(&self) -> usize {
+        self.window_start
     }
 
     /// Leave reserved observations intact when the provider has a smaller effective window.
@@ -120,6 +142,8 @@ impl Prompt {
                 .truncate(self.feedback_start + self.feedback_count);
             self.messages.drain(keep..self.feedback_start);
             self.feedback_start = keep;
+            self.stable_head = keep;
+            self.window_start = keep;
             self.budgeted = true;
             return;
         }
@@ -154,6 +178,10 @@ impl Prompt {
             self.omitted_history |= self.system_count < self.feedback_start;
             self.messages.drain(self.system_count..self.feedback_start);
         }
+        // No compaction is installed on this path, so the retained history begins
+        // immediately after the leading system messages.
+        self.stable_head = self.system_count;
+        self.window_start = self.system_count;
     }
 
     pub(super) fn keeps_input_on_failure(&self) -> bool {

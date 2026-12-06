@@ -93,6 +93,41 @@ replayed behind the router's back. Foreground text, rendered tool results and
 the run outcome are harvested as takes in the inbox; the CLI paints text as it
 arrives but does not feed takes back into the model.
 
+### Prompt caching and key pinning
+
+Every model step carries a `cache_epoch`: a fingerprint of the system prompt,
+the installed compaction summary, the first retained history position and the
+tool schemas. Appending an assistant turn or a tool result does not change it;
+replacing the system prompt, compacting, sliding the retained window or changing
+the tool set does. The epoch is recomputed for each retry, so a shrunken prompt
+never reuses the pin of the prompt it replaced.
+
+The router pins one cache slot per `(conversation, epoch)`. A slot is a
+`cache_domain`, the wire protocol, the upstream model and the tool-detail policy,
+because a provider prefix cache is keyed by all of them. Within an epoch the
+pinned slot wins even if a higher-priority candidate becomes available; a
+failure, a cooldown, a capacity limit or a new epoch releases it. A new epoch is
+the free moment to rebalance, since the cache is cold anyway.
+
+`cache_domain` is a provider setting and defaults to the provider id. Set the
+same value on two providers only when their credentials are backed by the same
+account-level cache. A single provider entry must not mix accounts; split it
+into separate providers instead.
+
+On HTTP 429 the router waits for the pinned key's cooldown before failing over,
+up to `warm_wait_millis` (route setting, default `35000`, omitted from saved
+documents while at its default). The wait is skipped when the whole cooldown does
+not fit under the cap; leaving it at `10s` with the default `30s` cooldown would
+therefore never wait. Set it to `0` to fail over immediately.
+
+Token accounting reports the cache subset: `cached_tokens` is included in
+`prompt_tokens`, and `cache_write_tokens` is the Anthropic cache-creation count.
+Anthropic usage is normalized so `prompt_tokens` is `input_tokens` plus cache
+reads plus cache writes, which keeps compaction thresholds comparable across
+protocols. OpenAI and Gemini cache prompt prefixes automatically. Anthropic
+requires explicit `cache_control` breakpoints, which this codec does not emit
+yet, so pinning only preserves a cache there once those markers are added.
+
 ### Tool call detail return
 
 `return_tool_call_details` is a provider setting; it defaults to `true` and is

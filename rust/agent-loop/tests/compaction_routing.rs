@@ -78,6 +78,7 @@ impl ModelClient for ScriptedModel {
             usage: Usage {
                 prompt_tokens: self.prompt_tokens,
                 completion_tokens: 1,
+                ..Usage::default()
             },
         })
     }

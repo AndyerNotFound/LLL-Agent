@@ -422,6 +422,7 @@ mod tests {
                 usage: Usage {
                     prompt_tokens: 4,
                     completion_tokens: 1,
+                    ..Usage::default()
                 },
             },
             Reply {
@@ -429,6 +430,7 @@ mod tests {
                 usage: Usage {
                     prompt_tokens: 6,
                     completion_tokens: 2,
+                    ..Usage::default()
                 },
             },
         ]);

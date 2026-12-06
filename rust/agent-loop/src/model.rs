@@ -123,21 +123,43 @@ impl ToolCall {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Total input tokens, including both cache reads and cache writes.
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
+    /// Input tokens served from the provider's prefix cache. This is a subset of
+    /// [`Usage::prompt_tokens`], not an additional amount.
+    #[serde(default)]
+    pub cached_tokens: usize,
+    /// Input tokens written to the provider's prefix cache. Anthropic reports this
+    /// separately and it is already included in [`Usage::prompt_tokens`]; protocols
+    /// with automatic caching leave it at zero.
+    #[serde(default)]
+    pub cache_write_tokens: usize,
 }
 
 impl Usage {
     pub fn total(self) -> usize {
         self.prompt_tokens.saturating_add(self.completion_tokens)
     }
+    /// Sum two accounting snapshots. Every field is additive; `cached_tokens`
+    /// stays a subset of the summed `prompt_tokens`.
     pub fn plus(self, other: Self) -> Self {
         Self {
             prompt_tokens: self.prompt_tokens.saturating_add(other.prompt_tokens),
             completion_tokens: self
                 .completion_tokens
                 .saturating_add(other.completion_tokens),
+            cached_tokens: self.cached_tokens.saturating_add(other.cached_tokens),
+            cache_write_tokens: self
+                .cache_write_tokens
+                .saturating_add(other.cache_write_tokens),
         }
+    }
+    /// Input tokens that were neither cache reads nor cache writes.
+    pub fn uncached_tokens(self) -> usize {
+        self.prompt_tokens
+            .saturating_sub(self.cached_tokens)
+            .saturating_sub(self.cache_write_tokens)
     }
 }
 
@@ -208,11 +230,27 @@ impl ModelFailure {
     }
 }
 
+/// Stable identity of the outgoing prompt prefix for provider cache pinning.
+///
+/// `key` names the conversation. `epoch` changes only when the prefix *shape*
+/// changes: the system prompt, the installed compaction summary, the first
+/// retained history position, or the tool schemas. Appending to the transcript
+/// must not change it, because an unchanged prefix is what keeps a provider's
+/// prefix cache warm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheHint<'a> {
+    pub key: &'a str,
+    pub epoch: u64,
+}
+
 /// Host-owned network and cancellation state for one model operation.
 pub struct ModelContext<'a> {
     /// None for offline/scripted adapters; network-managed adapters receive Some.
     pub network: Option<&'a crate::network::NetworkClient>,
     pub cancellation: &'a crate::tool::CancellationToken,
+    /// Present when the adapter may pin a provider credential to this prefix.
+    /// The hint is advisory: adapters without a routing layer ignore it.
+    pub cache: Option<CacheHint<'a>>,
 }
 
 pub struct ModelCompletion {
@@ -312,4 +350,41 @@ pub trait ModelClient: Send + Sync {
         tools: &[Value],
         config: &crate::config::AgentConfig,
     ) -> Result<Reply, ModelFailure>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Usage;
+
+    #[test]
+    fn cache_accounting_stays_a_subset_when_summed() {
+        let first = Usage {
+            prompt_tokens: 100,
+            completion_tokens: 4,
+            cached_tokens: 60,
+            cache_write_tokens: 10,
+        };
+        let second = Usage {
+            prompt_tokens: 50,
+            completion_tokens: 2,
+            cached_tokens: 20,
+            cache_write_tokens: 5,
+        };
+        let sum = first.plus(second);
+        assert_eq!(sum.prompt_tokens, 150);
+        assert_eq!(sum.cached_tokens, 80);
+        assert_eq!(sum.cache_write_tokens, 15);
+        assert_eq!(sum.uncached_tokens(), 55);
+    }
+
+    #[test]
+    fn uncached_accounting_never_underflows_on_inconsistent_reports() {
+        let usage = Usage {
+            prompt_tokens: 10,
+            completion_tokens: 1,
+            cached_tokens: 12,
+            cache_write_tokens: 3,
+        };
+        assert_eq!(usage.uncached_tokens(), 0);
+    }
 }

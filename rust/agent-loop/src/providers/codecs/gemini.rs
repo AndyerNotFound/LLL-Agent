@@ -1,7 +1,7 @@
 //! Native generateContent text/function codec (not the Interactions API).
 use super::{
     arguments_object, failure, function_specs, provider_error, reply, require_replayable_metadata,
-    usage_from, Frame, RequestOptions, StreamState,
+    usage_with_cached, Frame, RequestOptions, StreamState,
 };
 use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage};
 use crate::providers::Protocol;
@@ -212,10 +212,11 @@ pub fn parse_reply(root: &Value) -> Result<Reply, ModelFailure> {
     Ok(reply(
         (!text.is_empty()).then_some(text),
         calls,
-        usage_from(
+        usage_with_cached(
             root.get("usageMetadata"),
             "promptTokenCount",
             "candidatesTokenCount",
+            "/cachedContentTokenCount",
         ),
         metadata,
     ))
@@ -242,7 +243,12 @@ impl StreamState for GenerateContentStream {
         let root: Value =
             serde_json::from_str(&frame.data).map_err(|_| failure("invalid Gemini stream JSON"))?;
         if let Some(usage) = root.get("usageMetadata") {
-            self.usage = usage_from(Some(usage), "promptTokenCount", "candidatesTokenCount");
+            self.usage = usage_with_cached(
+                Some(usage),
+                "promptTokenCount",
+                "candidatesTokenCount",
+                "/cachedContentTokenCount",
+            );
             sink(ModelEvent::Usage(self.usage));
         }
         if root.get("candidates").is_none()
@@ -306,7 +312,11 @@ impl StreamState for GenerateContentStream {
             .ok_or_else(|| failure("Gemini stream ended without a terminal finishReason"))?;
         parse_reply(
             &json!({"candidates":[{"content":{"parts":self.parts},"finishReason":finish}],
-            "usageMetadata":{"promptTokenCount":self.usage.prompt_tokens,"candidatesTokenCount":self.usage.completion_tokens}}),
+            "usageMetadata":{
+                "promptTokenCount":self.usage.prompt_tokens,
+                "candidatesTokenCount":self.usage.completion_tokens,
+                "cachedContentTokenCount":self.usage.cached_tokens
+            }}),
         )
     }
 }
@@ -344,6 +354,40 @@ mod tests {
             .get("id")
             .is_none());
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
+    }
+    #[test]
+    fn cached_content_tokens_are_a_subset_of_prompt_tokens() {
+        let root = json!({
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 4,
+                "cachedContentTokenCount": 80
+            }
+        });
+        let reply = parse_reply(&root).unwrap();
+        assert_eq!(reply.usage.prompt_tokens, 100);
+        assert_eq!(reply.usage.cached_tokens, 80);
+        assert_eq!(reply.usage.uncached_tokens(), 20);
+    }
+    #[test]
+    fn streamed_cached_content_tokens_survive_the_terminal_reply() {
+        let event = json!({
+            "candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+            "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 4,
+                "cachedContentTokenCount": 80
+            }
+        });
+        let mut decoder = StreamDecoder::new(Protocol::Gemini);
+        decoder
+            .push(format!("data: {event}").as_bytes(), &mut |_| {})
+            .unwrap();
+        let usage = decoder.finish().unwrap().usage;
+        assert_eq!(usage.prompt_tokens, 100);
+        assert_eq!(usage.cached_tokens, 80);
+        assert_eq!(usage.uncached_tokens(), 20);
     }
     #[test]
     fn fragmented_utf8_and_eof_terminal_events_reach_the_sink() {

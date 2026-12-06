@@ -57,6 +57,12 @@ pub struct ProviderConfig {
         skip_serializing_if = "tool_call_details_omitted"
     )]
     pub return_tool_call_details: bool,
+    /// Account-level prefix-cache namespace shared by credentials that hit the same
+    /// upstream cache. Defaults to the provider id. Set the same value on two
+    /// providers only when they are backed by the same account. A single provider
+    /// entry must not mix accounts; split it into separate providers instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_domain: Option<String>,
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
@@ -162,6 +168,10 @@ pub struct RouteConfig {
     pub max_attempts: usize,
     pub total_timeout_millis: u64,
     pub cooldown_millis: u64,
+    /// How long a 429 may be waited out to keep the pinned prefix cache warm.
+    /// Zero disables waiting and fails over immediately.
+    #[serde(default = "warm_wait_default", skip_serializing_if = "warm_wait_omitted")]
+    pub warm_wait_millis: u64,
     pub max_tokens: u32,
     pub candidates: Vec<RouteTarget>,
 }
@@ -173,6 +183,7 @@ impl Default for RouteConfig {
             max_attempts: 3,
             total_timeout_millis: 180_000,
             cooldown_millis: 30_000,
+            warm_wait_millis: 35_000,
             max_tokens: 1024,
             candidates: Vec::new(),
         }
@@ -208,6 +219,14 @@ fn weight() -> u32 {
 }
 fn parallelism() -> usize {
     4
+}
+fn warm_wait_default() -> u64 {
+    // Must cover the default cooldown (30s) plus the settle margin, or the wait
+    // would always be rejected and silently degrade to immediate failover.
+    35_000
+}
+fn warm_wait_omitted(value: &u64) -> bool {
+    *value == warm_wait_default()
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -270,6 +289,14 @@ impl ProvidersConfig {
                     || header::HeaderValue::from_str(version).is_err()
                 {
                     return Err(bad("invalid provider api_version"));
+                }
+            }
+            if let Some(domain) = &provider.cache_domain {
+                if domain.is_empty()
+                    || domain.len() > 128
+                    || domain.chars().any(|c| c.is_control() || c.is_whitespace())
+                {
+                    return Err(bad("invalid provider cache_domain"));
                 }
             }
             if provider.headers.len() > 32 {
@@ -342,10 +369,11 @@ impl ProvidersConfig {
             if !(1..=101).contains(&route.max_attempts)
                 || !(1..=3_600_000).contains(&route.total_timeout_millis)
                 || route.cooldown_millis > 3_600_000
+                || route.warm_wait_millis > 600_000
                 || !(1..=1_048_576).contains(&route.max_tokens)
             {
                 return Err(bad(
-                    "route attempt, timeout, cooldown or token limit is outside supported bounds",
+                    "route attempt, timeout, cooldown, warm wait or token limit is outside supported bounds",
                 ));
             }
             let mut targets = BTreeSet::new();
@@ -449,11 +477,13 @@ impl ProvidersConfig {
                 .map(|key| json!({"id":key.id,"enabled":key.enabled,"weight":key.weight,"max_in_flight":key.max_in_flight}))
                 .collect();
             json!({"provider":target.provider,"model":target.model,"priority":target.priority,"weight":target.weight,
-                "return_tool_call_details":provider.is_none_or(|p| p.return_tool_call_details),"keys":keys})
+                "return_tool_call_details":provider.is_none_or(|p| p.return_tool_call_details),
+                "cache_domain":provider.and_then(|p| p.cache_domain.as_deref()),"keys":keys})
         }).collect();
         Ok(
             json!({"route":name,"strategy":route.strategy,"max_attempts":route.max_attempts,
-            "total_timeout_millis":route.total_timeout_millis,"candidates":candidates,
+            "total_timeout_millis":route.total_timeout_millis,"warm_wait_millis":route.warm_wait_millis,
+            "candidates":candidates,
             "note":"offline configuration only; runtime cooldown and in-flight counts are not sampled"}),
         )
     }

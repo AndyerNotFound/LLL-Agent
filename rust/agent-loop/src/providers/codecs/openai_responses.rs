@@ -1,7 +1,7 @@
 //! Stateless Responses codec. Encrypted reasoning items survive local replay.
 use super::{
     arguments_object, failure, function_specs, normalized_arguments, provider_error, reply,
-    require_replayable_metadata, usage_from, Frame, RequestOptions, StreamState,
+    require_replayable_metadata, usage_with_cached, Frame, RequestOptions, StreamState,
 };
 use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall};
 use crate::providers::Protocol;
@@ -132,7 +132,12 @@ pub fn parse_reply(root: &Value) -> Result<Reply, ModelFailure> {
     Ok(reply(
         (!text.is_empty()).then_some(text),
         calls,
-        usage_from(root.get("usage"), "input_tokens", "output_tokens"),
+        usage_with_cached(
+            root.get("usage"),
+            "input_tokens",
+            "output_tokens",
+            "/input_tokens_details/cached_tokens",
+        ),
         metadata,
     ))
 }
@@ -335,6 +340,15 @@ mod tests {
         assert_eq!(body["input"][0]["encrypted_content"], "opaque-reasoning");
         assert_eq!(body["input"][2]["type"], "function_call_output");
         assert_eq!(body["input"][2]["call_id"], "c1");
+    }
+    #[test]
+    fn cached_input_tokens_are_a_subset_of_input_tokens() {
+        let mut root = completed();
+        root["usage"]["input_tokens_details"] = json!({"cached_tokens": 1});
+        let reply = parse_reply(&root).unwrap();
+        assert_eq!(reply.usage.prompt_tokens, 2);
+        assert_eq!(reply.usage.cached_tokens, 1);
+        assert_eq!(reply.usage.uncached_tokens(), 1);
     }
     #[test]
     fn fragmented_stream_emits_deltas_and_uses_the_completed_reply() {

@@ -591,7 +591,31 @@ pub(crate) fn usage_from(
             .get(completion_field)
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize,
+        ..Usage::default()
     }
+}
+
+/// Read one optional token counter from a usage payload by JSON pointer.
+///
+/// Providers disagree about where cache accounting lives, so each codec names
+/// its own pointer instead of translating one protocol's field into another's.
+pub(crate) fn token_field(value: Option<&Value>, pointer: &str) -> usize {
+    value
+        .and_then(|value| value.pointer(pointer))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize
+}
+
+/// OpenAI-style usage: `cached_tokens` is a subset of the reported prompt tokens.
+pub(crate) fn usage_with_cached(
+    value: Option<&Value>,
+    prompt_field: &str,
+    completion_field: &str,
+    cached_pointer: &str,
+) -> Usage {
+    let mut usage = usage_from(value, prompt_field, completion_field);
+    usage.cached_tokens = token_field(value, cached_pointer);
+    usage
 }
 
 /// Shared fixtures for the per-protocol codec tests.

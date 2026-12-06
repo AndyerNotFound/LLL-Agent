@@ -10,12 +10,15 @@ use crate::context_compactor::ContextCompactor;
 use crate::feedback::FeedbackSignal;
 use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
-use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
+use crate::model::{
+    CacheHint, Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage,
+};
 use crate::optimization;
 use crate::task_list::{TaskListNoteKind, TaskListNotice};
 use crate::tool::{CancellationToken, ToolContext};
 use crate::tool_detail::ToolDetail;
 use prompt::Prompt;
+use serde_json::Value;
 use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -502,10 +505,10 @@ impl AgentLoop {
             } else {
                 None
             };
-        let context = ModelContext {
-            network,
-            cancellation: token,
-        };
+        // Cache identity is per conversation and agent: two agents can share a
+        // session but never a prefix. The epoch is recomputed for every attempt
+        // because `shrink` can rewrite the prefix before a retry.
+        let cache_key = format!("{}:{}", self.session_id, self.agent_id);
         let mut attempts = 0;
         let mut compacted = false;
         loop {
@@ -515,6 +518,14 @@ impl AgentLoop {
                     "model attempt cancelled",
                 ));
             }
+            let context = ModelContext {
+                network,
+                cancellation: token,
+                cache: Some(CacheHint {
+                    key: cache_key.as_str(),
+                    epoch: cache_epoch(prompt.cache_head(), prompt.window_start(), &schemas),
+                }),
+            };
             let outcome = if let Some(on_event) = sink.as_deref_mut() {
                 model.complete_with_deltas(
                     &prompt.messages,
@@ -624,6 +635,45 @@ impl AgentLoop {
             compactions: progress.compactions,
         }
     }
+}
+
+/// Fingerprint of everything that must stay stable for a provider prefix cache
+/// to keep hitting: the system prompt, any installed compaction summary, the
+/// first retained history position, and the tool schemas.
+///
+/// Appending to the transcript deliberately does not change it. Both the head
+/// and the schemas are small; the transcript tail is never walked here.
+fn cache_epoch(head: &[Message], window_start: usize, schemas: &[Value]) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    window_start.hash(&mut hasher);
+    for message in head {
+        let role = match message.role {
+            Role::System => 0_u8,
+            Role::User => 1,
+            Role::Assistant => 2,
+            Role::Tool => 3,
+        };
+        role.hash(&mut hasher);
+        message.content.hash(&mut hasher);
+        message.name.hash(&mut hasher);
+        message.tool_call_id.hash(&mut hasher);
+        for call in &message.tool_calls {
+            call.id.hash(&mut hasher);
+            call.kind.hash(&mut hasher);
+            call.function.name.hash(&mut hasher);
+            call.function.arguments.hash(&mut hasher);
+        }
+        if let Some(metadata) = &message.provider_metadata {
+            metadata.to_string().hash(&mut hasher);
+        }
+    }
+    for schema in schemas {
+        schema.to_string().hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn wait_for_retry(token: &CancellationToken, delay: Duration) {

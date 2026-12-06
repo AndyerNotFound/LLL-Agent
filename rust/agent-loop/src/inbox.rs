@@ -941,6 +941,7 @@ mod tests {
             Usage {
                 prompt_tokens: 3,
                 completion_tokens: 2,
+                ..Usage::default()
             },
         );
         inbox.publish_tool_result(

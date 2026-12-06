@@ -1,7 +1,7 @@
 //! Native Messages text/tool codec. All transport remains in `network`.
 use super::{
     arguments_object, failure, function_specs, provider_error, reply, require_replayable_metadata,
-    usage_from, Frame, RequestOptions, StreamState,
+    token_field, usage_from, Frame, RequestOptions, StreamState,
 };
 use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage};
 use crate::providers::Protocol;
@@ -10,6 +10,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_API_VERSION: &str = "2023-06-01";
 pub const DEFAULT_MAX_TOKENS: u32 = 1024;
+
+/// Normalize Messages usage to the shared accounting shape.
+///
+/// Anthropic reports `input_tokens` separately from cache reads and writes; the
+/// total billed input is their sum. Keeping `prompt_tokens` as that total makes
+/// the compaction threshold comparable with protocols that include cache hits in
+/// their prompt count.
+fn messages_usage(value: Option<&Value>) -> Usage {
+    let mut usage = usage_from(value, "input_tokens", "output_tokens");
+    let read = token_field(value, "/cache_read_input_tokens");
+    let write = token_field(value, "/cache_creation_input_tokens");
+    usage.prompt_tokens = usage
+        .prompt_tokens
+        .saturating_add(read)
+        .saturating_add(write);
+    usage.cached_tokens = read;
+    usage.cache_write_tokens = write;
+    usage
+}
 
 pub fn request_body(
     options: &RequestOptions<'_>,
@@ -140,7 +159,7 @@ pub fn parse_reply(root: &Value) -> Result<Reply, ModelFailure> {
     Ok(reply(
         (!text.is_empty()).then_some(text),
         calls,
-        usage_from(root.get("usage"), "input_tokens", "output_tokens"),
+        messages_usage(root.get("usage")),
         metadata,
     ))
 }
@@ -192,11 +211,7 @@ impl StreamState for MessagesStream {
                     return Err(failure("duplicate message_start"));
                 }
                 self.started = true;
-                self.usage = usage_from(
-                    root.pointer("/message/usage"),
-                    "input_tokens",
-                    "output_tokens",
-                );
+                self.usage = messages_usage(root.pointer("/message/usage"));
             }
             "content_block_start" => {
                 if !self.started {
@@ -317,8 +332,20 @@ impl StreamState for MessagesStream {
             ));
         }
         let blocks: Vec<Value> = self.blocks.into_values().map(|block| block.value).collect();
+        // Reconstruct the same accounting `parse_reply` would have seen on the wire:
+        // `input_tokens` excludes cache reads and writes, which are carried separately.
+        let uncached_input = self
+            .usage
+            .prompt_tokens
+            .saturating_sub(self.usage.cached_tokens)
+            .saturating_sub(self.usage.cache_write_tokens);
         parse_reply(
-            &json!({"content":blocks,"stop_reason":self.stop,"usage":{"input_tokens":self.usage.prompt_tokens,"output_tokens":self.usage.completion_tokens}}),
+            &json!({"content":blocks,"stop_reason":self.stop,"usage":{
+                "input_tokens":uncached_input,
+                "output_tokens":self.usage.completion_tokens,
+                "cache_read_input_tokens":self.usage.cached_tokens,
+                "cache_creation_input_tokens":self.usage.cache_write_tokens
+            }}),
         )
     }
 }
@@ -361,6 +388,48 @@ mod tests {
             "opaque-signature"
         );
         assert_eq!(body["messages"][1]["content"][0]["tool_use_id"], "c1");
+    }
+    #[test]
+    fn cache_reads_and_writes_are_normalized_into_prompt_tokens() {
+        let response = json!({
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 10,
+                "output_tokens": 3,
+                "cache_read_input_tokens": 30,
+                "cache_creation_input_tokens": 5
+            }
+        });
+        let reply = parse_reply(&response).unwrap();
+        assert_eq!(reply.usage.prompt_tokens, 45);
+        assert_eq!(reply.usage.cached_tokens, 30);
+        assert_eq!(reply.usage.cache_write_tokens, 5);
+        assert_eq!(reply.usage.uncached_tokens(), 10);
+    }
+    #[test]
+    fn streamed_cache_accounting_survives_the_terminal_reply() {
+        let events = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":30,"cache_creation_input_tokens":5}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
+            json!({"type":"message_stop"}),
+        ];
+        let wire: String = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect();
+        let mut decoder = StreamDecoder::new(Protocol::Anthropic);
+        for byte in wire.as_bytes() {
+            decoder.push(&[*byte], &mut |_| {}).unwrap();
+        }
+        let usage = decoder.finish().unwrap().usage;
+        assert_eq!(usage.prompt_tokens, 45);
+        assert_eq!(usage.cached_tokens, 30);
+        assert_eq!(usage.cache_write_tokens, 5);
+        assert_eq!(usage.uncached_tokens(), 10);
     }
     #[test]
     fn fragmented_stream_emits_text_and_requires_terminal_message() {
