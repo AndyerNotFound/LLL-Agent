@@ -65,23 +65,47 @@ print(server.server_port, flush=True)
 server.serve_forever()
 "#;
 
-struct Fixture { child: Child, url: String }
+struct Fixture {
+    child: Child,
+    url: String,
+}
 impl Fixture {
     fn start(mode: &str) -> Self {
-        let child = Command::new("python3").args(["-u", "-c", SERVER, mode]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-        let mut fixture = Self { child, url: String::new() };
+        let child = Command::new("python3")
+            .args(["-u", "-c", SERVER, mode])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut fixture = Self {
+            child,
+            url: String::new(),
+        };
         let mut port = String::new();
-        BufReader::new(fixture.child.stdout.take().unwrap()).read_line(&mut port).unwrap();
-        let port: u16 = port.trim().parse().expect("fixture must report an ephemeral port");
+        BufReader::new(fixture.child.stdout.take().unwrap())
+            .read_line(&mut port)
+            .unwrap();
+        let port: u16 = port
+            .trim()
+            .parse()
+            .expect("fixture must report an ephemeral port");
         fixture.url = format!("http://127.0.0.1:{port}/mcp");
         fixture
     }
 }
-impl Drop for Fixture { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); } }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 struct UnusedModel;
 impl ModelClient for UnusedModel {
-    fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> { panic!("MCP transport tests must not contact a model") }
+    fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
+        panic!("MCP transport tests must not contact a model")
+    }
 }
 
 fn agent(fixture: &Fixture, transport: &str) -> Result<GenericAgent, String> {
@@ -93,56 +117,82 @@ fn agent(fixture: &Fixture, transport: &str) -> Result<GenericAgent, String> {
     let mut config = AgentConfig::default();
     config.network.strict_security = true;
     config.network.trusted_http_hosts.push("127.0.0.1".into());
-    GenericAgent::builder(config).model(Arc::new(UnusedModel)).mcp(mcp).build()
+    GenericAgent::builder(config)
+        .model(Arc::new(UnusedModel))
+        .mcp(mcp)
+        .build()
 }
 
 fn invoke(agent: &GenericAgent, args: Value) -> lll_agent_loop::ToolResult {
     let runtime = agent.runtime();
-    let context = ToolContext { session_id:"http-test".into(),agent_id:"main".into(),depth:0,foreground:true,config:runtime.config().clone(),tasks:runtime.tasks().clone(),inbox:runtime.inbox().clone(),runtime:runtime.clone(),cancellation:CancellationToken::default() };
-    let call = ToolCall {id:"call".into(),kind:"function".into(),function:FunctionCall{name:"mcp__remote__echo".into(),arguments:args.to_string()}};
-    ToolLoop::execute_one(&context,&call)
+    let context = ToolContext {
+        session_id: "http-test".into(),
+        agent_id: "main".into(),
+        depth: 0,
+        foreground: true,
+        config: runtime.config().clone(),
+        tasks: runtime.tasks().clone(),
+        inbox: runtime.inbox().clone(),
+        runtime: runtime.clone(),
+        cancellation: CancellationToken::default(),
+    };
+    let call = ToolCall {
+        id: "call".into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: "mcp__remote__echo".into(),
+            arguments: args.to_string(),
+        },
+    };
+    ToolLoop::execute_one(&context, &call)
 }
 
 #[test]
 fn all_http_transports_keep_user_headers_out_of_model_control() {
-    for (mode, transport) in [("json","streamable_http"),("stream","streamable_http"),("legacy","sse")] {
+    for (mode, transport) in [
+        ("json", "streamable_http"),
+        ("stream", "streamable_http"),
+        ("legacy", "sse"),
+    ] {
         let fixture = Fixture::start(mode);
         let agent = agent(&fixture, transport).unwrap();
         let args = json!({"headers":{"Authorization":"Bearer model"},"url":"http://model.invalid/","mode":"background_linear"});
-        let result = invoke(&agent,args.clone());
-        assert!(!result.error,"{}: {}", mode,result.content);
+        let result = invoke(&agent, args.clone());
+        assert!(!result.error, "{}: {}", mode, result.content);
         assert!(result.task_uid.is_none());
-        let body:Value = serde_json::from_str(&result.content).unwrap();
+        let body: Value = serde_json::from_str(&result.content).unwrap();
         let body = &body["structuredContent"];
-        assert_eq!(body["arguments"],args);
-        assert_eq!(body["authorization"],"Bearer host-only");
-        assert_eq!(body["custom"],"configured");
+        assert_eq!(body["arguments"], args);
+        assert_eq!(body["authorization"], "Bearer host-only");
+        assert_eq!(body["custom"], "configured");
         if mode == "legacy" {
-            assert_eq!(body["getAuthorization"],"Bearer host-only");
-            assert_eq!(body["protocol"],"2024-11-05");
+            assert_eq!(body["getAuthorization"], "Bearer host-only");
+            assert_eq!(body["protocol"], "2024-11-05");
         }
     }
 }
 
 #[test]
 fn failed_http_tool_posts_are_not_replayed_by_network_or_sdk_recovery() {
-    for (mode, transport) in [("json","streamable_http"),("legacy","sse")] {
+    for (mode, transport) in [("json", "streamable_http"), ("legacy", "sse")] {
         let fixture = Fixture::start(mode);
-        let agent = agent(&fixture,transport).unwrap();
-        let failed = invoke(&agent,json!({"fail_http":true}));
+        let agent = agent(&fixture, transport).unwrap();
+        let failed = invoke(&agent, json!({"fail_http":true}));
         assert!(failed.error);
         assert!(!failed.content.contains("host-only"));
-        let next = invoke(&agent,json!({}));
-        assert!(!next.error,"{}",next.content);
-        let body:Value = serde_json::from_str(&next.content).unwrap();
-        assert_eq!(body["structuredContent"]["toolCalls"],2);
+        let next = invoke(&agent, json!({}));
+        assert!(!next.error, "{}", next.content);
+        let body: Value = serde_json::from_str(&next.content).unwrap();
+        assert_eq!(body["structuredContent"]["toolCalls"], 2);
     }
 }
 
 #[test]
 fn legacy_sse_rejects_cross_origin_message_endpoints() {
     let fixture = Fixture::start("cross_origin");
-    let error = agent(&fixture,"sse").err().expect("cross-origin endpoint must be rejected");
+    let error = agent(&fixture, "sse")
+        .err()
+        .expect("cross-origin endpoint must be rejected");
     assert!(!error.contains("host-only"));
     assert!(!error.contains("session=fixture"));
 }

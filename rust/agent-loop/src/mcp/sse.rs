@@ -82,12 +82,8 @@ pub(super) async fn connect(
     }
     // A listener that silently closes must not look like "nothing more to come",
     // so this stream reports its end as an error.
-    let mut events = http::sse_response_stream(
-        stream,
-        prepared.max_response_bytes(),
-        true,
-        cancel.child(),
-    );
+    let mut events =
+        http::sse_response_stream(stream, prepared.max_response_bytes(), true, cancel.child());
     let endpoint = handshake(&mut events, prepared.url()).await?;
     let (sender, receiver) = mpsc::channel(INBOUND_QUEUE);
     let failure: FailureSlot = Arc::new(Mutex::new(None));
@@ -114,17 +110,22 @@ async fn handshake(
         let event = match events.next().await {
             Some(Ok(event)) => event,
             Some(Err(_)) => {
-                return Err(format!("mcp sse transport: {STREAM_FAILED} before the endpoint event"));
+                return Err(format!(
+                    "mcp sse transport: {STREAM_FAILED} before the endpoint event"
+                ));
             }
             None => {
-                return Err(format!("mcp sse transport: {STREAM_ENDED} before the endpoint event"));
+                return Err(format!(
+                    "mcp sse transport: {STREAM_ENDED} before the endpoint event"
+                ));
             }
         };
         if event.event.as_deref() != Some(ENDPOINT_EVENT) {
             continue;
         }
         let data = event.data.unwrap_or_default();
-        return resolve_endpoint(base, &data).map_err(|error| format!("mcp sse transport: {error}"));
+        return resolve_endpoint(base, &data)
+            .map_err(|error| format!("mcp sse transport: {error}"));
     }
 }
 
@@ -323,13 +324,13 @@ mod tests {
     #[test]
     fn relative_references_resolve_against_the_configured_endpoint() {
         for (data, expected) in [
-            ("message?session_id=1", "https://mcp.example/message?session_id=1"),
+            (
+                "message?session_id=1",
+                "https://mcp.example/message?session_id=1",
+            ),
             ("/message", "https://mcp.example/message"),
             ("?session_id=2", "https://mcp.example/sse?session_id=2"),
-            (
-                "https://mcp.example/message",
-                "https://mcp.example/message",
-            ),
+            ("https://mcp.example/message", "https://mcp.example/message"),
             ("message", "https://mcp.example/message"),
         ] {
             let resolved = resolve_endpoint(&base(), data).expect(data);
@@ -347,7 +348,10 @@ mod tests {
             "//other.example/message",
             "https://mcp.example/message#fragment",
         ] {
-            assert!(resolve_endpoint(&base(), data).is_err(), "{data} must be refused");
+            assert!(
+                resolve_endpoint(&base(), data).is_err(),
+                "{data} must be refused"
+            );
         }
     }
 
@@ -361,7 +365,10 @@ mod tests {
             "message\npath",
             "mess age",
         ] {
-            assert!(resolve_endpoint(&base(), data).is_err(), "{data} must be refused");
+            assert!(
+                resolve_endpoint(&base(), data).is_err(),
+                "{data} must be refused"
+            );
         }
         let long = "a".repeat(MAX_ENDPOINT_BYTES + 1);
         assert!(resolve_endpoint(&base(), &long).is_err());
@@ -379,7 +386,10 @@ mod tests {
     #[test]
     fn failures_name_what_happened_without_the_endpoint() {
         let text = SseFailure::new(STREAM_ENDED).to_string();
-        assert_eq!(text, "mcp sse transport: the server closed the event stream");
+        assert_eq!(
+            text,
+            "mcp sse transport: the server closed the event stream"
+        );
         assert!(!text.contains("mcp.example"));
     }
 }

@@ -108,7 +108,11 @@ pub(super) async fn send_once(
                     .request(current.method.clone(), current.url.clone())
                     .headers(current.headers.clone())
                     .body(upload.body)
-                    .timeout(if request.event_stream { event_deadline.saturating_duration_since(Instant::now()) } else { remaining })
+                    .timeout(if request.event_stream {
+                        event_deadline.saturating_duration_since(Instant::now())
+                    } else {
+                        remaining
+                    })
                     .send(),
             )
             .await?
@@ -156,15 +160,34 @@ pub(super) async fn send_once(
             // Drop the old response without buffering an arbitrary redirect body.
             continue;
         }
-        let event_stream = request.event_stream && response.status().is_success()
-            && response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream"));
+        let event_stream = request.event_stream
+            && response.status().is_success()
+            && response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| {
+                    value
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .eq_ignore_ascii_case("text/event-stream")
+                });
         return OpenResponse::new(
             response,
             redirects,
-            if event_stream { None } else { Some(config.limits.max_response_bytes) },
+            if event_stream {
+                None
+            } else {
+                Some(config.limits.max_response_bytes)
+            },
             &config.io,
-            if event_stream { event_deadline } else { attempt_deadline },
+            if event_stream {
+                event_deadline
+            } else {
+                attempt_deadline
+            },
         );
     }
 }

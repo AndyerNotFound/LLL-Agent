@@ -34,9 +34,9 @@ use rmcp::transport::common::http_header::{
     EVENT_STREAM_MIME_TYPE, HEADER_LAST_EVENT_ID, HEADER_SESSION_ID, JSON_MIME_TYPE,
 };
 use rmcp::transport::streamable_http_client::{
-    AuthRequiredError, HttpStatusError, InsufficientScopeError, StreamableHttpClient,
+    AuthRequiredError, HttpStatusError, InsufficientScopeError, SseError, StreamableHttpClient,
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
-    StreamableHttpPostResponse, StreamableHttpResponseLimits, SseError,
+    StreamableHttpPostResponse, StreamableHttpResponseLimits,
 };
 use rmcp::transport::Transport;
 use rmcp::RoleClient;
@@ -202,7 +202,9 @@ pub(super) fn base_request(
 ) -> Result<NetworkRequest, Failure> {
     let mut request = NetworkRequest::new(method, url).map_err(Failure::network)?;
     for (name, value) in prepared.headers.iter() {
-        value.to_str().map_err(|_| Failure::options(BAD_HEADER_VALUE))?;
+        value
+            .to_str()
+            .map_err(|_| Failure::options(BAD_HEADER_VALUE))?;
         let mut value = value.clone();
         value.set_sensitive(true);
         request.headers.append(name.clone(), value);
@@ -234,11 +236,16 @@ fn user_header_allowed(name: &str) -> bool {
         .any(|reserved| name.eq_ignore_ascii_case(reserved));
     // Every `mcp-*` name is protocol state: session ids, negotiated versions and
     // schema-derived arguments must not be forgeable from a tool configuration.
-    reserved || name.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp-"))
+    reserved
+        || name
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp-"))
 }
 
 fn sdk_header_forwarded(name: &str) -> bool {
-    SDK_FORWARDED_HEADERS.iter().any(|allowed| name.eq_ignore_ascii_case(allowed))
+    SDK_FORWARDED_HEADERS
+        .iter()
+        .any(|allowed| name.eq_ignore_ascii_case(allowed))
 }
 
 /// Media type of a `Content-Type` value, reduced to the two types MCP uses.
@@ -275,7 +282,11 @@ pub(super) fn media_label(value: Option<&str>) -> Option<String> {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '+' | '-' | '.'))
         .take(64)
         .collect();
-    if label.is_empty() { None } else { Some(label) }
+    if label.is_empty() {
+        None
+    } else {
+        Some(label)
+    }
 }
 
 /// How a POST response is handled once its headers are known.
@@ -338,11 +349,7 @@ pub(super) enum GetRoute {
     UnexpectedContentType,
 }
 
-pub(super) fn route_get(
-    status: StatusCode,
-    media: MediaKind,
-    session_attached: bool,
-) -> GetRoute {
+pub(super) fn route_get(status: StatusCode, media: MediaKind, session_attached: bool) -> GetRoute {
     if status == StatusCode::METHOD_NOT_ALLOWED {
         return GetRoute::NotSupported;
     }
@@ -548,7 +555,8 @@ pub(super) async fn open_response(
     cancel: CancellationToken,
 ) -> Result<NetworkStreamResponse, Failure> {
     let mut guard = CancelOnDrop::new(cancel.clone());
-    let opened = tokio::task::spawn_blocking(move || module.open_event_stream(request, &cancel)).await;
+    let opened =
+        tokio::task::spawn_blocking(move || module.open_event_stream(request, &cancel)).await;
     guard.disarm();
     match opened {
         Ok(Ok(stream)) => Ok(stream),
@@ -581,9 +589,8 @@ async fn read_body(
     cancel: CancellationToken,
 ) -> Result<Vec<u8>, ReadFailure> {
     let mut guard = CancelOnDrop::new(cancel.clone());
-    let read = tokio::task::spawn_blocking(move || {
-        read_body_blocking(stream, limit, overflow, &cancel)
-    });
+    let read =
+        tokio::task::spawn_blocking(move || read_body_blocking(stream, limit, overflow, &cancel));
     let read = read.await;
     guard.disarm();
     read.map_err(|_| ReadFailure::Transport(Failure::runtime()))?
@@ -637,8 +644,7 @@ pub(super) fn sse_response_stream(
     let _pump = tokio::task::spawn_blocking(move || {
         pump_chunks(stream, pump_cancel, sender, eof_is_error);
     });
-    let chunks: BoxStream<'static, Result<Bytes, io::Error>> =
-        Box::pin(ChunkStream::new(receiver));
+    let chunks: BoxStream<'static, Result<Bytes, io::Error>> = Box::pin(ChunkStream::new(receiver));
     let events = bounded_events(chunks, max_event_bytes);
     let guarded = CancelStream::new(events, cancel);
     Box::pin(guarded)
@@ -809,7 +815,11 @@ struct EventTooLarge {
 
 impl fmt::Display for EventTooLarge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "SSE event exceeded the maximum size of {} bytes", self.max_bytes)
+        write!(
+            f,
+            "SSE event exceeded the maximum size of {} bytes",
+            self.max_bytes
+        )
     }
 }
 
@@ -922,7 +932,9 @@ impl StreamableClient {
             let Ok(value) = value.to_str() else {
                 continue;
             };
-            request = request.header(name.as_str(), value).map_err(Failure::network)?;
+            request = request
+                .header(name.as_str(), value)
+                .map_err(Failure::network)?;
         }
         if let Some(session_id) = session_id {
             request = request
@@ -986,9 +998,10 @@ impl StreamableClient {
             PostRoute::SessionExpired => Err(StreamableHttpError::SessionExpired),
             PostRoute::AuthRequired => Err(auth_required()),
             PostRoute::InsufficientScope => Err(insufficient_scope()),
-            PostRoute::HttpStatus => Err(StreamableHttpError::HttpStatus(
-                HttpStatusError::new(status.as_u16(), retry_after(&response_headers)),
-            )),
+            PostRoute::HttpStatus => Err(StreamableHttpError::HttpStatus(HttpStatusError::new(
+                status.as_u16(),
+                retry_after(&response_headers),
+            ))),
             PostRoute::StatusError => {
                 // A JSON body may still be a JSON-RPC error worth surfacing; it is
                 // read through the same size ceiling and never quoted in errors.
@@ -1030,12 +1043,8 @@ impl StreamableClient {
             }
             PostRoute::SseBody => {
                 guard.disarm();
-                let events = sse_response_stream(
-                    stream,
-                    limits.max_sse_event_bytes,
-                    false,
-                    cancel.clone(),
-                );
+                let events =
+                    sse_response_stream(stream, limits.max_sse_event_bytes, false, cancel.clone());
                 Ok(StreamableHttpPostResponse::Sse(events, session))
             }
             PostRoute::IgnoreBody => Ok(StreamableHttpPostResponse::Accepted),
@@ -1054,7 +1063,11 @@ impl StreamableClient {
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Failure>> {
         let session_attached = session_id.is_some();
         let request = self
-            .get_request(session_id.as_deref(), last_event_id.as_deref(), &custom_headers)
+            .get_request(
+                session_id.as_deref(),
+                last_event_id.as_deref(),
+                &custom_headers,
+            )
             .map_err(client_error)?;
         let cancel = self.request_cancel();
         let mut guard = CancelOnDrop::new(cancel.clone());
@@ -1187,8 +1200,13 @@ impl StreamableHttpClient for StreamableClient {
         custom_headers: HashMap<HeaderName, HeaderValue>,
         max_sse_event_size: usize,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Self::Error>> {
-        self.listener(session_id, last_event_id, custom_headers, max_sse_event_size)
-            .await
+        self.listener(
+            session_id,
+            last_event_id,
+            custom_headers,
+            max_sse_event_size,
+        )
+        .await
     }
 }
 
@@ -1211,7 +1229,9 @@ mod tests {
         name: &'static str,
         value: &'static str,
     ) -> HttpOptions {
-        options.headers.insert(name, HeaderValue::from_static(value));
+        options
+            .headers
+            .insert(name, HeaderValue::from_static(value));
         options
     }
 
@@ -1254,11 +1274,19 @@ mod tests {
             "mcp-param-key",
             "last-event-id",
         ] {
-            let prepared = prepare(with_header(options("https://mcp.example/sse"), reserved, "x"));
+            let prepared = prepare(with_header(
+                options("https://mcp.example/sse"),
+                reserved,
+                "x",
+            ));
             assert!(prepared.is_err(), "{reserved} must be refused");
         }
         for allowed in ["authorization", "x-tenant", "cookie"] {
-            let prepared = prepare(with_header(options("https://mcp.example/sse"), allowed, "x"));
+            let prepared = prepare(with_header(
+                options("https://mcp.example/sse"),
+                allowed,
+                "x",
+            ));
             assert!(prepared.is_ok(), "{allowed} must be accepted");
         }
     }
@@ -1291,7 +1319,10 @@ mod tests {
             media_kind(Some("text/event-stream \t; charset=utf-8")),
             MediaKind::EventStream
         );
-        assert_eq!(media_kind(Some("application/jsonx")), MediaKind::Unsupported);
+        assert_eq!(
+            media_kind(Some("application/jsonx")),
+            MediaKind::Unsupported
+        );
         assert_eq!(
             media_kind(Some("text/event-streaming")),
             MediaKind::Unsupported
@@ -1348,10 +1379,7 @@ mod tests {
     fn get_routes_distinguish_missing_sessions_from_missing_sse() {
         let sse = MediaKind::EventStream;
         let json = MediaKind::Json;
-        assert_eq!(
-            route_get(StatusCode::OK, sse, true),
-            GetRoute::Stream
-        );
+        assert_eq!(route_get(StatusCode::OK, sse, true), GetRoute::Stream);
         assert_eq!(
             route_get(StatusCode::METHOD_NOT_ALLOWED, sse, true),
             GetRoute::NotSupported
@@ -1368,7 +1396,10 @@ mod tests {
             route_get(StatusCode::UNAUTHORIZED, sse, false),
             GetRoute::AuthRequired
         );
-        assert_eq!(route_get(StatusCode::OK, json, false), GetRoute::UnexpectedContentType);
+        assert_eq!(
+            route_get(StatusCode::OK, json, false),
+            GetRoute::UnexpectedContentType
+        );
         assert_eq!(
             route_get(StatusCode::OK, MediaKind::Unsupported, false),
             GetRoute::UnexpectedContentType
@@ -1382,10 +1413,8 @@ mod tests {
             rmcp::model::RequestId::Number(1),
         );
         assert!(!awaits_no_response(&request));
-        let error = ClientJsonRpcMessage::error(
-            rmcp::model::ErrorData::internal_error("test", None),
-            None,
-        );
+        let error =
+            ClientJsonRpcMessage::error(rmcp::model::ErrorData::internal_error("test", None), None);
         assert!(awaits_no_response(&error));
     }
 
@@ -1435,7 +1464,10 @@ mod tests {
         assert!(limit.observe(b": keep-alive is long\r\n\r\n"));
         assert!(limit.observe(b"data: 1234\n"));
         assert!(limit.observe(b"data: 5678\n"));
-        assert!(!limit.observe(b"data: 9\n"), "the joined payload exceeds 24");
+        assert!(
+            !limit.observe(b"data: 9\n"),
+            "the joined payload exceeds 24"
+        );
     }
 
     #[test]

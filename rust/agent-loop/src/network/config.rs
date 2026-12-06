@@ -507,10 +507,14 @@ impl NetworkIoConfig {
             )));
         }
         if !(1..=86_400_000).contains(&self.event_stream_lifetime_millis) {
-            return Err(invalid("io.event_stream_lifetime_millis must be in 1..=86400000"));
+            return Err(invalid(
+                "io.event_stream_lifetime_millis must be in 1..=86400000",
+            ));
         }
         if !(1..=MAX_TIMEOUT_MILLIS).contains(&self.event_stream_idle_timeout_millis) {
-            return Err(invalid("io.event_stream_idle_timeout_millis must be in 1..=3600000"));
+            return Err(invalid(
+                "io.event_stream_idle_timeout_millis must be in 1..=3600000",
+            ));
         }
         Ok(())
     }

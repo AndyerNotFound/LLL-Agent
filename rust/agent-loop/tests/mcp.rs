@@ -54,29 +54,52 @@ fn mcp(execution: &str, approval: bool, timeout: u64) -> McpConfig {
 }
 
 fn agent(config: McpConfig) -> GenericAgent {
-    GenericAgent::builder(AgentConfig::default()).model(Arc::new(UnusedModel)).mcp(config).build().unwrap()
+    GenericAgent::builder(AgentConfig::default())
+        .model(Arc::new(UnusedModel))
+        .mcp(config)
+        .build()
+        .unwrap()
 }
 
 fn context(agent: &GenericAgent) -> ToolContext {
     let runtime = agent.runtime();
     ToolContext {
-        session_id: "test".into(), agent_id: "main".into(), depth: 0, foreground: true,
-        config: runtime.config().clone(), tasks: runtime.tasks().clone(), inbox: runtime.inbox().clone(),
-        runtime: runtime.clone(), cancellation: CancellationToken::default(),
+        session_id: "test".into(),
+        agent_id: "main".into(),
+        depth: 0,
+        foreground: true,
+        config: runtime.config().clone(),
+        tasks: runtime.tasks().clone(),
+        inbox: runtime.inbox().clone(),
+        runtime: runtime.clone(),
+        cancellation: CancellationToken::default(),
     }
 }
 
 fn call(name: &str, arguments: Value) -> ToolCall {
-    ToolCall { id: "call-1".into(), kind: "function".into(), function: FunctionCall {
-        name: format!("mcp__fixture__{name}"), arguments: arguments.to_string(),
-    }}
+    ToolCall {
+        id: "call-1".into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: format!("mcp__fixture__{name}"),
+            arguments: arguments.to_string(),
+        },
+    }
 }
 
 #[test]
 fn stdio_discovers_all_pages_and_models_only_supply_argument_bodies() {
     let agent = agent(mcp("foreground", false, 2_000));
-    assert!(agent.runtime().tools().names().contains(&"mcp__fixture__echo".into()));
-    assert!(agent.runtime().tools().names().contains(&"mcp__fixture__first".into()));
+    assert!(agent
+        .runtime()
+        .tools()
+        .names()
+        .contains(&"mcp__fixture__echo".into()));
+    assert!(agent
+        .runtime()
+        .tools()
+        .names()
+        .contains(&"mcp__fixture__first".into()));
     let args = json!({"text":"hello","headers":{"Authorization":"model-value"},"mode":"background_linear","url":"https://model.invalid/"});
     let result = ToolLoop::execute_one(&context(&agent), &call("echo", args.clone()));
     assert!(!result.error, "{}", result.content);
@@ -85,8 +108,18 @@ fn stdio_discovers_all_pages_and_models_only_supply_argument_bodies() {
     let body: Value = serde_json::from_str(&result.content).unwrap();
     assert_eq!(body["structuredContent"]["arguments"], args);
     assert_eq!(body["structuredContent"]["configuredEnv"], "configured");
-    let schema = agent.runtime().tools().get("mcp__fixture__echo").unwrap().schema();
-    assert!(schema.parameters.get("properties").unwrap().get("text").is_some());
+    let schema = agent
+        .runtime()
+        .tools()
+        .get("mcp__fixture__echo")
+        .unwrap()
+        .schema();
+    assert!(schema
+        .parameters
+        .get("properties")
+        .unwrap()
+        .get("text")
+        .is_some());
     assert!(!schema.description.contains("configured"));
 }
 
@@ -94,8 +127,13 @@ fn stdio_discovers_all_pages_and_models_only_supply_argument_bodies() {
 fn host_module_policy_controls_background_routing_and_preserves_tool_failure() {
     for mode in ["background_poll", "background_linear"] {
         let agent = agent(mcp(mode, false, 2_000));
-        let result = ToolLoop::execute_one(&context(&agent), &call("fail", json!({"mode":"foreground"})));
-        let uid = result.task_uid.expect("host module selects background execution");
+        let result = ToolLoop::execute_one(
+            &context(&agent),
+            &call("fail", json!({"mode":"foreground"})),
+        );
+        let uid = result
+            .task_uid
+            .expect("host module selects background execution");
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let record = agent.runtime().tasks().get(&uid).unwrap();
@@ -103,7 +141,10 @@ fn host_module_policy_controls_background_routing_and_preserves_tool_failure() {
                 assert_eq!(record.state, TaskState::Failed);
                 break;
             }
-            assert!(Instant::now() < deadline, "MCP background tool did not terminate");
+            assert!(
+                Instant::now() < deadline,
+                "MCP background tool did not terminate"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -132,33 +173,62 @@ fn local_allowlist_filters_the_catalog_before_registration() {
 
 struct ExistingTool;
 impl Tool for ExistingTool {
-    fn schema(&self) -> ToolSchema { ToolSchema { name: "mcp__fixture__echo".into(), description: "native".into(), parameters: json!({"type":"object"}) } }
-    fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> { Ok(ToolResult::ok(call, "native")) }
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "mcp__fixture__echo".into(),
+            description: "native".into(),
+            parameters: json!({"type":"object"}),
+        }
+    }
+    fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
+        Ok(ToolResult::ok(call, "native"))
+    }
 }
 
 #[test]
 fn catalog_collisions_leave_the_existing_registry_untouched() {
     let tools = ToolRegistry::new();
     tools.register(ExistingTool);
-    let result = GenericAgent::builder(AgentConfig::default()).model(Arc::new(UnusedModel)).tools(tools.clone()).mcp(mcp("foreground", false, 2_000)).build();
+    let result = GenericAgent::builder(AgentConfig::default())
+        .model(Arc::new(UnusedModel))
+        .tools(tools.clone())
+        .mcp(mcp("foreground", false, 2_000))
+        .build();
     assert!(result.is_err());
     assert_eq!(tools.names(), vec!["mcp__fixture__echo"]);
-    assert_eq!(tools.get("mcp__fixture__echo").unwrap().schema().description, "native");
+    assert_eq!(
+        tools
+            .get("mcp__fixture__echo")
+            .unwrap()
+            .schema()
+            .description,
+        "native"
+    );
 }
 
 struct DenyApproval;
 impl lll_agent_loop::ApprovalHandler for DenyApproval {
-    fn approve(&self, _: &lll_agent_loop::tool::ToolApproval) -> bool { false }
+    fn approve(&self, _: &lll_agent_loop::tool::ToolApproval) -> bool {
+        false
+    }
 }
 
 #[test]
 fn denied_mcp_tools_never_reach_the_remote_server() {
     let mut config = mcp("foreground", true, 2_000);
-    config.servers.get_mut("fixture").unwrap().tools.insert("first".into(), lll_agent_loop::mcp::McpToolPolicy {
-        requires_approval: false, ..Default::default()
-    });
-    let agent = GenericAgent::builder(AgentConfig::default()).model(Arc::new(UnusedModel))
-        .approval_handler(Arc::new(DenyApproval)).mcp(config).build().unwrap();
+    config.servers.get_mut("fixture").unwrap().tools.insert(
+        "first".into(),
+        lll_agent_loop::mcp::McpToolPolicy {
+            requires_approval: false,
+            ..Default::default()
+        },
+    );
+    let agent = GenericAgent::builder(AgentConfig::default())
+        .model(Arc::new(UnusedModel))
+        .approval_handler(Arc::new(DenyApproval))
+        .mcp(config)
+        .build()
+        .unwrap();
     let denied = ToolLoop::execute_one(&context(&agent), &call("echo", json!({})));
     assert!(denied.error);
     assert!(denied.content.contains("approval denied"));
@@ -177,8 +247,13 @@ fn dropping_the_host_cancels_detached_mcp_workers_with_retained_runtime_handles(
     drop(agent);
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        if runtime.tasks().get(&uid).unwrap().is_done() { break; }
-        assert!(Instant::now() < deadline, "detached MCP worker survived host shutdown");
+        if runtime.tasks().get(&uid).unwrap().is_done() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "detached MCP worker survived host shutdown"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }

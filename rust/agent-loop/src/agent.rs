@@ -236,7 +236,12 @@ impl GenericAgentBuilder {
         }
         let runtime = match self.approval_handler {
             Some(approval) => AgentRuntime::with_components(
-                self.config, model, self.tools, crate::task::TaskStore::new(), Inbox::new(), approval,
+                self.config,
+                model,
+                self.tools,
+                crate::task::TaskStore::new(),
+                Inbox::new(),
+                approval,
             ),
             None => AgentRuntime::new(self.config, model, self.tools),
         };
@@ -245,7 +250,11 @@ impl GenericAgentBuilder {
         if let Some(prompt) = self.system_prompt {
             agent.set_system_prompt(prompt);
         }
-        Ok(GenericAgent { _mcp_lifetime: mcp_lifetime, runtime, agent })
+        Ok(GenericAgent {
+            _mcp_lifetime: mcp_lifetime,
+            runtime,
+            agent,
+        })
     }
 }
 

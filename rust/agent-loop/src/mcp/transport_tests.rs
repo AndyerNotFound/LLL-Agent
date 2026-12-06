@@ -37,7 +37,9 @@ fn runtime() -> tokio::runtime::Runtime {
 
 fn module() -> ModuleClient {
     let mut config = NetworkConfig::default();
-    config.modules.insert("mcp".to_string(), ModuleConfig::tool());
+    config
+        .modules
+        .insert("mcp".to_string(), ModuleConfig::tool());
     NetworkClient::new(config)
         .expect("network client")
         .tool_module("mcp")
@@ -216,5 +218,9 @@ fn a_forged_protocol_header_is_refused_before_anything_is_sent() {
         Err(message) => assert!(message.contains("mcp-session-id"), "{message}"),
         Ok(_) => panic!("a forged session id must be refused"),
     }
-    assert_eq!(server.quiet(Duration::from_millis(50)), 0, "nothing was sent");
+    assert_eq!(
+        server.quiet(Duration::from_millis(50)),
+        0,
+        "nothing was sent"
+    );
 }
