@@ -3,7 +3,11 @@
 //! system-temp locations that must never be used or created.
 
 use serde_json::Value;
-use std::{fs, path::PathBuf, process::{Command, Output}};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 // `Path` only appears in the Unix sandbox helpers below; on Windows the bare
 // import is unused and `-D warnings` turns that into a build failure.
@@ -15,8 +19,14 @@ const CANARY: &str = "test-secret-must-never-appear";
 
 /// Poisoned locations that must never be consulted nor created.
 #[cfg(unix)]
-const POISON_VARS: [&str; 6] =
-    ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "TMPDIR", "TMP", "TEMP"];
+const POISON_VARS: [&str; 6] = [
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "LOCALAPPDATA",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+];
 
 #[cfg(unix)]
 fn entries(dir: &Path) -> Vec<String> {
@@ -35,7 +45,11 @@ fn entries(dir: &Path) -> Vec<String> {
 fn assert_same_path(report: &Value, key: &str, expected: &Path) {
     let actual = PathBuf::from(report[key].as_str().expect("path in report"));
     let normalized = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    assert_eq!(normalized(&actual), normalized(expected), "unexpected {key}");
+    assert_eq!(
+        normalized(&actual),
+        normalized(expected),
+        "unexpected {key}"
+    );
 }
 
 fn parse_json(output: &Output) -> Value {
@@ -91,7 +105,9 @@ impl Sandbox {
         // pretend a location the CLI cannot use anyway.
         #[cfg(unix)]
         {
-            command.env("HOME", self.home.path()).current_dir(self.cwd());
+            command
+                .env("HOME", self.home.path())
+                .current_dir(self.cwd());
             for name in POISON_VARS {
                 command.env(name, self.poison());
             }
@@ -130,7 +146,10 @@ fn version_and_help_are_honest_and_create_no_app_root() {
     let version = sandbox.run(&["--version"]);
     let text = String::from_utf8(version.stdout).unwrap();
     assert!(version.status.success());
-    assert_eq!(text.trim(), concat!("lll-agent ", env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        text.trim(),
+        concat!("lll-agent ", env!("CARGO_PKG_VERSION"))
+    );
     let help = sandbox.run(&["--help"]);
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(help.status.success());
@@ -143,7 +162,11 @@ fn version_and_help_are_honest_and_create_no_app_root() {
 
 #[test]
 fn unknown_commands_and_decisions_fail_without_dumping_credentials() {
-    let bad = [&["chat"][..], &["demo", "--decision", "yes"], &["doctor", "--unknown"]];
+    let bad = [
+        &["chat"][..],
+        &["demo", "--decision", "yes"],
+        &["doctor", "--unknown"],
+    ];
     for args in bad {
         let output = cli(args);
         let out = String::from_utf8_lossy(&output.stdout);
@@ -192,8 +215,19 @@ fn existing_app_root_config_is_preserved_by_doctor_and_demo() {
     fs::create_dir_all(&root).unwrap();
     fs::write(&config, contents).unwrap();
     sandbox.report(&["doctor", "--json"]);
-    sandbox.report(&["demo", "--route", "parent", "--decision", "approve", "--json"]);
-    assert_eq!(fs::read(&config).unwrap(), contents.as_slice(), "no migration");
+    sandbox.report(&[
+        "demo",
+        "--route",
+        "parent",
+        "--decision",
+        "approve",
+        "--json",
+    ]);
+    assert_eq!(
+        fs::read(&config).unwrap(),
+        contents.as_slice(),
+        "no migration"
+    );
     assert_eq!(entries(&root), vec!["config.toml", "resources", "tmp"]);
     assert!(entries(&root.join("tmp")).is_empty(), "scratch left behind");
 }
@@ -234,7 +268,13 @@ fn relative_home_is_rejected_without_writing_to_the_cwd() {
     let output = command.output().expect("run CLI");
     let report = parse_json(&output);
     assert!(!output.status.success());
-    for key in ["app_home", "config_dir", "data_dir", "resources_dir", "temp_dir"] {
+    for key in [
+        "app_home",
+        "config_dir",
+        "data_dir",
+        "resources_dir",
+        "temp_dir",
+    ] {
         assert!(report[key].is_null(), "{key} must be null without a home");
     }
     assert!(entries(&sandbox.cwd()).is_empty(), "nothing written to cwd");

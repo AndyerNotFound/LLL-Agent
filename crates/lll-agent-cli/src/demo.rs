@@ -1,4 +1,7 @@
-use crate::{args::{Decision, Route}, paths::AppPaths};
+use crate::{
+    args::{Decision, Route},
+    paths::AppPaths,
+};
 use agent_inbox::{
     AgentAddress, AgentInbox, ApprovalDecision, ApprovalInbox, ApprovalPolicy, ApprovalRoute,
     ApprovalTimeouts, InboxConfig, MessageKind, ReplyStatus, SqliteHistory, ToolDispatcher,
@@ -38,7 +41,9 @@ pub fn exercise(decision: Decision, route: Route) -> Result<Report, &'static str
 }
 
 fn exercise_in(decision: Decision, route: Route, paths: &AppPaths) -> Result<Report, &'static str> {
-    let temp = paths.scratch("demo-").map_err(|_| "agent home storage unavailable")?;
+    let temp = paths
+        .scratch("demo-")
+        .map_err(|_| "agent home storage unavailable")?;
     let config = InboxConfig::default();
     let mut parent = AgentInbox::new_in(
         AgentAddress::new("demo", "main").map_err(|_| "invalid demo address")?,
@@ -237,7 +242,10 @@ mod tests {
         fs::create_dir(paths.root()).unwrap();
         fs::write(paths.resources_dir(), b"blocked-resource-path").unwrap();
         assert!(exercise_in(Decision::Approve, Route::Parent, &paths).is_err());
-        assert_eq!(fs::read(paths.resources_dir()).unwrap(), b"blocked-resource-path");
+        assert_eq!(
+            fs::read(paths.resources_dir()).unwrap(),
+            b"blocked-resource-path"
+        );
         assert!(!paths.temp_dir().exists());
     }
 }

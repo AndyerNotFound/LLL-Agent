@@ -205,7 +205,9 @@ mod tests {
         let sentinel_path = paths.config_dir().join("sentinel.dat");
         fs::write(&sentinel_path, sentinel).expect("write sentinel");
 
-        let scratch = paths.scratch("lll-agent-preserve").expect("scratch directory");
+        let scratch = paths
+            .scratch("lll-agent-preserve")
+            .expect("scratch directory");
         drop(scratch);
 
         assert_eq!(fs::read(&sentinel_path).expect("read sentinel"), sentinel);
@@ -249,7 +251,11 @@ mod tests {
 
         let (_home, paths) = layout();
         let scratch = paths.scratch("lll-agent-perms").expect("scratch directory");
-        for dir in [paths.root(), paths.resources_dir().as_path(), paths.temp_dir().as_path()] {
+        for dir in [
+            paths.root(),
+            paths.resources_dir().as_path(),
+            paths.temp_dir().as_path(),
+        ] {
             let mode = fs::metadata(dir).expect("metadata").permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "unexpected mode {mode:o}");
         }

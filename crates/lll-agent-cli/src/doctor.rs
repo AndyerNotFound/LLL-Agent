@@ -1,5 +1,5 @@
-use agent_inbox::{AgentAddress, AgentInbox, InboxConfig, SqliteHistory};
 use crate::paths::AppPaths;
+use agent_inbox::{AgentAddress, AgentInbox, InboxConfig, SqliteHistory};
 use serde::Serialize;
 use std::{env, path::PathBuf};
 
@@ -28,7 +28,9 @@ pub fn inspect() -> Report {
 }
 
 fn inspect_paths(paths: Option<AppPaths>) -> Report {
-    let success = paths.as_ref().is_some_and(|paths| storage_roundtrip(paths).is_ok());
+    let success = paths
+        .as_ref()
+        .is_some_and(|paths| storage_roundtrip(paths).is_ok());
     Report {
         schema: 1,
         success,
