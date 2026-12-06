@@ -392,6 +392,17 @@ impl ProviderRouter {
                         )?;
                         continue;
                     }
+                    if has_json_content_type(&stream.headers) {
+                        // Some compatible servers ignore `stream: true` and answer
+                        // with one JSON document. Parse it instead of feeding the
+                        // body to the SSE decoder.
+                        let buffered = stream.collect().map_err(|error| {
+                            network_failure(&error).with_retries(attempts.saturating_sub(1))
+                        })?;
+                        let reply = codecs::parse_response(provider.protocol, &buffered.body)
+                            .map_err(|error| error.with_retries(retries))?;
+                        return Ok(ModelCompletion { reply, retries });
+                    }
                     let mut decoder = StreamDecoder::new(provider.protocol);
                     let mut delivered_bytes = false;
                     let mut sink_failed = false;
@@ -589,8 +600,16 @@ fn context_overflow(body: &[u8]) -> bool {
     })
 }
 
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let text = headers.get("retry-after")?.to_str().ok()?.trim();
+fn has_json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(crate::network::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .is_some_and(|mime| mime == "application/json" || mime.ends_with("+json"))
+}
+
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {    let text = headers.get("retry-after")?.to_str().ok()?.trim();
     if let Ok(seconds) = text.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }

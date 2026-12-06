@@ -2,9 +2,11 @@ mod args;
 mod settings;
 
 use args::{Command, RunArgs};
+use lll_agent_loop::agent::GenericAgent;
 use lll_agent_loop::openai::OpenAiCompatibleClient;
+use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{CalculatorTool, EchoTool};
-use lll_agent_loop::{AgentConfig, AgentRuntime, RunStatus, ToolRegistry};
+use lll_agent_loop::{AgentConfig, RunStatus, ToolRegistry};
 use settings::Settings;
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
@@ -44,7 +46,25 @@ fn print_default_config(output: &mut impl Write) -> Result<(), String> {
 }
 
 fn run(args: RunArgs, output: &mut impl Write) -> Result<(), String> {
-    let settings = Settings::load(&args.config)?;
+    if let Some(path) = args.providers.as_deref() {
+        if args.buffered_request {
+            return Err("--buffered-request only applies to --config".into());
+        }
+        let (providers, _document) = store::load_config(path).map_err(|error| error.to_string())?;
+        let prompt = read_prompt(args.prompt, providers.network.limits.max_request_bytes)?;
+        let mut agent = GenericAgent::builder(AgentConfig::default())
+            .providers(providers)
+            .base_dir(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
+            .session("cli")
+            .agent("main")
+            .build()?;
+        return run_agent(&mut agent, &prompt, output);
+    }
+    let path = args
+        .config
+        .as_deref()
+        .ok_or("--config or --providers is required")?;
+    let settings = Settings::load(path)?;
     let prompt = read_prompt(args.prompt, settings.network.limits.max_request_bytes)?;
     let model = OpenAiCompatibleClient::new(
         &settings.base_url,
@@ -63,11 +83,23 @@ fn run(args: RunArgs, output: &mut impl Write) -> Result<(), String> {
     let tools = ToolRegistry::new();
     tools.register(CalculatorTool);
     tools.register(EchoTool);
-    let mut agent =
-        AgentRuntime::new(config, Arc::new(model), tools).new_loop("cli", "main", 0, true);
+    let mut agent = GenericAgent::builder(config)
+        .model(Arc::new(model))
+        .tools(tools)
+        .session("cli")
+        .agent("main")
+        .build()?;
+    run_agent(&mut agent, &prompt, output)
+}
+
+fn run_agent(
+    agent: &mut GenericAgent,
+    prompt: &str,
+    output: &mut impl Write,
+) -> Result<(), String> {
     let mut wrote_text = false;
     let mut ended_with_newline = false;
-    let result = agent.run_with_deltas(Some(&prompt), &mut |delta| {
+    let result = agent.run_with_deltas(prompt, &mut |delta| {
         output.write_all(delta.as_bytes())?;
         output.flush()?;
         wrote_text = true;

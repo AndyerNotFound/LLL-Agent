@@ -100,9 +100,14 @@ impl OpenAiCompatibleClient {
             .agent_module(&self.module_id)
             .map_err(model_network_failure)?;
         let model = self.model.as_deref().unwrap_or(&config.model);
+        // This adapter speaks only the plain OpenAI Chat wire format: it cannot
+        // replay another protocol's opaque state, and it must not forward it as
+        // an unknown JSON field either. Optional metadata is dropped; required
+        // metadata fails closed instead of silently invalidating the next turn.
+        let messages = sanitize_messages(messages)?;
         let body = ChatRequest {
             model: Cow::Borrowed(model),
-            messages: Cow::Borrowed(messages),
+            messages: Cow::Owned(messages),
             stream: self.streaming_response,
             tools: (!tools.is_empty()).then_some(Cow::Borrowed(tools)),
             tool_choice: (!tools.is_empty()).then_some("auto"),
@@ -327,6 +332,36 @@ fn model_network_failure(error: NetworkError) -> ModelFailure {
         _ => ModelFailureKind::Fatal,
     };
     ModelFailure::new(kind, error.to_string()).with_retries(error.attempts.saturating_sub(1))
+}
+
+/// Strip provider replay data that this wire format cannot carry.
+///
+/// A namespace marked `required` means dropping it would make the next provider
+/// request invalid, so the adapter refuses rather than sending a broken turn.
+fn sanitize_messages(messages: &[Message]) -> Result<Vec<Message>, ModelFailure> {
+    messages
+        .iter()
+        .map(|message| {
+            let required = message
+                .provider_metadata
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|namespaces| {
+                    namespaces.values().any(|value| {
+                        value.get("required").and_then(Value::as_bool) == Some(true)
+                    })
+                });
+            if required {
+                return Err(ModelFailure::new(
+                    ModelFailureKind::Fatal,
+                    "message carries provider metadata that this adapter cannot replay",
+                ));
+            }
+            let mut message = message.clone();
+            message.provider_metadata = None;
+            Ok(message)
+        })
+        .collect()
 }
 
 pub fn parse_reply(text: &str) -> Result<Reply, String> {

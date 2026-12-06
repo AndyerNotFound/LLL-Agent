@@ -157,3 +157,41 @@ fn default_cli_upload_is_chunked_and_prints_before_the_stream_finishes() {
     assert_eq!(body["stream"], true);
     assert_eq!(body["messages"][0]["content"], "real streaming");
 }
+
+#[test]
+fn providers_config_feeds_the_generic_pipeline() {
+    let server = MockServer::spawn(|_, _| {
+        Reply::with_headers(
+            200,
+            &[("content-type", "application/json")],
+            br#"{"choices":[{"message":{"role":"assistant","content":"provider answer"},"finish_reason":"stop"}]}"#,
+        )
+    });
+    let config = ConfigFile::new(json!({
+        "default_route": "default",
+        "providers": [{
+            "id": "p",
+            "protocol": "openai_chat",
+            "base_url": server.url("/v1"),
+            "keys": [{"id": "k", "secret": {"source": "none"}}]
+        }],
+        "routes": {"default": {"candidates": [{"provider": "p", "model": "fixture"}]}},
+        "network": {"strict_security": true, "trusted_http_hosts": ["127.0.0.1"]}
+    }));
+    let output = cli()
+        .arg("--providers")
+        .arg(&config.0)
+        .arg("hello")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "provider answer"
+    );
+    assert_eq!(server.hits(), 1);
+}
