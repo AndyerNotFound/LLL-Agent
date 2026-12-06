@@ -43,6 +43,7 @@ pub mod task_list;
 pub mod tool;
 pub mod tool_loop;
 pub mod tools;
+pub mod workspace;
 
 pub use agent::{GenericAgent, GenericAgentBuilder, PIPELINE};
 pub use agent_loop::{
@@ -88,4 +89,9 @@ pub use task_list::{
 pub use tool::{
     ApprovalHandler, CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolRegistry,
     ToolResult, ToolSchema,
+};
+pub use workspace::{
+    CommandAccess, CommandOutcome, CommandRequest, CommandRule, MaskStyle, NetworkAccess,
+    NetworkIsolation, PathGuard, SandboxMode, Workspace, WorkspaceConfig, WorkspaceError,
+    WorkspaceErrorKind,
 };

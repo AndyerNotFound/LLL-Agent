@@ -1,3 +1,4 @@
+use lll_agent_loop::workspace::WorkspaceConfig;
 use lll_agent_loop::{CompactionConfig, NetworkConfig};
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -21,6 +22,10 @@ pub(super) struct Settings {
     /// Per-model compaction thresholds. Empty leaves automatic compaction off, which is
     /// what a single-endpoint configuration has always done.
     pub(super) compaction: CompactionConfig,
+    /// Workspace jail for the file and command tools. A document without the block
+    /// keeps the defaults, and `--workspace` / `--no-workspace` still win.
+    #[serde(default)]
+    pub(super) workspace: WorkspaceConfig,
 }
 
 impl Default for Settings {
@@ -33,6 +38,7 @@ impl Default for Settings {
             stream_response: true,
             self_optimization: false,
             compaction: CompactionConfig::default(),
+            workspace: WorkspaceConfig::default(),
             network: NetworkConfig {
                 strict_security: true,
                 ..NetworkConfig::default()
@@ -89,6 +95,10 @@ impl Settings {
             .network
             .validate()
             .map_err(|error| error.to_string())?;
+        settings
+            .workspace
+            .validate()
+            .map_err(|_| "invalid workspace configuration".to_string())?;
         Ok(settings)
     }
 

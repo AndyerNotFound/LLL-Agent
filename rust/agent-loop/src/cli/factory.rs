@@ -9,6 +9,7 @@ use lll_agent_loop::tools::{
     CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
     UpdateTaskListTool, WaitTaskTool,
 };
+use lll_agent_loop::workspace::{CommandRule, Workspace, WorkspaceConfig};
 use lll_agent_loop::{task_list, AgentConfig, ToolRegistry};
 use std::path::Path;
 use std::sync::Arc;
@@ -58,6 +59,49 @@ fn load_mcp(source: &AgentSource) -> Result<Option<McpConfig>, String> {
     Ok(Some(config))
 }
 
+/// Assemble the workspace for this run.
+///
+/// `--no-workspace` leaves the five workspace tools unregistered, which is the only
+/// way to get the pre-existing tool list back. Otherwise `--workspace` names the
+/// root, and without it the document's own `workspace.root` is used, falling back
+/// to the working directory. Strict security mode is folded in, so a strict run is
+/// always masked and offline even when the document relaxed those two fields.
+///
+/// `--deny-command` and `--allow-network` are appended to the document's rules, so
+/// a flag can only tighten or extend what the file already declared.
+fn open_workspace(
+    source: &AgentSource,
+    strict: bool,
+    base: WorkspaceConfig,
+) -> Result<Option<Arc<Workspace>>, String> {
+    let root = match &source.workspace {
+        Some(None) => return Ok(None),
+        Some(Some(path)) => path.clone(),
+        None => match base.root.clone() {
+            Some(root) => root,
+            None => std::env::current_dir()
+                .map_err(|_| "could not resolve the working directory")?,
+        },
+    };
+    let mut deny = base.deny.clone();
+    deny.extend(source.deny_commands.iter().map(|text| CommandRule::Contains {
+        text: text.clone(),
+        reason: Some("blocked by --deny-command".into()),
+    }));
+    let mut allow_network = base.allow_network_programs.clone();
+    allow_network.extend(source.allow_network.iter().cloned());
+    let config = WorkspaceConfig {
+        root: Some(root),
+        strict: base.strict || strict,
+        allow_network_programs: allow_network,
+        deny,
+        ..base
+    };
+    let workspace =
+        Workspace::open(config, strict).map_err(|_| "could not open the workspace root")?;
+    Ok(Some(workspace))
+}
+
 /// Assemble the root agent used by a one-shot run and by the daemon.
 ///
 /// An absent MCP document is the empty configuration, so both endpoint paths attach MCP
@@ -81,12 +125,13 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         let (providers, _document) = store::load_config(path)
             .map_err(|_| "could not load a valid provider configuration")?;
         let max_prompt_bytes = providers.network.limits.max_request_bytes;
+        let workspace = open_workspace(source, providers.network.strict_security, WorkspaceConfig::default())?;
         let config = AgentConfig {
             subagent_model_selection: true,
             subagent_tool_approval: true,
             ..AgentConfig::default()
         };
-        let agent = GenericAgent::builder(config)
+        let mut builder = GenericAgent::builder(config)
             .providers(providers)
             .base_dir(path.parent().unwrap_or_else(|| Path::new(".")))
             .tools(tools)
@@ -94,7 +139,11 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
             .agent(ROOT)
             .mcp(mcp)
             .task_list_state_dir(state_dir)
-            .conversation(conversation.clone())
+            .conversation(conversation.clone());
+        if let Some(workspace) = workspace {
+            builder = builder.workspace(workspace);
+        }
+        let agent = builder
             .build()
             .map_err(|_| "could not initialize the provider agent")?;
         return Ok(ReadyAgent {
@@ -111,6 +160,11 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
     let settings =
         Settings::load(path).map_err(|_| "could not load a valid endpoint configuration")?;
     let max_prompt_bytes = settings.network.limits.max_request_bytes;
+    let workspace = open_workspace(
+        source,
+        settings.network.strict_security,
+        settings.workspace.clone(),
+    )?;
     let model = OpenAiCompatibleClient::new(
         &settings.base_url,
         settings.api_key()?,
@@ -129,14 +183,18 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         subagent_tool_approval: true,
         ..AgentConfig::default()
     };
-    let agent = GenericAgent::builder(config)
+    let mut builder = GenericAgent::builder(config)
         .model(Arc::new(model))
         .tools(tools)
         .session(SESSION)
         .agent(ROOT)
         .mcp(mcp)
         .task_list_state_dir(state_dir)
-        .conversation(conversation.clone())
+        .conversation(conversation.clone());
+    if let Some(workspace) = workspace {
+        builder = builder.workspace(workspace);
+    }
+    let agent = builder
         .build()
         .map_err(|_| "could not initialize the endpoint agent")?;
     Ok(ReadyAgent {
@@ -160,7 +218,72 @@ mod tests {
             buffered_request: false,
             state_dir: None,
             conversation: None,
+            workspace: Some(None),
+            allow_network: Vec::new(),
+            deny_commands: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_workspace_registers_the_five_tools_and_no_workspace_leaves_them_out() {
+        let root = std::env::temp_dir().join(format!(
+            "lll-agent-workspace-test-{}-{:016x}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        fs::create_dir_all(&root).expect("create root");
+        let mut source = source(None);
+        source.workspace = Some(Some(root.clone()));
+        let workspace = open_workspace(&source, true)
+            .expect("open")
+            .expect("a root opens a workspace");
+        let tools = cli_tools(false);
+        lll_agent_loop::tools::register_workspace(workspace, &tools);
+        let names = tools.names();
+        for name in [
+            "read_file",
+            "write_file",
+            "apply_patch",
+            "run_command",
+            "workspace_map",
+        ] {
+            assert!(names.iter().any(|tool| tool == name), "missing {name}");
+        }
+
+        source.workspace = Some(None);
+        assert!(open_workspace(&source, true, WorkspaceConfig::default())
+            .expect("open")
+            .is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deny_commands_become_contains_rules_without_echoing_them() {
+        let root = std::env::temp_dir().join(format!(
+            "lll-agent-workspace-deny-{}-{:016x}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        fs::create_dir_all(&root).expect("create root");
+        let mut source = source(None);
+        source.workspace = Some(Some(root.clone()));
+        source.deny_commands = vec!["rm -rf".into()];
+        let workspace = open_workspace(&source, false, WorkspaceConfig::default())
+            .expect("open")
+            .expect("root");
+        let error = workspace
+            .run(
+                &lll_agent_loop::workspace::CommandRequest {
+                    program: "sh".into(),
+                    args: vec!["-c".into(), "rm -rf /".into()],
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("--deny-command"), "{error}");
+        assert!(!error.to_string().contains("rm -rf /"), "{error}");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

@@ -11,8 +11,8 @@ use lll_agent_loop::subagent::{ControlRequest, DispatchRequest};
 use lll_agent_loop::task_list::TaskStatus;
 
 pub(super) const HELP: &str = "\
-Usage: lll-agent --config PATH [--buffered-request] [--state-dir PATH] [--conversation ID] [PROMPT]
-       lll-agent --providers PATH [--state-dir PATH] [--conversation ID] [PROMPT]
+Usage: lll-agent --config PATH [--buffered-request] [--state-dir PATH] [--conversation ID] [--workspace PATH|--no-workspace] [PROMPT]
+       lll-agent --providers PATH [--state-dir PATH] [--conversation ID] [--workspace PATH|--no-workspace] [PROMPT]
        lll-agent daemon --config PATH|--providers PATH [--socket PATH] [--state-dir PATH] [--conversation ID]
        lll-agent daemon status|shutdown [--socket PATH]
        lll-agent task list|add|status|remove|remind [OPTIONS]
@@ -27,6 +27,9 @@ The daemon stays in the foreground. Clients never start a daemon automatically.
 Both endpoint modes register calc, echo, dispatch_sub_agent, query_sub_agent,
 control_sub_agent, and update_task_list. --mcp-config additionally registers
 query_task and the configured MCP tools; without it query_task stays unregistered.
+Every run also opens a workspace and registers read_file, write_file,
+apply_patch, run_command and workspace_map. --workspace sets the root (default:
+the working directory) and --no-workspace leaves those five tools out.
 Missing prompts are read from piped stdin. Use -- before a positional prompt
 beginning with a hyphen.
 
@@ -40,6 +43,15 @@ Endpoint options:
                           $XDG_STATE_HOME/lll-agent, or ~/.local/state/lll-agent).
   --conversation ID       Resume a task-list conversation. One-shot runs use a
                           fresh id by default; the daemon root defaults to cli/main.
+
+Workspace options:
+  --workspace PATH        Root the file and command tools are confined to.
+  --no-workspace          Register no workspace tool at all.
+  --allow-network NAME    Let NAME reach the network in an offline workspace.
+                          Repeatable; applies to run_command only.
+  --deny-command TEXT     Refuse any command line containing TEXT. Repeatable.
+                          The workspace is masked and offline whenever strict
+                          security is on, and a path that leaves it is refused.
 
 Task options (daemon IPC is used when a daemon is reachable):
   task list [--conversation ID] [--json] [--local] [--socket PATH]
@@ -97,6 +109,13 @@ pub(super) struct AgentSource {
     /// Opaque task-list conversation slot for this root run. The caller fills a
     /// default (a fresh one-shot slot, or `cli/main` for the daemon).
     pub(super) conversation: Option<String>,
+    /// Workspace root. `None` means the process working directory; `Some(None)`
+    /// means the operator disabled the workspace tools with `--no-workspace`.
+    pub(super) workspace: Option<Option<PathBuf>>,
+    /// Programs allowed to reach the network in an otherwise offline workspace.
+    pub(super) allow_network: Vec<String>,
+    /// Programs refused by the tool safety module.
+    pub(super) deny_commands: Vec<String>,
 }
 
 pub(super) struct RunArgs {
@@ -218,6 +237,9 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     let mut buffered_request = false;
     let mut state_dir = None;
     let mut conversation = None;
+    let mut workspace = None;
+    let mut allow_network: Vec<String> = Vec::new();
+    let mut deny_commands: Vec<String> = Vec::new();
     let mut socket = None;
     let mut prompt = None;
     let mut positional_only = false;
@@ -260,6 +282,24 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
                     conversation = Some(conversation_value(&mut args)?);
                     continue;
                 }
+                Some("--workspace") => {
+                    unique(&mut seen, "workspace")?;
+                    workspace = Some(Some(path_value(&mut args)?));
+                    continue;
+                }
+                Some("--no-workspace") => {
+                    unique(&mut seen, "no-workspace")?;
+                    workspace = Some(None);
+                    continue;
+                }
+                Some("--allow-network") => {
+                    allow_network.push(text_value(&mut args)?);
+                    continue;
+                }
+                Some("--deny-command") => {
+                    deny_commands.push(text_value(&mut args)?);
+                    continue;
+                }
                 Some("--socket") if daemon => {
                     unique(&mut seen, "socket")?;
                     socket = Some(path_value(&mut args)?);
@@ -292,6 +332,9 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
         buffered_request,
         state_dir,
         conversation,
+        workspace,
+        allow_network,
+        deny_commands,
     };
     if daemon {
         Ok(Command::Daemon(DaemonArgs { source, socket }))

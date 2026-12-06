@@ -65,6 +65,7 @@ pub struct GenericAgentBuilder {
     task_lists: Option<TaskListStore>,
     task_list_state_dir: Option<PathBuf>,
     conversation_id: Option<String>,
+    workspace: Option<Arc<crate::workspace::Workspace>>,
 }
 
 impl GenericAgent {
@@ -84,6 +85,7 @@ impl GenericAgent {
             task_lists: None,
             task_list_state_dir: None,
             conversation_id: None,
+            workspace: None,
         }
     }
 
@@ -224,6 +226,32 @@ impl GenericAgentBuilder {
         self
     }
 
+    /// Install an already opened workspace. Its five tools are registered on top of
+    /// whatever the caller supplied, and every sub-agent inherits them because a
+    /// child's allowlist is a subset of the parent's registered tools.
+    ///
+    /// Prefer [`Self::workspace_config`] when the host has not decided whether the
+    /// workspace is confined; that method also folds in the live strict mode.
+    pub fn workspace(mut self, workspace: Arc<crate::workspace::Workspace>) -> Self {
+        self.workspace = Some(workspace);
+        self
+    }
+
+    /// Open the configured workspace during [`Self::build`].
+    ///
+    /// `strict` is the host's live strict security mode. A root that is set always
+    /// opens; a missing root leaves the tool list untouched, which is what every
+    /// pre-existing embedding expects.
+    pub fn workspace_config(
+        mut self,
+        config: crate::workspace::WorkspaceConfig,
+        strict: bool,
+    ) -> Self {
+        self.config.workspace = config;
+        self.config.workspace.strict |= strict;
+        self
+    }
+
     pub fn build(mut self) -> Result<GenericAgent, String> {
         if self.session_id.trim().is_empty() {
             return Err("session id must be nonempty".into());
@@ -262,6 +290,23 @@ impl GenericAgentBuilder {
         };
         if !self.mcp.servers.is_empty() {
             self.mcp.prepare_network(&mut self.config.network)?;
+        }
+        // The workspace opens before the runtime exists, so a bad root or a malformed
+        // rule fails assembly instead of the first tool call. A host that installed an
+        // already opened workspace keeps it.
+        let workspace = match self.workspace.take() {
+            Some(workspace) => Some(workspace),
+            None if self.config.workspace.root.is_some() => Some(
+                crate::workspace::Workspace::open(
+                    self.config.workspace.clone(),
+                    self.config.workspace.strict,
+                )
+                .map_err(|error| error.to_string())?,
+            ),
+            None => None,
+        };
+        if let Some(workspace) = &workspace {
+            crate::tools::register_workspace(workspace.clone(), &self.tools);
         }
         let task_lists = match (self.task_lists.take(), self.task_list_state_dir.take()) {
             (Some(store), None) => store,

@@ -50,6 +50,10 @@ pub struct AgentConfig {
     pub subagent_timeout_millis: u64,
     pub model: String,
     pub retry_backoff_millis: u64,
+    /// Workspace confinement for the file and command tools. The default is
+    /// unconfined: no root, so no workspace tool is registered and no network
+    /// policy is imposed. A host that names a root gets the jail.
+    pub workspace: crate::workspace::WorkspaceConfig,
 }
 
 impl Default for AgentConfig {
@@ -79,6 +83,7 @@ impl Default for AgentConfig {
             subagent_timeout_millis: 300_000,
             model: "demo-model".into(),
             retry_backoff_millis: 200,
+            workspace: crate::workspace::WorkspaceConfig::unconfined(),
         }
     }
 }
