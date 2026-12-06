@@ -1,19 +1,15 @@
-mod turn;
-
-pub use self::turn::RunStreamEvent;
-
 use crate::config::AgentConfig;
-use crate::feedback::Feedback;
+use crate::context_compactor::ContextCompactor;
 use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
-use crate::model::{Message, ModelClient, Role, Usage};
-use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
-use crate::optimization::{GoalReport, GoalState, Optimizer};
+use crate::model::{Message, ModelClient, ModelFailure, ModelFailureKind, Role, Usage};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
-use std::collections::{HashMap, VecDeque};
+use crate::tool_loop::ToolLoop;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 /// Outcome of admitting a background task.
@@ -62,13 +58,10 @@ pub struct AgentRuntime {
 
 struct RuntimeInner {
     config: AgentConfig,
-    network: OnceLock<Result<NetworkClient, NetworkError>>,
-    security: StrictSecurityMode,
     model: Arc<dyn ModelClient>,
     tools: ToolRegistry,
     tasks: TaskStore,
     inbox: Inbox,
-    feedback: Feedback,
     approval: Arc<dyn ApprovalHandler>,
     child_seq: AtomicU64,
     active_background: Arc<AtomicUsize>,
@@ -102,17 +95,13 @@ impl AgentRuntime {
     ) -> Self {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
-        let feedback = Feedback::with_priority(inbox.priority.clone());
         Self {
             inner: Arc::new(RuntimeInner {
-                security: StrictSecurityMode::new(config.network.strict_security),
-                network: OnceLock::new(),
                 config,
                 model,
                 tools,
                 tasks,
                 inbox,
-                feedback,
                 approval,
                 child_seq: AtomicU64::new(1),
                 active_background: Arc::new(AtomicUsize::new(0)),
@@ -134,32 +123,8 @@ impl AgentRuntime {
         &self.inner.tasks
     }
 
-    /// Lazily initialized once; malformed transport settings fail closed.
-    pub fn network(&self) -> Result<&NetworkClient, NetworkError> {
-        self.inner
-            .network
-            .get_or_init(|| {
-                NetworkClient::with_security_mode(
-                    self.inner.config.network.clone(),
-                    self.inner.security.clone(),
-                )
-            })
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    /// Host security-module hook, shared by all model/tool network adapters.
-    pub fn security_mode(&self) -> StrictSecurityMode {
-        self.inner.security.clone()
-    }
-
     pub fn inbox(&self) -> &Inbox {
         &self.inner.inbox
-    }
-
-    /// Shared virtual clock and host-controlled observations for this runtime's loops.
-    pub fn feedback(&self) -> &Feedback {
-        &self.inner.feedback
     }
 
     pub fn tools(&self) -> &ToolRegistry {
@@ -672,13 +637,7 @@ pub struct AgentLoop {
     depth: usize,
     foreground: bool,
     messages: Vec<Message>,
-    pending: VecDeque<Message>,
-    deferred_input: bool,
-    has_system_prompt: bool,
-    observed_tokens: usize,
-    turn_id: u64,
     cancellation: CancellationToken,
-    optimizer: Option<Optimizer>,
 }
 
 impl AgentLoop {
@@ -707,7 +666,6 @@ impl AgentLoop {
         foreground: bool,
         cancellation: CancellationToken,
     ) -> Self {
-        let optimizer = runtime.config().self_optimization.then(Optimizer::default);
         Self {
             runtime,
             session_id,
@@ -715,39 +673,13 @@ impl AgentLoop {
             depth,
             foreground,
             messages: Vec::new(),
-            pending: VecDeque::new(),
-            deferred_input: false,
-            has_system_prompt: false,
-            observed_tokens: 0,
-            turn_id: 0,
             cancellation,
-            optimizer,
         }
     }
 
     pub fn set_system_prompt(&mut self, prompt: impl Into<String>) {
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
-        self.has_system_prompt = true;
-        if let Some(optimizer) = &mut self.optimizer {
-            optimizer.mark_history_gap();
-        }
-    }
-
-    /// Track one goal across runs and context compactions. The read-only host probe runs
-    /// on the agent thread outside inbox locks. Returns false if optimization is disabled.
-    pub fn track_goal(&mut self, probe: impl Fn() -> GoalState + Send + Sync + 'static) -> bool {
-        if let Some(optimizer) = &mut self.optimizer {
-            optimizer.track_goal(self.runtime.config().max_world_states, probe);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// The first verified achievement of the current goal, if any.
-    pub fn goal_report(&self) -> Option<&GoalReport> {
-        self.optimizer.as_ref().and_then(Optimizer::report)
     }
 
     pub fn messages(&self) -> &[Message] {
@@ -773,18 +705,241 @@ impl AgentLoop {
     pub fn is_aborted(&self) -> bool {
         self.cancellation.is_cancelled()
     }
+
+    pub fn run(&mut self, user_input: Option<&str>) -> RunResult {
+        if let Some(input) = user_input.filter(|text| !text.is_empty()) {
+            self.messages.push(Message::user(input));
+        }
+        let mut total_usage = Usage::default();
+        let mut retries_total = 0;
+        let mut last_text = String::new();
+        for step in 1..=self.runtime.inner.config.max_steps {
+            if self.is_aborted() {
+                return self.result(
+                    RunStatus::Aborted,
+                    String::new(),
+                    Some("aborted".into()),
+                    step - 1,
+                    retries_total,
+                    total_usage,
+                );
+            }
+            self.collect_task_traffic();
+            let reply = match self.call_model(&mut retries_total) {
+                Ok(reply) => reply,
+                Err(_) if self.is_aborted() => {
+                    let reason = if self.cancellation.is_timed_out() {
+                        "timed out"
+                    } else {
+                        "aborted"
+                    };
+                    return self.result(
+                        RunStatus::Aborted,
+                        String::new(),
+                        Some(reason.into()),
+                        step - 1,
+                        retries_total,
+                        total_usage,
+                    );
+                }
+                Err(error) => {
+                    return self.result(
+                        RunStatus::Error,
+                        String::new(),
+                        Some(error.detail),
+                        step,
+                        retries_total,
+                        total_usage,
+                    );
+                }
+            };
+            if self.is_aborted() {
+                let reason = if self.cancellation.is_timed_out() {
+                    "timed out"
+                } else {
+                    "aborted"
+                };
+                return self.result(
+                    RunStatus::Aborted,
+                    String::new(),
+                    Some(reason.into()),
+                    step - 1,
+                    retries_total,
+                    total_usage,
+                );
+            }
+            total_usage = total_usage.plus(reply.usage);
+            let assistant = reply.message;
+            last_text = assistant.content.clone().unwrap_or_default();
+            let calls = assistant.tool_calls.clone();
+            self.messages.push(assistant);
+            if calls.is_empty() {
+                return self.result(
+                    RunStatus::Completed,
+                    last_text,
+                    None,
+                    step,
+                    retries_total,
+                    total_usage,
+                );
+            }
+            let context = ToolContext {
+                session_id: self.session_id.clone(),
+                agent_id: self.agent_id.clone(),
+                depth: self.depth,
+                foreground: self.foreground,
+                config: self.runtime.inner.config.clone(),
+                tasks: self.runtime.inner.tasks.clone(),
+                inbox: self.runtime.inner.inbox.clone(),
+                runtime: self.runtime.clone(),
+                cancellation: self.cancellation.child(),
+            };
+            let results = ToolLoop::execute_batch(&context, &calls);
+            for result in results {
+                let content = result.render();
+                self.messages
+                    .push(Message::tool(result.call_id, result.name, content));
+            }
+            let has_active_foreground =
+                self.runtime.active_background_count() > 0 && self.foreground;
+            if ContextCompactor::estimate_tokens(&self.messages)
+                > self.runtime.inner.config.context_token_limit
+                && !has_active_foreground
+            {
+                self.messages =
+                    ContextCompactor::compact(&self.messages, &self.runtime.inner.config);
+            }
+        }
+        self.result(
+            RunStatus::MaxSteps,
+            last_text,
+            None,
+            self.runtime.inner.config.max_steps,
+            retries_total,
+            total_usage,
+        )
+    }
+
+    /// Pull everything the inbox holds for this agent at a step boundary.
+    ///
+    /// Linear progress arrives as an ordered status feed and is injected ahead of
+    /// ordinary messages, so the model sees movement before it sees completion.
+    fn collect_task_traffic(&mut self) {
+        for update in self
+            .runtime
+            .inner
+            .inbox
+            .drain_status_for(&self.session_id, &self.agent_id)
+        {
+            self.messages
+                .push(Message::system(render_status_update(&update)));
+        }
+        for item in self
+            .runtime
+            .inner
+            .inbox
+            .drain_messages_for(&self.session_id, &self.agent_id)
+        {
+            self.messages.push(Message::system(item.content));
+        }
+    }
+
+    fn call_model(
+        &mut self,
+        retries_total: &mut usize,
+    ) -> Result<crate::model::Reply, ModelFailure> {
+        let schemas = self.runtime.inner.tools.wire_schemas();
+        let mut attempts = 0;
+        let mut compacted_overflow = false;
+        loop {
+            if self.is_aborted() {
+                return Err(ModelFailure::new(ModelFailureKind::Transient, "aborted"));
+            }
+            match self.runtime.inner.model.complete(
+                &self.messages,
+                &schemas,
+                &self.runtime.inner.config,
+            ) {
+                Ok(reply) => return Ok(reply),
+                Err(error)
+                    if error.kind == ModelFailureKind::ContextOverflow && !compacted_overflow =>
+                {
+                    compacted_overflow = true;
+                    self.messages =
+                        ContextCompactor::compact(&self.messages, &self.runtime.inner.config);
+                }
+                Err(error)
+                    if error.kind != ModelFailureKind::Fatal
+                        && attempts < self.runtime.inner.config.max_retries =>
+                {
+                    attempts += 1;
+                    *retries_total += 1;
+                    let delay = self
+                        .runtime
+                        .inner
+                        .config
+                        .retry_backoff_millis
+                        .saturating_mul(1_u64 << attempts.min(4));
+                    thread::sleep(Duration::from_millis(delay));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn result(
+        &self,
+        status: RunStatus,
+        output: String,
+        error: Option<String>,
+        steps: usize,
+        retries: usize,
+        usage: Usage,
+    ) -> RunResult {
+        RunResult {
+            status,
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+            output,
+            error,
+            steps,
+            retries,
+            usage,
+            messages: self.messages.clone(),
+        }
+    }
+}
+
+/// Render an in-flight linear update as a system message.
+///
+/// It is explicitly labelled as progress so the model cannot mistake it for a finished
+/// task result.
+fn render_status_update(update: &TaskStatusUpdate) -> String {
+    let mut text = format!(
+        "[background task progress] uid={} agent={} status={} revision={}",
+        update.uid,
+        update.agent_id,
+        update.state.as_str(),
+        update.revision
+    );
+    if let Some(note) = update.note.as_deref() {
+        text.push_str(&format!("\nprogress: {note}"));
+    }
+    if let Some(error) = update.error.as_deref() {
+        text.push_str(&format!("\nerror: {error}"));
+    } else if !update.result.is_empty() {
+        text.push_str(&format!("\nlatest: {}", update.result));
+    }
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feedback::{FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec};
-    use crate::model::{FunctionCall, ModelFailure, Reply, ToolCall};
+    use crate::model::Reply;
     use crate::tool::ToolRegistry;
     use serde_json::Value;
-    use std::collections::VecDeque;
     use std::sync::Mutex;
-    use std::thread;
 
     /// Captures the prompt it was given, then answers without tool calls.
     struct RecordingModel {
@@ -828,91 +983,6 @@ mod tests {
 
     fn runtime_with(model: Arc<RecordingModel>, config: AgentConfig) -> AgentRuntime {
         AgentRuntime::new(config, model, ToolRegistry::new())
-    }
-
-    struct SchemaRecordingModel {
-        schemas: Mutex<Vec<Vec<Value>>>,
-        replies: Mutex<VecDeque<Message>>,
-    }
-
-    impl SchemaRecordingModel {
-        fn new(replies: impl IntoIterator<Item = Message>) -> Self {
-            Self {
-                schemas: Mutex::new(Vec::new()),
-                replies: Mutex::new(replies.into_iter().collect()),
-            }
-        }
-
-        fn schemas(&self) -> Vec<Vec<Value>> {
-            self.schemas.lock().unwrap().clone()
-        }
-    }
-
-    impl ModelClient for SchemaRecordingModel {
-        fn complete(
-            &self,
-            _: &[Message],
-            schemas: &[Value],
-            _: &AgentConfig,
-        ) -> Result<Reply, ModelFailure> {
-            self.schemas.lock().unwrap().push(schemas.to_vec());
-            let message = self
-                .replies
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Message::assistant("done"));
-            Ok(Reply {
-                message,
-                usage: Usage::default(),
-            })
-        }
-    }
-
-    #[test]
-    fn interrupt_triggered_by_the_final_reply_runs_before_the_agent_goes_idle() {
-        let model = Arc::new(RecordingModel::new());
-        let runtime = runtime_with(model.clone(), AgentConfig::default());
-        runtime.feedback().register_rule("final-reply", |signal| {
-            let FeedbackSignal::ContextLength {
-                session_id,
-                agent_id,
-                ..
-            } = signal
-            else {
-                return Vec::new();
-            };
-            // "hi" and "ack" each contribute four estimated tokens.
-            if signal.crosses_context(8) {
-                vec![FeedbackAction::new(
-                    FeedbackSpec::new(
-                        session_id.clone(),
-                        agent_id.clone(),
-                        "final-reply",
-                        Value::Null,
-                    ),
-                    FeedbackDelivery::Interrupt,
-                )]
-            } else {
-                Vec::new()
-            }
-        });
-
-        let mut agent = runtime.new_loop("session", "parent", 0, true);
-        let result = agent.run(Some("hi"));
-        assert_eq!(result.status, RunStatus::Completed);
-        assert_eq!(result.steps, 2);
-        let prompt = model.last_prompt();
-        assert_eq!(prompt[1].content.as_deref(), Some("ack"));
-        assert!(prompt[2]
-            .content
-            .as_deref()
-            .unwrap()
-            .contains("final-reply"));
-        assert!(runtime
-            .inbox()
-            .pending_feedback_for("session", "parent")
-            .is_empty());
     }
 
     fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
@@ -1319,191 +1389,5 @@ mod tests {
         assert!(runtime
             .spawn_subagent(&context, "do it".into(), "helper".into())
             .is_err());
-    }
-
-    fn tool_call(id: &str, name: &str, arguments: Value) -> ToolCall {
-        ToolCall {
-            id: id.into(),
-            kind: "function".into(),
-            function: FunctionCall {
-                name: name.into(),
-                arguments: arguments.to_string(),
-            },
-        }
-    }
-
-    fn find_description<'a>(schemas: &'a [Value], tool_name: &str) -> &'a str {
-        schemas
-            .iter()
-            .find(|schema| schema["function"]["name"].as_str() == Some(tool_name))
-            .and_then(|schema| schema["function"]["description"].as_str())
-            .expect("schema description")
-    }
-
-    #[test]
-    fn optimization_schemas_keep_a_stable_prefix_until_history_is_compacted() {
-        let schemas_model = Arc::new(SchemaRecordingModel::new([
-            Message::assistant("first answer"),
-            Message::assistant("second answer"),
-        ]));
-        let config = AgentConfig {
-            self_optimization: true,
-            ..AgentConfig::default()
-        };
-        let tools = ToolRegistry::new();
-        tools.register(crate::tools::EchoTool);
-        let runtime = AgentRuntime::new(config, schemas_model.clone(), tools);
-        let mut agent = runtime.new_loop("session", "parent", 0, true);
-        agent.set_system_prompt("stable system prefix");
-
-        assert_eq!(
-            agent.run(Some("first request")).status,
-            RunStatus::Completed
-        );
-        assert_eq!(
-            agent.run(Some("second request")).status,
-            RunStatus::Completed
-        );
-        let schemas = schemas_model.schemas();
-        assert_eq!(schemas.len(), 2);
-        assert_eq!(schemas[0], schemas[1]);
-        assert!(find_description(&schemas[0], "echo").contains("Return the provided text"));
-        assert!(!find_description(&schemas[0], "echo").contains("Measured call cost"));
-        assert!(schemas[0]
-            .iter()
-            .any(|schema| schema["function"]["name"] == "review_tool_cost"));
-    }
-
-    #[test]
-    fn compaction_refreshes_tool_schema_only_after_discarding_history() {
-        let model = Arc::new(SchemaRecordingModel::new([
-            Message::assistant_calls(
-                None,
-                vec![tool_call(
-                    "call-1",
-                    "echo",
-                    serde_json::json!({"text":"done"}),
-                )],
-            ),
-            Message::assistant_calls(
-                None,
-                vec![tool_call(
-                    "review-1",
-                    "review_tool_cost",
-                    serde_json::json!({"call_id":"call-1", "estimated_cost":5}),
-                )],
-            ),
-            Message::assistant("finished"),
-        ]));
-        let config = AgentConfig {
-            self_optimization: true,
-            keep_recent_messages: 1,
-            context_token_limit: 25,
-            ..AgentConfig::default()
-        };
-        let tools = ToolRegistry::new();
-        tools.register(crate::tools::EchoTool);
-        let runtime = AgentRuntime::new(config, model.clone(), tools);
-        let mut agent = runtime.new_loop("session", "parent", 0, true);
-        agent.set_system_prompt("system");
-        agent.run(Some("x"));
-
-        let schemas = model.schemas();
-        assert_eq!(schemas.len(), 3);
-        assert_eq!(schemas[0], schemas[1]);
-        assert!(!find_description(&schemas[0], "echo").contains("Measured call cost"));
-        assert!(!find_description(&schemas[1], "echo").contains("Measured call cost"));
-        assert!(find_description(&schemas[2], "echo").contains("Measured call cost 100"));
-        assert!(find_description(&schemas[2], "echo").contains("Model estimate 5/8"));
-        assert_ne!(schemas[1], schemas[2]);
-
-        let memory_at = agent
-            .messages()
-            .iter()
-            .position(crate::optimization::is_memory)
-            .expect("automatic compaction must persist optimization memory");
-        assert!(memory_at > 0);
-        assert_eq!(agent.messages()[memory_at - 1].role, Role::System);
-    }
-
-    #[test]
-    fn goal_tracking_records_shortcuts_and_omitted_calls() {
-        use crate::optimization::{Checkpoint, GoalState};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let model = Arc::new(SchemaRecordingModel::new([
-            Message::assistant_calls(
-                None,
-                vec![tool_call(
-                    "call-1",
-                    "echo",
-                    serde_json::json!({"text":"one"}),
-                )],
-            ),
-            Message::assistant_calls(
-                None,
-                vec![tool_call(
-                    "call-2",
-                    "echo",
-                    serde_json::json!({"text":"two"}),
-                )],
-            ),
-            Message::assistant_calls(
-                None,
-                vec![tool_call(
-                    "call-3",
-                    "echo",
-                    serde_json::json!({"text":"three"}),
-                )],
-            ),
-            Message::assistant("goal reached"),
-        ]));
-        let config = AgentConfig {
-            self_optimization: true,
-            max_steps: 4,
-            ..AgentConfig::default()
-        };
-        let tools = ToolRegistry::new();
-        tools.register(crate::tools::EchoTool);
-        let runtime = AgentRuntime::new(config, model, tools);
-        let mut agent = runtime.new_loop("session", "parent", 0, true);
-        let states = Arc::new(AtomicUsize::new(0));
-        let probe_states = states.clone();
-        assert!(agent.track_goal(move || {
-            let index = probe_states.fetch_add(1, Ordering::SeqCst);
-            match index {
-                0 => GoalState::Pending(Some(Checkpoint {
-                    environment_revision: 1,
-                    state: [1; 32],
-                })),
-                1 => GoalState::Pending(Some(Checkpoint {
-                    environment_revision: 1,
-                    state: [2; 32],
-                })),
-                2 => GoalState::Pending(Some(Checkpoint {
-                    environment_revision: 1,
-                    state: [2; 32],
-                })),
-                3 => GoalState::Pending(Some(Checkpoint {
-                    environment_revision: 1,
-                    state: [1; 32],
-                })),
-                4 => GoalState::Pending(Some(Checkpoint {
-                    environment_revision: 1,
-                    state: [1; 32],
-                })),
-                _ => GoalState::Reached,
-            }
-        }));
-
-        assert_eq!(agent.run(Some("goal")).status, RunStatus::Completed);
-        let report = agent.goal_report().expect("goal was verified");
-        assert_eq!(report.executed_calls, 3);
-        assert_eq!(report.shortest_observed_calls, Some(1));
-        assert_eq!(
-            report.omitted_call_ids,
-            vec!["call-1".to_owned(), "call-2".to_owned()]
-        );
-        assert!(report.reached_after_tool_batch);
     }
 }

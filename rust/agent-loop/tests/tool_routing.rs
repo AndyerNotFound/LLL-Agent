@@ -312,55 +312,25 @@ fn background_subagent_is_a_poll_task() {
         wait_until(|| runtime.tasks().get(&uid).is_some_and(|task| task.is_done())),
         "sub-agent must finish"
     );
-
-    // Delivery can land in one of two places depending on timing: still queued, or already
-    // collected by a later parent step. Either way it must happen exactly once.
-    let completion_in_prompt = |messages: &[lll_agent_loop::Message]| {
-        messages
-            .iter()
-            .filter(|message| {
-                message
-                    .content
-                    .as_deref()
-                    .unwrap_or_default()
-                    .contains("background task finished")
-            })
-            .count()
-    };
+    // The parent loop already returned, so the single completion message must still be
+    // waiting in the inbox, untouched.
     assert!(
-        wait_until(|| {
-            !runtime
-                .inbox()
-                .pending_messages_for("session", "parent")
-                .is_empty()
-                || completion_in_prompt(&result.messages) > 0
-        }),
-        "the sub-agent result must be delivered"
+        wait_until(|| runtime.inbox().pending_message_count() > 0),
+        "the sub-agent result must be queued"
     );
-
-    let queued = runtime.inbox().pending_messages_for("session", "parent");
-    let consumed = completion_in_prompt(&result.messages);
     assert_eq!(
-        queued.len() + consumed,
+        runtime.inbox().pending_message_count(),
         1,
-        "a sub-agent completion must be delivered exactly once"
+        "a sub-agent completion must be queued exactly once"
     );
-    let delivered_text = queued
-        .first()
-        .map(|message| message.content.clone())
-        .unwrap_or_else(|| {
-            result
-                .messages
-                .iter()
-                .filter_map(|message| message.content.clone())
-                .find(|text| text.contains("background task finished"))
-                .unwrap_or_default()
-        });
-    assert!(delivered_text.contains("child answer"));
-    assert!(delivered_text.contains(&uid));
-
-    runtime.inbox().drain_messages_for("session", "parent");
-    assert_eq!(runtime.inbox().pending_message_count(), 0);
+    let messages = runtime.inbox().drain_messages_for("session", "parent");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].content.contains("child answer"));
+    assert!(messages[0].content.contains(&uid));
+    assert!(runtime
+        .inbox()
+        .drain_messages_for("session", "parent")
+        .is_empty());
 }
 
 #[test]

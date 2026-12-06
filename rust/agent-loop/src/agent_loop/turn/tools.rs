@@ -1,10 +1,25 @@
 use super::AgentLoop;
 use crate::harness::Harness;
 use crate::model::ToolCall;
-use crate::tool::ToolContext;
+use crate::tool::{ToolContext, ToolResult};
 use crate::tool_loop::ToolLoop;
 
 impl AgentLoop {
+    fn publish_tool_takes(&self, results: &[ToolResult]) {
+        if !self.foreground {
+            return;
+        }
+        for result in results {
+            self.runtime.inbox().publish_tool_result(
+                &self.session_id,
+                &self.agent_id,
+                self.turn_id,
+                &result.name,
+                &result.call_id,
+                result.render(),
+            );
+        }
+    }
     pub(super) fn world_is_observable(&self) -> bool {
         !self.is_aborted()
             && self.runtime.active_background_count() == 0
@@ -34,9 +49,11 @@ impl AgentLoop {
                             ToolLoop::skipped(call, reason)
                         }
                     };
+                    self.publish_tool_takes(std::slice::from_ref(&result));
                     self.messages.extend(Harness::tool_messages(&[result]));
                 } else {
                     let results = optimizer.reject_mixed_review(calls);
+                    self.publish_tool_takes(&results);
                     self.messages.extend(Harness::tool_messages(&results));
                 }
             }
@@ -48,18 +65,7 @@ impl AgentLoop {
             .iter()
             .map(|outcome| outcome.result.clone())
             .collect();
-        if self.foreground {
-            for result in &results {
-                self.runtime.inbox().publish_tool_result(
-                    &self.session_id,
-                    &self.agent_id,
-                    self.turn_id,
-                    &result.name,
-                    &result.call_id,
-                    result.render(),
-                );
-            }
-        }
+        self.publish_tool_takes(&results);
         self.messages.extend(Harness::tool_messages(&results));
         if self.optimizer.is_some() {
             let observable = self.world_is_observable();

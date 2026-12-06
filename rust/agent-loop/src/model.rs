@@ -21,15 +21,6 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Opaque, provider-owned replay data for this turn, namespaced by protocol
-    /// id (see [`crate::providers::protocol::Protocol::metadata_namespace`]).
-    ///
-    /// Provider codecs read only their own namespace and build request bodies
-    /// field by field; this value is never forwarded verbatim to a provider.
-    /// Codecs that cannot replay a namespace marked `{"required": true}` for the
-    /// target protocol return a redacted error instead of dropping it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_metadata: Option<Value>,
 }
 
 impl Message {
@@ -49,7 +40,6 @@ impl Message {
             tool_calls,
             tool_call_id: None,
             name: None,
-            provider_metadata: None,
         }
     }
     pub fn tool(
@@ -63,7 +53,6 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
             name: Some(name.into()),
-            provider_metadata: None,
         }
     }
     fn plain(role: Role, content: impl Into<String>) -> Self {
@@ -73,21 +62,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
-            provider_metadata: None,
         }
-    }
-    /// Attach opaque provider replay data; see [`Message::provider_metadata`].
-    pub fn with_provider_metadata(mut self, metadata: Value) -> Self {
-        self.provider_metadata = Some(metadata);
-        self
-    }
-    /// Provider replay data for one protocol namespace, if present.
-    pub fn metadata_for(&self, namespace: &str) -> Option<&Value> {
-        self.provider_metadata.as_ref()?.get(namespace)
-    }
-    /// Text view of the message content (`""` when absent).
-    pub fn text(&self) -> &str {
-        self.content.as_deref().unwrap_or("")
     }
 }
 
@@ -120,7 +95,7 @@ impl ToolCall {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Usage {
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
@@ -138,28 +113,6 @@ impl Usage {
                 .saturating_add(other.completion_tokens),
         }
     }
-}
-
-/// One increment of a streaming model reply.
-///
-/// Native provider adapters emit these as bytes arrive. The terminal [`Reply`]
-/// remains authoritative: a sink that renders events must never execute tools
-/// from [`ModelEvent::ToolCallDelta`] alone, because deltas may be truncated,
-/// superseded, or belong to a refusal that produces no tool call at all.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ModelEvent {
-    /// Append this text to the assistant content.
-    TextDelta(String),
-    /// One fragment of a tool call. `index` is the provider's stable slot for the
-    /// call within this reply; `id` and `name` are present once known.
-    ToolCallDelta {
-        index: usize,
-        id: Option<String>,
-        name: Option<String>,
-        arguments: String,
-    },
-    /// Token accounting, emitted when the provider reports it.
-    Usage(Usage),
 }
 
 #[derive(Clone, Debug)]
@@ -180,8 +133,6 @@ pub enum ModelFailureKind {
 pub struct ModelFailure {
     pub kind: ModelFailureKind,
     pub detail: String,
-    /// Network-policy retries already spent by this logical call.
-    pub retries: usize,
 }
 
 impl ModelFailure {
@@ -189,83 +140,11 @@ impl ModelFailure {
         Self {
             kind,
             detail: detail.into(),
-            retries: 0,
         }
     }
-
-    pub fn with_retries(mut self, retries: usize) -> Self {
-        self.retries = retries;
-        self
-    }
-
-    /// The host's text sink failed (for example a closed stdout).
-    ///
-    /// Fatal and never retried: text may already have been painted, and the sink
-    /// error itself is not echoed because it can carry host-side path detail.
-    pub fn delta_sink() -> Self {
-        Self::new(ModelFailureKind::Fatal, "model text sink failed")
-    }
-}
-
-/// Host-owned network and cancellation state for one model operation.
-pub struct ModelContext<'a> {
-    /// None for offline/scripted adapters; network-managed adapters receive Some.
-    pub network: Option<&'a crate::network::NetworkClient>,
-    pub cancellation: &'a crate::tool::CancellationToken,
-}
-
-pub struct ModelCompletion {
-    pub reply: Reply,
-    pub retries: usize,
 }
 
 pub trait ModelClient: Send + Sync {
-    /// True for adapters which delegate retry/replay decisions to NetworkClient.
-    /// AgentLoop must not multiply their attempt budget with its legacy loop.
-    fn manages_network_retries(&self) -> bool {
-        false
-    }
-
-    fn complete_with_context(
-        &self,
-        messages: &[Message],
-        tools: &[Value],
-        config: &crate::config::AgentConfig,
-        _context: &ModelContext<'_>,
-    ) -> Result<ModelCompletion, ModelFailure> {
-        self.complete(messages, tools, config)
-            .map(|reply| ModelCompletion { reply, retries: 0 })
-    }
-
-    /// Streaming variant of [`ModelClient::complete_with_context`].
-    ///
-    /// `on_delta` receives model *text* while the turn is still open, so a host's
-    /// foreground loop can paint it before anything is committed. Deltas are
-    /// display only: the assistant message and its tool calls become history
-    /// solely through the returned [`ModelCompletion`], so an interrupted or
-    /// malformed stream leaves no partial turn behind.
-    ///
-    /// Adapters that speak no streaming protocol need no change: this provided
-    /// method runs the buffered call and hands the whole text to the sink once,
-    /// after the reply has already been validated. That keeps every existing
-    /// [`ModelClient`] implementor source-compatible.
-    fn complete_with_deltas(
-        &self,
-        messages: &[Message],
-        tools: &[Value],
-        config: &crate::config::AgentConfig,
-        context: &ModelContext<'_>,
-        on_delta: &mut dyn FnMut(&str) -> std::io::Result<()>,
-    ) -> Result<ModelCompletion, ModelFailure> {
-        let completion = self.complete_with_context(messages, tools, config, context)?;
-        if let Some(text) = completion.reply.message.content.as_deref() {
-            if !text.is_empty() {
-                on_delta(text).map_err(|_| ModelFailure::delta_sink())?;
-            }
-        }
-        Ok(completion)
-    }
-
     fn complete(
         &self,
         messages: &[Message],
