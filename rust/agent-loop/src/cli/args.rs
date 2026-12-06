@@ -85,8 +85,13 @@ pub(super) struct ClientArgs {
 }
 
 pub(super) enum ClientOperation {
-    Dispatch { request: DispatchRequest, task: Option<String> },
-    Query { uid: Option<String> },
+    Dispatch {
+        request: DispatchRequest,
+        task: Option<String>,
+    },
+    Query {
+        uid: Option<String>,
+    },
     Control(ControlRequest),
     Status,
     Shutdown,
@@ -119,7 +124,10 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         }
         Some("daemon") => {
             args.next();
-            if matches!(args.peek().and_then(|arg| arg.to_str()), Some("status" | "shutdown")) {
+            if matches!(
+                args.peek().and_then(|arg| arg.to_str()),
+                Some("status" | "shutdown")
+            ) {
                 return subagent::parse_daemon_client(args);
             }
             return parse_source(args, true);
@@ -184,7 +192,11 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     if buffered_request && providers.is_some() {
         return Err("--buffered-request only applies to --config");
     }
-    let source = AgentSource { config, providers, buffered_request };
+    let source = AgentSource {
+        config,
+        providers,
+        buffered_request,
+    };
     if daemon {
         Ok(Command::Daemon(DaemonArgs { source, socket }))
     } else {
@@ -193,19 +205,27 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
 }
 
 fn unique(seen: &mut BTreeSet<&'static str>, key: &'static str) -> Result<(), &'static str> {
-    if seen.insert(key) { Ok(()) } else { Err("option may only be supplied once") }
+    if seen.insert(key) {
+        Ok(())
+    } else {
+        Err("option may only be supplied once")
+    }
 }
 
 fn value(args: &mut Arguments) -> Result<OsString, &'static str> {
     let value = args.next().ok_or("option requires a value")?;
     if value.is_empty() || value.to_string_lossy().starts_with("--") {
-        return Err("option requires a value; use a positional prompt after -- for leading hyphens");
+        return Err(
+            "option requires a value; use a positional prompt after -- for leading hyphens",
+        );
     }
     Ok(value)
 }
 
 fn text_value(args: &mut Arguments) -> Result<String, &'static str> {
-    value(args)?.into_string().map_err(|_| "option value must be UTF-8")
+    value(args)?
+        .into_string()
+        .map_err(|_| "option value must be UTF-8")
 }
 
 fn path_value(args: &mut Arguments) -> Result<PathBuf, &'static str> {

@@ -299,15 +299,18 @@ mod tests {
             DISPATCH_FIELDS,
         )
         .expect_err("background must be a boolean");
-        assert!(wrong_type.contains("field `background` must be a boolean"), "{wrong_type}");
+        assert!(
+            wrong_type.contains("field `background` must be a boolean"),
+            "{wrong_type}"
+        );
 
-        let missing = strict_request::<DispatchRequest>(
-            &call(json!({})),
-            DISPATCH_TOOL,
-            DISPATCH_FIELDS,
-        )
-        .expect_err("task is required");
-        assert!(missing.contains("missing required field `task`"), "{missing}");
+        let missing =
+            strict_request::<DispatchRequest>(&call(json!({})), DISPATCH_TOOL, DISPATCH_FIELDS)
+                .expect_err("task is required");
+        assert!(
+            missing.contains("missing required field `task`"),
+            "{missing}"
+        );
     }
 
     #[test]

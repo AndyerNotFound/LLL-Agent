@@ -197,7 +197,8 @@ Examples (the trailing LF is required):
 
 Success is `{"ok":true,"result":...}`; failure is
 `{"ok":false,"error":"generic diagnostic"}`. Dispatch returns a snapshot,
-query and control return arrays, status returns an object, and shutdown returns
+a UID query returns one object, an unscoped query and controls return arrays,
+status returns an object, and shutdown returns
 `{"state":"stopping"}` in `result`. Invalid query targets also return failure
 envelopes, never raw runtime/provider errors. The CLI prints the response JSON
 on stdout; operation failures also produce a generic nonzero-exit diagnostic
@@ -253,6 +254,6 @@ protected-tool approval authority and root resumption, retained-feedback retry
 suppression, unsafe/symlink/duplicate/stale endpoints, lock safety, exact cleanup,
 invalid/bounded frames, response overflow/redaction, no autostart, and shutdown
 cleanup. Integration fixtures use local HTTP only and kill/wait subprocesses on
-failure. **These sources were not compiled or executed in the residual CLI edit
-round**, per the explicit no-build/no-local-tests instruction. No dependency,
-manifest, version, README, or Git commit/push changes are part of that round.
+failure. Run the full Rust check, tests, Clippy, and formatting gates in CI;
+local compilation remains a host-authorization decision. No additional dependency
+or application-version change is required by this module.

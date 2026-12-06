@@ -285,11 +285,14 @@ impl ToolRegistry {
     /// Descendant allowlists can narrow permissions but cannot mutate the parent.
     pub(crate) fn restricted(&self, names: &[String]) -> Self {
         let tools = self.tools.read().expect("tool registry poisoned");
-        let selected = tools.iter()
+        let selected = tools
+            .iter()
             .filter(|(name, _)| names.contains(name))
             .map(|(name, tool)| (name.clone(), tool.clone()))
             .collect();
-        Self { tools: Arc::new(RwLock::new(selected)) }
+        Self {
+            tools: Arc::new(RwLock::new(selected)),
+        }
     }
 
     pub fn schemas(&self) -> Vec<ToolSchema> {

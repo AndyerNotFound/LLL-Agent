@@ -118,7 +118,10 @@ impl Tool for ControlSubAgentTool {
             context
                 .runtime
                 .control_subagents(&context.session_id, &context.agent_id, request)?;
-        Ok(ToolResult::ok(call, to_content_json(CONTROL_TOOL, &results)?))
+        Ok(ToolResult::ok(
+            call,
+            to_content_json(CONTROL_TOOL, &results)?,
+        ))
     }
 }
 
@@ -189,6 +192,9 @@ mod tests {
         let unknown = parse(json!({"action": "cancel", "hunter2": "x"}))
             .expect_err("unknown fields are rejected");
         assert!(unknown.contains("unknown field `hunter2`"), "{unknown}");
-        assert!(!unknown.contains("\"x\""), "values must not be echoed: {unknown}");
+        assert!(
+            !unknown.contains("\"x\""),
+            "values must not be echoed: {unknown}"
+        );
     }
 }

@@ -313,7 +313,11 @@ impl Inbox {
         self.publish_terminal_for_agent(snapshot, None)
     }
 
-    pub(crate) fn publish_terminal_for_agent(&self, snapshot: TaskSnapshot, agent_uid: Option<&str>) -> bool {
+    pub(crate) fn publish_terminal_for_agent(
+        &self,
+        snapshot: TaskSnapshot,
+        agent_uid: Option<&str>,
+    ) -> bool {
         if !snapshot.state.is_terminal() {
             return false;
         }
@@ -612,15 +616,17 @@ fn terminal_content(snapshot: &TaskSnapshot, agent_uid: Option<&str>) -> String 
     let header = if let Some(agent_uid) = agent_uid {
         format!("[background task finished] uid={agent_uid} task_uid={} parent_uid={} kind={} mode={} status={} label={}",
             snapshot.uid, snapshot.parent_agent_id, snapshot.kind.as_str(), snapshot.mode.as_str(), snapshot.state.as_str(), serde_json::json!(&snapshot.label))
-    } else { format!(
-        "[background task finished] uid={} agent={} kind={} mode={} status={} label={}",
-        snapshot.uid,
-        snapshot.parent_agent_id,
-        snapshot.kind.as_str(),
-        snapshot.mode.as_str(),
-        snapshot.state.as_str(),
-        serde_json::json!(&snapshot.label)
-    ) };
+    } else {
+        format!(
+            "[background task finished] uid={} agent={} kind={} mode={} status={} label={}",
+            snapshot.uid,
+            snapshot.parent_agent_id,
+            snapshot.kind.as_str(),
+            snapshot.mode.as_str(),
+            snapshot.state.as_str(),
+            serde_json::json!(&snapshot.label)
+        )
+    };
     match snapshot.error.as_deref() {
         Some(error) => format!("{header}\nerror: {error}"),
         None => format!("{header}\n{}", snapshot.result),

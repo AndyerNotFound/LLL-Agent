@@ -13,9 +13,17 @@ pub(super) const MAX_TASK_BYTES: usize = 256 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Request {
-    Dispatch { #[serde(with = "DispatchWire")] request: DispatchRequest },
-    Query { uid: Option<String> },
-    Control { #[serde(with = "ControlWire")] request: ControlRequest },
+    Dispatch {
+        #[serde(with = "DispatchWire")]
+        request: DispatchRequest,
+    },
+    Query {
+        uid: Option<String>,
+    },
+    Control {
+        #[serde(with = "ControlWire")]
+        request: ControlRequest,
+    },
     Status,
     Shutdown,
 }
@@ -34,7 +42,9 @@ struct DispatchWire {
     approver: Option<String>,
 }
 
-fn background_default() -> bool { true }
+fn background_default() -> bool {
+    true
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "ControlRequest", deny_unknown_fields)]
@@ -49,7 +59,9 @@ struct ControlWire {
     reason: Option<String>,
 }
 
-fn delivery_default() -> MessageDelivery { MessageDelivery::Inbox }
+fn delivery_default() -> MessageDelivery {
+    MessageDelivery::Inbox
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,30 +76,46 @@ pub(super) struct Response {
 impl Response {
     pub(super) fn success(value: impl Serialize) -> Self {
         match serde_json::to_value(value) {
-            Ok(result) => Self { ok: true, result: Some(result), error: None },
+            Ok(result) => Self {
+                ok: true,
+                result: Some(result),
+                error: None,
+            },
             Err(_) => Self::failure("could not encode the operation result"),
         }
     }
 
     pub(super) fn failure(message: &'static str) -> Self {
-        Self { ok: false, result: None, error: Some(message.into()) }
+        Self {
+            ok: false,
+            result: None,
+            error: Some(message.into()),
+        }
     }
 }
 
-pub(super) fn validate_dispatch(request: &DispatchRequest, max_bytes: usize) -> Result<(), &'static str> {
+pub(super) fn validate_dispatch(
+    request: &DispatchRequest,
+    max_bytes: usize,
+) -> Result<(), &'static str> {
     if request.task.trim().is_empty() || request.task.len() > max_bytes.min(MAX_TASK_BYTES) {
         return Err("task must be nonempty and within the request size limit");
     }
-    for value in [&request.name, &request.model, &request.approver].into_iter().flatten() {
+    for value in [&request.name, &request.model, &request.approver]
+        .into_iter()
+        .flatten()
+    {
         if value.trim().is_empty() || value.len() > 256 {
             return Err("dispatch identifiers must be nonempty and at most 256 bytes");
         }
     }
     if let Some(tools) = &request.allowed_tools {
         let mut names = std::collections::BTreeSet::new();
-        if tools.len() > 128 || tools.iter().any(|name| {
-            name.trim().is_empty() || name.len() > 128 || !names.insert(name)
-        }) {
+        if tools.len() > 128
+            || tools
+                .iter()
+                .any(|name| name.trim().is_empty() || name.len() > 128 || !names.insert(name))
+        {
             return Err("allowed tools must be a bounded list of unique names");
         }
     }
@@ -106,7 +134,9 @@ pub(super) fn validate_control(request: &ControlRequest) -> Result<(), &'static 
         }
     }
     match &request.action {
-        ControlAction::SendMessage if request.message.is_none() => return Err("send_message requires --message"),
+        ControlAction::SendMessage if request.message.is_none() => {
+            return Err("send_message requires --message")
+        }
         ControlAction::Approval if request.approval_id.is_none() || request.decision.is_none() => {
             return Err("approval requires --approval-id and --decision");
         }
@@ -128,7 +158,10 @@ pub(super) fn validate_control(request: &ControlRequest) -> Result<(), &'static 
 
 /// Encode without allowing a large snapshot to grow an unbounded output buffer.
 pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
-    struct Bounded { bytes: Vec<u8>, limit: usize }
+    struct Bounded {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
     impl Write for Bounded {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
@@ -137,10 +170,16 @@ pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>
             self.bytes.extend_from_slice(bytes);
             Ok(bytes.len())
         }
-        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
-    let mut output = Bounded { bytes: Vec::new(), limit: max_bytes };
-    serde_json::to_writer(&mut output, value).map_err(|_| "JSON frame exceeds the size limit or cannot be encoded")?;
+    let mut output = Bounded {
+        bytes: Vec::new(),
+        limit: max_bytes,
+    };
+    serde_json::to_writer(&mut output, value)
+        .map_err(|_| "JSON frame exceeds the size limit or cannot be encoded")?;
     output.bytes.push(b'\n');
     Ok(output.bytes)
 }
@@ -163,8 +202,11 @@ mod tests {
 
     #[test]
     fn omitted_background_is_true_and_frames_are_bounded() {
-        let request: Request = serde_json::from_str(r#"{"operation":"dispatch","request":{"task":"hello"}}"#).unwrap();
-        let Request::Dispatch { request } = request else { panic!("dispatch expected"); };
+        let request: Request =
+            serde_json::from_str(r#"{"operation":"dispatch","request":{"task":"hello"}}"#).unwrap();
+        let Request::Dispatch { request } = request else {
+            panic!("dispatch expected");
+        };
         assert!(request.background);
         assert!(encode(&"a very long reply", 4).is_err());
         assert_eq!(encode(&"ok", 4).unwrap(), b"\"ok\"\n");

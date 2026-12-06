@@ -74,7 +74,9 @@ fn run_agent(
     match result.status {
         RunStatus::Completed => Ok(()),
         RunStatus::MaxSteps => Err("agent reached its step limit".into()),
-        RunStatus::Aborted | RunStatus::Error => Err("agent did not finish; model diagnostics are withheld".into()),
+        RunStatus::Aborted | RunStatus::Error => {
+            Err("agent did not finish; model diagnostics are withheld".into())
+        }
     }
 }
 

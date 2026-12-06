@@ -202,8 +202,11 @@ impl AgentRuntime {
 
     pub(crate) fn task_worker_active(&self, uid: &str) -> bool {
         // Terminal task state alone does not prove an uncooperative worker exited.
-        self.inner.task_cancellations.lock()
-            .map(|tokens| tokens.contains_key(uid)).unwrap_or(true)
+        self.inner
+            .task_cancellations
+            .lock()
+            .map(|tokens| tokens.contains_key(uid))
+            .unwrap_or(true)
     }
 
     pub fn authorize(
@@ -212,7 +215,11 @@ impl AgentRuntime {
         tool_name: &str,
         arguments: serde_json::Value,
     ) -> bool {
-        if let Some(decision) = self.inner.subagents.authorize(self, context, tool_name, &arguments) {
+        if let Some(decision) = self
+            .inner
+            .subagents
+            .authorize(self, context, tool_name, &arguments)
+        {
             return decision;
         }
         self.inner.approval.approve(&crate::tool::ToolApproval {
@@ -448,15 +455,24 @@ impl AgentRuntime {
             }
             drop(permit);
             if let Some(runtime) = worker_runtime {
-                runtime.subagent_supervisor().worker_exited(&runtime, &worker_uid);
+                runtime
+                    .subagent_supervisor()
+                    .worker_exited(&runtime, &worker_uid);
             }
         };
         if kind == TaskKind::SubAgent {
-            if std::thread::Builder::new().name("lll-subagent".into()).spawn(worker).is_err() {
+            if std::thread::Builder::new()
+                .name("lll-subagent".into())
+                .spawn(worker)
+                .is_err()
+            {
                 if let Ok(mut tokens) = self.inner.task_cancellations.lock() {
                     tokens.remove(&uid);
                 }
-                let _ = self.inner.tasks.update(&uid, |task| task.fail("could not start sub-agent worker"));
+                let _ = self
+                    .inner
+                    .tasks
+                    .update(&uid, |task| task.fail("could not start sub-agent worker"));
                 handle.publish_current();
                 return Err("could not start sub-agent worker".into());
             }
@@ -525,11 +541,16 @@ impl AgentRuntime {
         prompt: String,
         name: String,
     ) -> Result<String, String> {
-        self.dispatch_subagent(context, crate::subagent::DispatchRequest {
-            task: prompt,
-            name: Some(name),
-            ..crate::subagent::DispatchRequest::default()
-        })?.task_uid.ok_or_else(|| "sub-agent task was not admitted".into())
+        self.dispatch_subagent(
+            context,
+            crate::subagent::DispatchRequest {
+                task: prompt,
+                name: Some(name),
+                ..crate::subagent::DispatchRequest::default()
+            },
+        )?
+        .task_uid
+        .ok_or_else(|| "sub-agent task was not admitted".into())
     }
 }
 
@@ -634,7 +655,8 @@ impl TaskHandle {
         let snapshot = TaskSnapshot::from(&record);
         if record.is_done() {
             if record.notify_parent {
-                self.inbox.publish_terminal_for_agent(snapshot, record.agent_uid.as_deref());
+                self.inbox
+                    .publish_terminal_for_agent(snapshot, record.agent_uid.as_deref());
             } else if record.mode == TaskMode::Poll {
                 self.inbox.publish_snapshot(snapshot);
             }
@@ -751,7 +773,11 @@ impl AgentLoop {
         cancellation: CancellationToken,
     ) -> Self {
         let preset = runtime.subagent_supervisor().register_root(
-            &runtime, &session_id, &agent_id, depth, &cancellation,
+            &runtime,
+            &session_id,
+            &agent_id,
+            depth,
+            &cancellation,
         );
         let optimizer = preset.config.self_optimization.then(Optimizer::default);
         Self {
@@ -774,7 +800,9 @@ impl AgentLoop {
 
     pub fn set_system_prompt(&mut self, prompt: impl Into<String>) {
         let prompt = prompt.into();
-        self.runtime.subagent_supervisor().set_prompt(&self.session_id, &self.agent_id, &prompt);
+        self.runtime
+            .subagent_supervisor()
+            .set_prompt(&self.session_id, &self.agent_id, &prompt);
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
         self.has_system_prompt = true;

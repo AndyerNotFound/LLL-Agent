@@ -12,9 +12,8 @@ mod manager;
 mod runtime;
 mod types;
 
-pub use types::{
-    ApprovalDecision, ApprovalRequest, ApprovalStatus, Approver, ControlAction,
-    ControlRequest, ControlResult, DispatchRequest, MessageDelivery, SubAgentSnapshot,
-    SubAgentStatus,
-};
 pub(crate) use manager::Supervisor;
+pub use types::{
+    ApprovalDecision, ApprovalRequest, ApprovalStatus, Approver, ControlAction, ControlRequest,
+    ControlResult, DispatchRequest, MessageDelivery, SubAgentSnapshot, SubAgentStatus,
+};

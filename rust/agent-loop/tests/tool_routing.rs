@@ -375,9 +375,10 @@ fn background_subagent_is_a_poll_task() {
     // The poll task record above is only the internal execution handle. The model keeps
     // the stable agent uid, and that is what the sub-agent protocol answers to.
     assert!(
-        wait_until(|| runtime.query_subagents("session", "parent", None).is_ok_and(
-            |snapshots| snapshots.len() == 1 && snapshots[0].status == SubAgentStatus::Completed
-        )),
+        wait_until(|| runtime
+            .query_subagents("session", "parent", None)
+            .is_ok_and(|snapshots| snapshots.len() == 1
+                && snapshots[0].status == SubAgentStatus::Completed)),
         "the dispatched sub-agent must become queryable and complete"
     );
     let mut snapshots = runtime

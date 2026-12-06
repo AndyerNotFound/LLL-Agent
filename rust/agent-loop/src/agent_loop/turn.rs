@@ -225,7 +225,9 @@ impl AgentLoop {
             }
             if runtime.is_managed_subagent(&self.session_id, &self.agent_id) {
                 runtime.subagent_supervisor().checkpoint(
-                    &self.session_id, &self.agent_id, self.checkpoint(),
+                    &self.session_id,
+                    &self.agent_id,
+                    self.checkpoint(),
                 );
             }
             if let Err(error) = self.observe_context() {
@@ -325,7 +327,9 @@ impl AgentLoop {
         let mut schemas = if let Some(optimizer) = &self.optimizer {
             optimizer.schemas().to_vec()
         } else {
-            runtime.agent_tools(&self.session_id, &self.agent_id).wire_schemas()
+            runtime
+                .agent_tools(&self.session_id, &self.agent_id)
+                .wire_schemas()
         };
         runtime.scope_subagent_schemas(&mut schemas, config);
         let network =

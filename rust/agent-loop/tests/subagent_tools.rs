@@ -258,7 +258,10 @@ fn query_and_control_schemas_pin_their_request_shapes() {
     let query_schema = QuerySubAgentTool.schema();
     assert_eq!(query_schema.name, "query_sub_agent");
     assert_eq!(query_schema.parameters["required"], json!([]));
-    assert_eq!(query_schema.parameters["additionalProperties"], json!(false));
+    assert_eq!(
+        query_schema.parameters["additionalProperties"],
+        json!(false)
+    );
     assert_eq!(
         query_schema.parameters["properties"]["uid"]["type"],
         json!("string")
@@ -322,10 +325,15 @@ fn old_prompt_and_foreground_arguments_are_rejected() {
         old_prompt.content
     );
 
-    let old_foreground = dispatch(&context, json!({"task": "say something", "foreground": false}));
+    let old_foreground = dispatch(
+        &context,
+        json!({"task": "say something", "foreground": false}),
+    );
     assert!(old_foreground.error);
     assert!(
-        old_foreground.content.contains("unknown field `foreground`"),
+        old_foreground
+            .content
+            .contains("unknown field `foreground`"),
         "{}",
         old_foreground.content
     );
@@ -438,7 +446,10 @@ fn foreground_dispatch_returns_the_finished_snapshot_inline() {
     let runtime = runtime(TestModel::answering());
     let (_parent, context) = root(&runtime, "parent");
 
-    let outcome = dispatch(&context, json!({"task": "say something", "background": false}));
+    let outcome = dispatch(
+        &context,
+        json!({"task": "say something", "background": false}),
+    );
     assert!(!outcome.error, "dispatch failed: {}", outcome.content);
     assert!(
         outcome.task_uid.is_none(),
@@ -506,11 +517,14 @@ fn a_completed_agent_resumes_under_the_same_uid_after_a_follow_up() {
     assert!(
         wait_until(|| {
             let listing = payload_ok(&query(&context, json!({})));
-            listing.as_ref().and_then(Value::as_array).is_some_and(|items| {
-                items.len() == 1
-                    && items[0]["uid"] == json!(uid)
-                    && items[0]["status"] == json!("Completed")
-            })
+            listing
+                .as_ref()
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.len() == 1
+                        && items[0]["uid"] == json!(uid)
+                        && items[0]["status"] == json!("Completed")
+                })
         }),
         "the resumed agent must settle back to Completed"
     );
@@ -746,9 +760,17 @@ fn reroll_allocates_a_new_uid_and_keeps_the_source_record() {
             .find(|item| item.get("uid").and_then(Value::as_str) == Some(wanted))
     };
     let source = find(&uid).expect("the source record is retained");
-    assert_eq!(source["status"], json!("Failure"), "the source keeps its history");
+    assert_eq!(
+        source["status"],
+        json!("Failure"),
+        "the source keeps its history"
+    );
     let fresh = find(&new_uid).expect("the rerolled agent is listed");
-    assert_eq!(fresh["reroll_of"], json!(uid), "the new agent records its lineage");
+    assert_eq!(
+        fresh["reroll_of"],
+        json!(uid),
+        "the new agent records its lineage"
+    );
     assert_ne!(fresh["status"], json!("Failure"));
     assert!(
         wait_until(|| {

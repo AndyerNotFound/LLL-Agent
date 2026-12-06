@@ -35,7 +35,9 @@ pub(super) fn parse(mut args: Arguments) -> Result<Command, &'static str> {
                 }
                 Some("--task") if operation == "dispatch" => {
                     unique(&mut seen, "task")?;
-                    if task.is_some() { return Err("provide only one task or prompt"); }
+                    if task.is_some() {
+                        return Err("provide only one task or prompt");
+                    }
                     task = Some(text_value(&mut args)?);
                     continue;
                 }
@@ -77,13 +79,19 @@ pub(super) fn parse(mut args: Arguments) -> Result<Command, &'static str> {
                 Some("--allowed-tools") if operation == "dispatch" => {
                     unique(&mut seen, "allowed-tools")?;
                     // An explicit empty string intentionally grants no tools.
-                    let list = args.next().ok_or("--allowed-tools requires a list")?
-                        .into_string().map_err(|_| "tool names must be UTF-8")?;
+                    let list = args
+                        .next()
+                        .ok_or("--allowed-tools requires a list")?
+                        .into_string()
+                        .map_err(|_| "tool names must be UTF-8")?;
                     let mut tools = Vec::new();
                     let mut names = BTreeSet::new();
                     if !list.is_empty() {
                         for name in list.split(',').map(str::trim) {
-                            if name.is_empty() || name.starts_with('-') || !names.insert(name.to_owned()) {
+                            if name.is_empty()
+                                || name.starts_with('-')
+                                || !names.insert(name.to_owned())
+                            {
                                 return Err("tool names must be nonempty and unique");
                             }
                             tools.push(name.to_owned());
@@ -145,12 +153,19 @@ pub(super) fn parse(mut args: Arguments) -> Result<Command, &'static str> {
                 _ => {}
             }
         }
-        if operation != "dispatch" { return Err("unexpected positional argument"); }
-        if task.is_some() { return Err("provide only one task or prompt"); }
+        if operation != "dispatch" {
+            return Err("unexpected positional argument");
+        }
+        if task.is_some() {
+            return Err("provide only one task or prompt");
+        }
         task = Some(arg.into_string().map_err(|_| "prompt must be UTF-8")?);
     }
     let operation = match operation.as_str() {
-        "dispatch" => ClientOperation::Dispatch { request: dispatch, task },
+        "dispatch" => ClientOperation::Dispatch {
+            request: dispatch,
+            task,
+        },
         "query" => ClientOperation::Query { uid },
         _ => {
             let request = ControlRequest {
@@ -180,7 +195,9 @@ pub(super) fn parse_daemon_client(mut args: Arguments) -> Result<Command, &'stat
     };
     let mut socket = None;
     while let Some(arg) = args.next() {
-        if arg != "--socket" || socket.is_some() { return Err("unrecognized or duplicate option"); }
+        if arg != "--socket" || socket.is_some() {
+            return Err("unrecognized or duplicate option");
+        }
         socket = Some(path_value(&mut args)?);
     }
     Ok(Command::Client(ClientArgs { socket, operation }))

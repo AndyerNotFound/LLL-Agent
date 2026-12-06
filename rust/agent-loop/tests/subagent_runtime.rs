@@ -256,7 +256,8 @@ impl CountingTool {
             requires_approval: false,
             delay: Duration::ZERO,
         };
-        (tool, tool.executions.clone())
+        let executions = tool.executions.clone();
+        (tool, executions)
     }
 
     /// A tool whose every call needs an approval decision.
@@ -267,7 +268,8 @@ impl CountingTool {
             requires_approval: true,
             delay: Duration::ZERO,
         };
-        (tool, tool.executions.clone())
+        let executions = tool.executions.clone();
+        (tool, executions)
     }
 
     /// A tool that paces the run so a deadline, not a token budget, is what stops it.
@@ -278,7 +280,8 @@ impl CountingTool {
             requires_approval: false,
             delay,
         };
-        (tool, tool.executions.clone())
+        let executions = tool.executions.clone();
+        (tool, executions)
     }
 }
 
@@ -415,16 +418,15 @@ fn dispatched(
         .unwrap_or_else(|error| panic!("dispatch of '{task}' failed: {error}"))
 }
 
-fn query_one(
-    runtime: &AgentRuntime,
-    session: &str,
-    parent: &str,
-    uid: &str,
-) -> SubAgentSnapshot {
+fn query_one(runtime: &AgentRuntime, session: &str, parent: &str, uid: &str) -> SubAgentSnapshot {
     let mut found = runtime
         .query_subagents(session, parent, Some(uid))
         .unwrap_or_else(|error| panic!("query of {uid} failed: {error}"));
-    assert_eq!(found.len(), 1, "a uid query answers with exactly one snapshot");
+    assert_eq!(
+        found.len(),
+        1,
+        "a uid query answers with exactly one snapshot"
+    );
     found.pop().expect("one snapshot")
 }
 
@@ -455,11 +457,7 @@ fn control_request(action: ControlAction) -> ControlRequest {
     }
 }
 
-fn approval_decision(
-    uid: &str,
-    approval_id: &str,
-    decision: ApprovalDecision,
-) -> ControlRequest {
+fn approval_decision(uid: &str, approval_id: &str, decision: ApprovalDecision) -> ControlRequest {
     ControlRequest {
         uid: Some(uid.into()),
         approval_id: Some(approval_id.into()),
@@ -623,7 +621,11 @@ fn child_inherits_system_prompt_config_and_tool_whitelist() {
     );
 
     // The root itself never ran a model turn: this was delegation, not a second run.
-    assert_eq!(model.calls_at(0), 0, "the root model was not asked anything");
+    assert_eq!(
+        model.calls_at(0),
+        0,
+        "the root model was not asked anything"
+    );
     let prompt = model.prompt(1, 0);
     let system = prompt.system();
     assert!(
@@ -799,7 +801,9 @@ fn allowed_tools_are_enforced_at_tool_dispatch() {
 #[test]
 fn model_selection_requires_the_feature_flag_and_a_registered_route() {
     let tools = ToolRegistry::new();
-    let model = Arc::new(TestModel::with_routes(&["fast"], |_depth, _turns| says("done")));
+    let model = Arc::new(TestModel::with_routes(&["fast"], |_depth, _turns| {
+        says("done")
+    }));
 
     // Default: the feature is off, so even a registered route is refused.
     let runtime = new_runtime(AgentConfig::default(), model.clone(), &tools);
@@ -838,8 +842,8 @@ fn model_selection_requires_the_feature_flag_and_a_registered_route() {
     assert!(runtime.tasks().is_empty());
 
     // Enabled, and the route really is registered.
-    let selected = dispatch_with_route(&runtime, &context, "fast")
-        .expect("a registered route is selectable");
+    let selected =
+        dispatch_with_route(&runtime, &context, "fast").expect("a registered route is selectable");
     assert_eq!(selected.model, "fast");
     assert_eq!(selected.status, SubAgentStatus::Completed);
 
@@ -1016,7 +1020,7 @@ fn parent_approval_releases_a_foreground_approval_boundary() {
     assert_eq!(request.session_id, "session");
     assert_eq!(request.tool_name, "gated");
     assert_eq!(request.status, ApprovalStatus::Pending);
-    assert_eq!(request.approver, Some(Approver::Agent("main".into())));
+    assert_eq!(request.approver, Approver::Agent("main".into()));
     assert_eq!(
         request.task_uid, child.task_uid,
         "the request carries the execution record it belongs to"
@@ -1100,7 +1104,11 @@ fn parent_approval_releases_a_foreground_approval_boundary() {
     // Yielding at the boundary opted this round into ordinary inbox delivery.
     settle(&runtime);
     let messages = runtime.inbox().pending_messages_for("session", "main");
-    assert_eq!(messages.len(), 1, "one completion message for one round: {messages:?}");
+    assert_eq!(
+        messages.len(),
+        1,
+        "one completion message for one round: {messages:?}"
+    );
     assert_eq!(
         Some(messages[0].uid.clone()),
         done.task_uid,
@@ -1207,7 +1215,7 @@ fn user_approval_only_answers_the_lane_that_owns_it() {
     let request = requests[0].clone();
     assert_eq!(
         request.approver,
-        Some(Approver::User),
+        Approver::User,
         "the request is addressed to the host user"
     );
 
@@ -1254,7 +1262,7 @@ fn user_approval_only_answers_the_lane_that_owns_it() {
     assert_eq!(second_requests.len(), 1);
     assert_eq!(
         second_requests[0].approver,
-        Some(Approver::Agent("main".into())),
+        Approver::Agent("main".into()),
         "the default approver is the dispatching parent"
     );
     let wrong_lane = runtime.control_subagents_as_user(
@@ -1466,7 +1474,11 @@ fn completed_child_continues_under_one_uid_with_distinct_task_records() {
 
     // One ordinary inbox message per task uid, carrying the stable agent uid.
     let messages = runtime.inbox().pending_messages_for("session", "main");
-    assert_eq!(messages.len(), 1, "one round, one completion message: {messages:?}");
+    assert_eq!(
+        messages.len(),
+        1,
+        "one round, one completion message: {messages:?}"
+    );
     assert_eq!(messages[0].uid, first_task);
     assert_eq!(messages[0].status, TaskState::Completed);
     assert!(
@@ -1495,7 +1507,11 @@ fn completed_child_continues_under_one_uid_with_distinct_task_records() {
 
     // A new message continues the same conversation as a new immutable round.
     let continued = runtime
-        .control_subagents("session", "main", message_request(&first.uid, "second round"))
+        .control_subagents(
+            "session",
+            "main",
+            message_request(&first.uid, "second round"),
+        )
         .expect("sending to a completed child is allowed");
     assert!(
         continued[0].error.is_none(),
@@ -1772,21 +1788,12 @@ fn reroll_rejects_completed_and_missing_uids() {
     );
 
     // Reroll is one explicit uid; a batch form is refused outright.
-    let batch = runtime.control_subagents(
-        "session",
-        "main",
-        control_request(ControlAction::Reroll),
-    );
-    assert!(
-        batch.is_err(),
-        "batch reroll is disabled: {batch:?}"
-    );
+    let batch =
+        runtime.control_subagents("session", "main", control_request(ControlAction::Reroll));
+    assert!(batch.is_err(), "batch reroll is disabled: {batch:?}");
 
-    let missing = runtime.control_subagents(
-        "session",
-        "main",
-        reroll_request("agent-does-not-exist"),
-    );
+    let missing =
+        runtime.control_subagents("session", "main", reroll_request("agent-does-not-exist"));
     assert!(
         missing.is_err(),
         "an unknown uid cannot be rerolled: {missing:?}"
@@ -1928,7 +1935,9 @@ fn cancellation_is_recursive_but_never_crosses_a_sibling_or_a_session() {
         .expect("a running child is a registered parent");
     let grandchild = dispatched(&runtime, &a_context, "grandchild", true);
     for _ in 0..5 {
-        observed.recv_timeout(WAIT).expect("a blocking tool started");
+        observed
+            .recv_timeout(WAIT)
+            .expect("a blocking tool started");
     }
     assert_eq!(grandchild.parent_uid, a.uid);
 
@@ -1971,16 +1980,12 @@ fn cancellation_is_recursive_but_never_crosses_a_sibling_or_a_session() {
         "a batch cancel is scoped to direct children of the caller"
     );
     assert!(batch.iter().all(|result| result.error.is_none()));
-    assert!(
-        batch
-            .iter()
-            .all(|result| result.status == SubAgentStatus::Canceled)
-    );
+    assert!(batch
+        .iter()
+        .all(|result| result.status == SubAgentStatus::Canceled));
 
     // The same agent name in another session cannot see or control these children.
-    assert!(runtime
-        .query_subagents("s2", "main", Some(&b.uid))
-        .is_err());
+    assert!(runtime.query_subagents("s2", "main", Some(&b.uid)).is_err());
     assert!(
         runtime
             .query_subagents("s2", "main", None)

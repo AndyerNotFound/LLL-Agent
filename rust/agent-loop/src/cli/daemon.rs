@@ -13,7 +13,9 @@ use std::io::Write;
 
 pub(super) fn run(args: DaemonArgs) -> Result<(), String> {
     #[cfg(unix)]
-    { unix::run(args) }
+    {
+        unix::run(args)
+    }
     #[cfg(not(unix))]
     {
         let _ = args;
@@ -23,7 +25,9 @@ pub(super) fn run(args: DaemonArgs) -> Result<(), String> {
 
 pub(super) fn client(args: ClientArgs, output: &mut impl Write) -> Result<(), String> {
     #[cfg(unix)]
-    { unix::client(args, output) }
+    {
+        unix::client(args, output)
+    }
     #[cfg(not(unix))]
     {
         let _ = (args, output);

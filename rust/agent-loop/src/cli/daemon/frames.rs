@@ -26,7 +26,10 @@ pub(super) fn read_frame(
     let mut buffer = [0u8; 8192];
     loop {
         if frame.len() >= limit {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "IPC frame limit"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "IPC frame limit",
+            ));
         }
         stream.set_read_timeout(Some(remaining(deadline)?))?;
         let capacity = buffer.len().min(limit - frame.len());
@@ -35,7 +38,10 @@ pub(super) fn read_frame(
             result => result?,
         };
         if count == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "unfinished IPC frame"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "unfinished IPC frame",
+            ));
         }
         if let Some(end) = buffer[..count].iter().position(|byte| *byte == b'\n') {
             // Do not accept pipelining/trailing documents already in this read.
@@ -58,7 +64,10 @@ pub(super) fn write_frame(stream: &mut UnixStream, mut bytes: &[u8]) -> io::Resu
             result => result?,
         };
         if count == 0 {
-            return Err(io::Error::new(io::ErrorKind::WriteZero, "IPC write stopped"));
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "IPC write stopped",
+            ));
         }
         bytes = &bytes[count..];
     }

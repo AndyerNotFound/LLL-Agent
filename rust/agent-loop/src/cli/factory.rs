@@ -51,11 +51,18 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
             .agent(ROOT)
             .build()
             .map_err(|_| "could not initialize the provider agent")?;
-        return Ok(ReadyAgent { agent, max_prompt_bytes });
+        return Ok(ReadyAgent {
+            agent,
+            max_prompt_bytes,
+        });
     }
-    let path = source.config.as_deref().ok_or("--config or --providers is required")?;
+    let path = source
+        .config
+        .as_deref()
+        .ok_or("--config or --providers is required")?;
     // Never propagate provider, URL, config, or model diagnostics into generic errors.
-    let settings = Settings::load(path).map_err(|_| "could not load a valid endpoint configuration")?;
+    let settings =
+        Settings::load(path).map_err(|_| "could not load a valid endpoint configuration")?;
     let max_prompt_bytes = settings.network.limits.max_request_bytes;
     let model = OpenAiCompatibleClient::new(
         &settings.base_url,
@@ -81,5 +88,8 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         .agent(ROOT)
         .build()
         .map_err(|_| "could not initialize the endpoint agent")?;
-    Ok(ReadyAgent { agent, max_prompt_bytes })
+    Ok(ReadyAgent {
+        agent,
+        max_prompt_bytes,
+    })
 }
