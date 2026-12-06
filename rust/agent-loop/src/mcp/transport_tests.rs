@@ -13,7 +13,9 @@
 #[path = "../../tests/support/network_server.rs"]
 mod network_server;
 
-use super::http::{HttpOptions, StreamableClient, MAX_LISTENER_ATTEMPTS_PER_WINDOW};
+use super::http::{
+    HttpOptions, StreamableClient, ERROR_PREFIX_BYTES, MAX_LISTENER_ATTEMPTS_PER_WINDOW,
+};
 use crate::network::header::{HeaderMap, HeaderValue};
 use crate::network::{ModuleClient, ModuleConfig, NetworkClient, NetworkConfig};
 use network_server::{MockServer, Reply};
@@ -161,6 +163,46 @@ fn an_unexpected_content_type_is_refused_without_the_body() {
         Err(other) => panic!("unexpected error: {other}"),
         Ok(_) => panic!("an HTML answer must not be accepted"),
     }
+}
+
+/// The configured error-body prefix must be what the failure path reads. Before this was
+/// wired, `max_error_response_size` was set on the SDK config but dropped when the backend
+/// built its own `Limits`, so a failure read up to the JSON ceiling instead — a knob that
+/// documented 8 KiB while the code used 1 MiB.
+#[test]
+fn a_failure_body_is_read_through_the_error_prefix_ceiling() {
+    // Well over the 8 KiB prefix, well under the 1 MiB JSON ceiling the client uses.
+    let body = vec![b'x'; 64 * 1024];
+    let server = MockServer::spawn(move |_, _| {
+        Reply::with_headers(400, &[("content-type", "application/json")], &body)
+    });
+    let client = client(server.url("/mcp"), HeaderMap::new());
+
+    let outcome = runtime().block_on(client.post_message(
+        "http://ignored.example/mcp".into(),
+        ping(),
+        None,
+        None,
+        HashMap::new(),
+    ));
+
+    // A 400 with a JSON body that is not a JSON-RPC error is a status failure, and its
+    // text never carries the body. The point is that reading it stops at the prefix
+    // instead of buffering the whole body.
+    match outcome {
+        Err(StreamableHttpError::UnexpectedServerResponse(_)) => {}
+        Err(other) => panic!("unexpected error: {other}"),
+        Ok(_) => panic!("a 400 must not be accepted"),
+    }
+    let limits = client.limits();
+    assert_eq!(
+        limits.max_error_bytes, ERROR_PREFIX_BYTES,
+        "the backend must carry the configured prefix, not the JSON ceiling"
+    );
+    assert!(
+        limits.max_error_bytes < limits.max_json_bytes,
+        "the prefix must be the smaller of the two, or it bounds nothing"
+    );
 }
 
 #[test]

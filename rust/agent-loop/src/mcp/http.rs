@@ -80,7 +80,7 @@ pub(super) fn streamable(
         .max_concurrent_requests(client.limits().max_in_flight_requests)
         .max_sse_event_size(client.limits().max_sse_event_bytes)
         .max_json_response_size(client.limits().max_json_bytes)
-        .max_error_response_size(client.limits().max_json_bytes.min(ERROR_PREFIX_BYTES))
+        .max_error_response_size(client.limits().max_error_bytes)
         // A 404 must fail the POST that hit it. Recovering the session would
         // re-run `initialize` and replay the tool call, which this crate forbids.
         .reinit_on_expired_session(false);
@@ -106,7 +106,7 @@ pub(super) const MAX_LISTENER_ATTEMPTS_PER_WINDOW: u32 = 32;
 const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
 
 /// Bytes of a non-success response body kept for diagnostics.
-const ERROR_PREFIX_BYTES: usize = 8 * 1024;
+pub(super) const ERROR_PREFIX_BYTES: usize = 8 * 1024;
 
 /// Reconnects allowed after one stream failure, before the stream is given up.
 ///
@@ -610,10 +610,13 @@ impl Drop for CancelOnDrop {
 
 /// One request's limits, already reduced to the host ceiling.
 #[derive(Clone, Copy)]
-struct Limits {
-    max_sse_event_bytes: usize,
-    max_json_bytes: usize,
-    max_in_flight_requests: usize,
+pub(super) struct Limits {
+    pub(super) max_sse_event_bytes: usize,
+    pub(super) max_json_bytes: usize,
+    /// Diagnostic prefix kept from a non-success body. Never used to accept a body,
+    /// only to bound what a failure may read before it is discarded.
+    pub(super) max_error_bytes: usize,
+    pub(super) max_in_flight_requests: usize,
 }
 
 /// Whether an oversized body is an error or truncated for diagnostics.
@@ -996,10 +999,14 @@ impl StreamableClient {
         self.prepared.url.as_str()
     }
 
-    fn limits(&self) -> Limits {
+    pub(super) fn limits(&self) -> Limits {
         Limits {
             max_sse_event_bytes: self.prepared.max_response_bytes,
             max_json_bytes: self.prepared.max_response_bytes,
+            max_error_bytes: self
+                .prepared
+                .max_response_bytes
+                .min(ERROR_PREFIX_BYTES),
             max_in_flight_requests: self.prepared.max_in_flight_requests,
         }
     }
@@ -1098,12 +1105,13 @@ impl StreamableClient {
                 retry_after(&response_headers),
             ))),
             PostRoute::StatusError => {
-                // A JSON body may still be a JSON-RPC error worth surfacing; it is
-                // read through the same size ceiling and never quoted in errors.
+                // A JSON body may still be a JSON-RPC error worth surfacing; it is read
+                // through the error prefix ceiling, which is the one the configuration
+                // advertises, and never quoted in errors.
                 if media == MediaKind::Json {
                     let body = read_body(
                         stream,
-                        limits.max_json_bytes,
+                        limits.max_error_bytes,
                         Overflow::Truncate,
                         cancel.clone(),
                     )
@@ -1259,6 +1267,13 @@ impl StreamableHttpClient for StreamableClient {
             max_json_bytes: limits
                 .max_json_response_size
                 .min(self.prepared.max_response_bytes),
+            // Previously dropped here, which made `max_error_response_size` a dead knob
+            // on this backend: the failure path below read up to the JSON ceiling
+            // instead. Kept as the SDK's value so the configured prefix is what applies.
+            max_error_bytes: limits
+                .max_error_response_size
+                .min(self.prepared.max_response_bytes)
+                .min(ERROR_PREFIX_BYTES),
             max_in_flight_requests: self.prepared.max_in_flight_requests,
         };
         self.post(message, session_id, custom_headers, limits).await
