@@ -16,6 +16,7 @@ http-body = "=1.1.0"
 httpdate = "=1.0.3"
 ignore = "=0.4.35"
 ipnet = { version = "=2.11.0", features = ["serde"] }
+libc = "=0.2.191"
 regex = "=1.13.2"
 reqwest = { version = "=0.12.15", default-features = false, features = ["rustls-tls", "socks"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "372577232ebb7402d6de132cb3c8e26a7f5cf483", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client"] }

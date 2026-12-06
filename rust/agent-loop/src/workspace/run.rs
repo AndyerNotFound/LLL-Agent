@@ -81,7 +81,7 @@ struct ArgPath<'a> {
 }
 
 fn split_argument(argument: &str) -> Option<ArgPath<'_>> {
-    if argument.is_empty() || argument.starts_with('-') {
+    if argument.is_empty() {
         return None;
     }
     // `scheme://host` is a URL, not a path.
@@ -94,6 +94,7 @@ fn split_argument(argument: &str) -> Option<ArgPath<'_>> {
             return None;
         }
     }
+    // `--out=/sub/x` keeps its flag and rewrites only the value.
     if let Some((flag, value)) = argument.split_once('=') {
         if flag.starts_with('-') {
             return Some(ArgPath {
@@ -101,6 +102,9 @@ fn split_argument(argument: &str) -> Option<ArgPath<'_>> {
                 value,
             });
         }
+    }
+    if argument.starts_with('-') {
+        return None;
     }
     Some(ArgPath {
         prefix: "",
@@ -140,6 +144,13 @@ impl Workspace {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // A shell command that starts its own children must be killed as a tree, or
+        // `sh -c 'npm test'` would leave the real work running after a timeout.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         self.apply_environment(&mut command, request, &cwd);
         self.spawn_and_wait(command, &line, request, cancellation)
     }
@@ -390,15 +401,15 @@ impl Workspace {
             let cancelled = cancellation.is_some_and(CancellationToken::is_cancelled);
             if cancelled || started.elapsed() >= timeout {
                 timed_out = !cancelled;
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         // Both readers finish once the pipes close; a killed child closes them.
+        // The bound is short because a whole-tree kill closes every writer at once.
         for _ in 0..2 {
-            match receiver.recv_timeout(Duration::from_secs(5)) {
+            match receiver.recv_timeout(Duration::from_millis(500)) {
                 Ok((index, bytes, was_truncated)) => {
                     truncated |= was_truncated;
                     if index == 0 {
@@ -426,6 +437,28 @@ impl Workspace {
             duration_ms: started.elapsed().as_millis() as u64,
         })
     }
+}
+
+/// Kill the child and everything it started.
+///
+/// The child runs in its own process group, so signalling the group reaches the
+/// grandchildren a shell command created. Without that, `sh -c 'sleep 5'` would
+/// survive a timeout: killing the shell alone leaves `sleep` holding the pipe.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // A negative PID addresses the process group. The group id is the child's
+        // pid because the child was spawned with `process_group(0)`.
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: `kill` is called with a negative pid, which the kernel reads
+            // as a process group. A vanished group returns ESRCH, which is ignored.
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Read at most `limit` bytes, then drain the rest so the child never blocks.

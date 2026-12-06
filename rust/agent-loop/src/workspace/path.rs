@@ -165,9 +165,12 @@ impl PathGuard {
             } else if rest == "~" {
                 rest = "";
             }
-        }
-        if !masked && Path::new(rest).is_absolute() {
-            return Err(WorkspaceError::escapes(requested));
+        } else if Path::new(rest).is_absolute() {
+            // Unmasked means the model speaks real paths, so an absolute request is
+            // taken literally and only the containment check applies.
+            let candidate = Path::new(rest);
+            self.verify_inside(candidate, requested)?;
+            return Ok(candidate.to_path_buf());
         }
         let mut relative = PathBuf::new();
         for component in Path::new(rest).components() {
@@ -258,6 +261,9 @@ mod tests {
         fs::create_dir_all(root.join("src")).expect("create fixture");
         fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("write fixture");
         let guard = PathGuard::new(&root, MaskStyle::Root).expect("guard");
+        // The guard canonicalizes once; the fixture path may still contain a
+        // symlinked prefix (macOS `/tmp`), so comparisons use the resolved form.
+        let root = guard.root().to_path_buf();
         (root, guard)
     }
 

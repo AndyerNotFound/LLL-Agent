@@ -189,6 +189,29 @@ pub fn program_name(program: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
+/// Flags whose next argument is a value rather than a subcommand, so
+/// `git -C repo fetch` still classifies as a fetch.
+const VALUE_FLAGS: &[&str] = &[
+    "-C",
+    "-c",
+    "-d",
+    "-p",
+    "--dir",
+    "--prefix",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config",
+    "--target",
+    "--manifest-path",
+    "--package",
+    "--features",
+    "--root",
+    "--registry",
+    "--index-url",
+    "--source",
+];
+
 /// Why `program` would need the network, or `None` when it is offline-safe.
 ///
 /// The answer is a short token so a refusal message can stay path-free and
@@ -202,12 +225,23 @@ pub fn network_need(program: &str, args: &[String]) -> Option<&'static str> {
         .iter()
         .find(|(candidate, _)| *candidate == name)
         .map(|(_, subcommands)| *subcommands)?;
-    // Skip flags so `git -C dir fetch` still classifies as a fetch.
-    let verb = args
-        .iter()
-        .map(|arg| arg.as_str())
-        .find(|arg| !arg.starts_with('-'))?;
-    subcommands.contains(&verb).then_some("network subcommand")
+    // Skip flags, and the value of a flag that takes one, so the first remaining
+    // token is the subcommand.
+    let mut skip_value = false;
+    for arg in args {
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        if arg.starts_with('-') {
+            skip_value = VALUE_FLAGS.contains(&arg.as_str());
+            continue;
+        }
+        return subcommands
+            .contains(&arg.as_str())
+            .then_some("network subcommand");
+    }
+    None
 }
 
 /// Environment that closes the proxy routes a child could otherwise inherit.

@@ -304,7 +304,9 @@ mod tests {
         ));
         fs::create_dir_all(root.join("src")).expect("create fixture");
         fs::write(root.join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\n").expect("write");
-        root
+        // The workspace canonicalizes its root; a symlinked temp prefix must not
+        // make the fixture path differ from the resolved one.
+        std::fs::canonicalize(&root).expect("canonical fixture")
     }
 
     #[test]

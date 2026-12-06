@@ -640,7 +640,7 @@ mod tests {
                     "apply_patch",
                     json!({"changes": [
                         {"path": "/src/main.rs", "edits": [{"field": "gamma", "replacement": "GAMMA"}]},
-                        {"path": "/src/other.rs", "edits": [{"pattern": "^one$", "replacement": "1"}]}
+                        {"path": "/src/other.rs", "edits": [{"pattern": "(?m)^one$", "replacement": "1"}]}
                     ]}),
                 ),
             )
