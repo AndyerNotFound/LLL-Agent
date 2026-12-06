@@ -339,14 +339,12 @@ impl StreamState for MessagesStream {
             .prompt_tokens
             .saturating_sub(self.usage.cached_tokens)
             .saturating_sub(self.usage.cache_write_tokens);
-        parse_reply(
-            &json!({"content":blocks,"stop_reason":self.stop,"usage":{
-                "input_tokens":uncached_input,
-                "output_tokens":self.usage.completion_tokens,
-                "cache_read_input_tokens":self.usage.cached_tokens,
-                "cache_creation_input_tokens":self.usage.cache_write_tokens
-            }}),
-        )
+        parse_reply(&json!({"content":blocks,"stop_reason":self.stop,"usage":{
+            "input_tokens":uncached_input,
+            "output_tokens":self.usage.completion_tokens,
+            "cache_read_input_tokens":self.usage.cached_tokens,
+            "cache_creation_input_tokens":self.usage.cache_write_tokens
+        }}))
     }
 }
 fn event_index(root: &Value) -> Result<usize, ModelFailure> {

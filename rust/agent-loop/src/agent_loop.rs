@@ -1273,8 +1273,10 @@ mod tests {
             ),
             Message::assistant("done"),
         ]));
-        let mut config = AgentConfig::default();
-        config.max_steps = 3;
+        let config = AgentConfig {
+            max_steps: 3,
+            ..AgentConfig::default()
+        };
         let runtime = AgentRuntime::new(config, model.clone(), ToolRegistry::new());
         let mut agent = runtime.new_loop("cache-session", "cache-agent", 0, true);
         agent.set_system_prompt("stable prefix");

@@ -170,7 +170,10 @@ pub struct RouteConfig {
     pub cooldown_millis: u64,
     /// How long a 429 may be waited out to keep the pinned prefix cache warm.
     /// Zero disables waiting and fails over immediately.
-    #[serde(default = "warm_wait_default", skip_serializing_if = "warm_wait_omitted")]
+    #[serde(
+        default = "warm_wait_default",
+        skip_serializing_if = "warm_wait_omitted"
+    )]
     pub warm_wait_millis: u64,
     pub max_tokens: u32,
     pub candidates: Vec<RouteTarget>,

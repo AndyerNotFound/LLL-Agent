@@ -487,9 +487,7 @@ impl ProviderRouter {
                         retries,
                         &mut last_failure,
                     )?;
-                    Self::wait_for_cached_key(
-                        route, &budget, &mut tried, candidate, pinned, wait,
-                    );
+                    Self::wait_for_cached_key(route, &budget, &mut tried, candidate, pinned, wait);
                 }
                 Sent::Stream(mut stream) => {
                     attempts = attempts.saturating_add(stream.attempts);
@@ -676,11 +674,10 @@ impl ProviderRouter {
                 } else {
                     ModelFailureKind::Fatal
                 };
-                Err(ModelFailure::new(
-                    kind,
-                    format!("upstream request failed (HTTP {status})"),
+                Err(
+                    ModelFailure::new(kind, format!("upstream request failed (HTTP {status})"))
+                        .with_retries(retries),
                 )
-                .with_retries(retries))
             }
         }
     }
@@ -881,7 +878,8 @@ mod tests {
             {"id":"a","protocol":"openai_chat","keys":[{"id":"one","secret":{"source":"none"}}]},
             {"id":"b","protocol":"openai_chat","keys":[{"id":"two","secret":{"source":"none"}}]}],
             "routes":{"default":{"strategy":"round_robin","candidates":[
-                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}})).unwrap();
+                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}}))
+        .unwrap();
         let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
         let route = &router.settings.routes["default"];
         let first = router
@@ -919,7 +917,8 @@ mod tests {
             {"id":"b","protocol":"openai_chat","cache_domain":"org","keys":[
                 {"id":"three","secret":{"source":"none"}}]}],
             "routes":{"default":{"strategy":"ordered","candidates":[
-                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}})).unwrap();
+                {"provider":"a","model":"m"},{"provider":"b","model":"m"}]}}}))
+        .unwrap();
         let router = ProviderRouter::new(settings, Path::new(".")).unwrap();
         let route = &router.settings.routes["default"];
         let first = router

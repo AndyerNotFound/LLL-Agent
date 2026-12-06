@@ -65,8 +65,8 @@ pub use inbox::{
     Inbox, InboxMessage, Take, TakeKind, TakeOutcome, TaskSnapshot, TaskStatusUpdate, ToolTake,
 };
 pub use model::{
-    CacheHint, Message, ModelClient, ModelCompletion, ModelContext, ModelFailure,
-    ModelFailureKind, Reply, Role, ToolCall, Usage,
+    CacheHint, Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind,
+    Reply, Role, ToolCall, Usage,
 };
 pub use network::{
     ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkIoConfig, NetworkRequest,
