@@ -82,6 +82,18 @@ fn get(module: &ModuleClient, url: &str) -> Result<NetworkResponse, NetworkError
     module.execute(request, &CancellationToken::default())
 }
 
+/// Same as [`get`], but a failure reports what the loopback server actually saw.
+fn expect_served(server: &TestTlsServer, module: &ModuleClient, url: &str) -> NetworkResponse {
+    match get(module, url) {
+        Ok(response) => response,
+        Err(error) => panic!(
+            "verified HTTPS response failed: {error}; accepted={}; outcomes={:?}",
+            server.accepted(),
+            server.outcomes()
+        ),
+    }
+}
+
 fn assert_served(response: &NetworkResponse) {
     assert_eq!(response.status.as_u16(), 200);
     assert_eq!(response.text().expect("UTF-8 body"), BODY);
@@ -111,7 +123,7 @@ fn imported_pem_anchor_verifies_self_signed_ip_certificate() {
     let module = agent_client(vec![pem_anchor(&cert)]);
 
     let url = server.url(ADDRESS);
-    let response = get(&module, &url).expect("verified HTTPS response");
+    let response = expect_served(&server, &module, &url);
 
     assert_served(&response);
     assert_eq!(server.accepted(), 1, "one socket for one request");
@@ -125,7 +137,7 @@ fn imported_der_anchor_verifies_self_signed_ip_certificate() {
     let module = agent_client(vec![der_anchor(&cert)]);
 
     let url = server.url(ADDRESS);
-    let response = get(&module, &url).expect("verified HTTPS response");
+    let response = expect_served(&server, &module, &url);
 
     assert_served(&response);
     assert_eq!(server.accepted(), 1, "one socket for one request");
@@ -141,7 +153,7 @@ fn imported_pem_anchor_verifies_dns_san_for_localhost() {
     // The certificate names a DNS host, so the request has to use that host rather
     // than the IP literal the server happens to listen on.
     let url = server.url("localhost");
-    let response = get(&module, &url).expect("verified HTTPS response");
+    let response = expect_served(&server, &module, &url);
 
     assert_served(&response);
     assert_eq!(server.accepted(), 1, "one socket for one request");
@@ -241,7 +253,7 @@ fn leaf_signed_by_imported_authority_is_accepted_with_root_in_chain() {
     let module = agent_client(vec![pem_anchor(&authority)]);
 
     let url = server.url(ADDRESS);
-    let response = get(&module, &url).expect("leaf chains to the authority");
+    let response = expect_served(&server, &module, &url);
 
     assert_served(&response);
     assert_eq!(server.accepted(), 1);
@@ -259,7 +271,7 @@ fn pem_anchor_bundle_may_carry_several_certificates() {
     let module = agent_client(vec![TrustAnchor::Pem(bundle)]);
 
     let url = server.url(ADDRESS);
-    let response = get(&module, &url).expect("authority found in the bundle");
+    let response = expect_served(&server, &module, &url);
 
     assert_served(&response);
     assert_eq!(server.accepted(), 1);
@@ -300,7 +312,7 @@ fn trust_anchors_are_scoped_to_the_module_that_declares_them() {
     // The module that did declare the anchor still works afterwards: a denial in one
     // module must not leak into another.
     let model = client.agent_module("model").expect("model module");
-    assert_served(&get(&model, &url).expect("configured module"));
+    assert_served(&expect_served(&server, &model, &url));
 
     assert_eq!(server.accepted(), 3, "one socket per request, none retried");
     let observed = server.wait_for(3, TEST_TIMEOUT);
