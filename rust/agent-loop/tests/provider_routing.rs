@@ -4,9 +4,11 @@ mod network_server;
 
 use lll_agent_loop::model::{ModelClient, ModelContext};
 use lll_agent_loop::network::{NetworkClient, ProxyRoute};
+use lll_agent_loop::inbox::{TakeKind, TakeOutcome};
 use lll_agent_loop::providers::{ProviderRouter, ProvidersConfig};
 use lll_agent_loop::{
-    AgentConfig, AgentRuntime, CancellationToken, Message, RunStatus, ToolRegistry,
+    AgentConfig, AgentRuntime, CancellationToken, GenericAgent, Message, RunStatus,
+    ToolRegistry,
 };
 use network_server::{closed_addr, MockServer, Reply};
 use serde_json::{json, Value};
@@ -448,4 +450,46 @@ fn buffered_native_tool_calls_round_trip_through_the_agent_loop() {
         .unwrap()
         .iter()
         .any(|message| message["role"] == "tool" && message["tool_call_id"] == "calc-1"));
+}
+
+#[test]
+fn generic_agent_wires_input_routing_network_harness_tools_and_inbox() {
+    let server = MockServer::spawn(|_, index| {
+        if index == 0 {
+            Reply::text(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"echo-1","type":"function","function":{"name":"echo","arguments":"{\"text\":\"world\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            )
+        } else {
+            Reply::text(200, ANSWER)
+        }
+    });
+    let cfg = settings(
+        vec![provider("p", server.url("/v1"), &["one"])],
+        vec![json!({"provider":"p","model":"m"})],
+    );
+    let mut agent = GenericAgent::builder(AgentConfig::default())
+        .providers(cfg)
+        .register(lll_agent_loop::tools::EchoTool)
+        .session("s")
+        .agent("main")
+        .build()
+        .unwrap();
+
+    let result = agent.run("use the echo tool");
+
+    assert_eq!(result.status, RunStatus::Completed);
+    assert_eq!(result.output, "ok");
+    assert_eq!(server.hits(), 2);
+    let takes = agent.drain_takes();
+    assert!(takes
+        .iter()
+        .any(|take| take.kind == TakeKind::ToolResult && take.text.contains("OK: world")));
+    assert!(takes
+        .iter()
+        .any(|take| take.kind == TakeKind::Speech && take.text == "ok"));
+    assert_eq!(takes.last().unwrap().kind, TakeKind::Terminal);
+    assert_eq!(takes.last().unwrap().outcome, Some(TakeOutcome::Completed));
+    assert!(agent.inbox().drain_messages().is_empty());
+    assert!(agent.drain_takes().is_empty());
 }
