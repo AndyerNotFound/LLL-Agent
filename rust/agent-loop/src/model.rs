@@ -220,6 +220,12 @@ pub struct ModelCompletion {
 }
 
 pub trait ModelClient: Send + Sync {
+    /// Explicitly configured routes a child may select. An empty list disables
+    /// overrides even when the host's model-selection feature flag is enabled.
+    fn available_routes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// True for adapters which delegate retry/replay decisions to NetworkClient.
     /// AgentLoop must not multiply their attempt budget with its legacy loop.
     fn manages_network_retries(&self) -> bool {

@@ -1,18 +1,16 @@
 mod args;
+mod daemon;
+mod factory;
+mod protocol;
 mod settings;
 
 use args::{Command, RunArgs};
 use lll_agent_loop::agent::GenericAgent;
-use lll_agent_loop::openai::OpenAiCompatibleClient;
-use lll_agent_loop::providers::store;
-use lll_agent_loop::tools::{CalculatorTool, EchoTool};
-use lll_agent_loop::{AgentConfig, RunStatus, ToolRegistry};
+use lll_agent_loop::RunStatus;
 use settings::Settings;
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
 
 fn main() -> ExitCode {
     let command = match args::parse(env::args_os().skip(1)) {
@@ -29,6 +27,8 @@ fn main() -> ExitCode {
             .map_err(output_error),
         Command::PrintDefaultConfig => print_default_config(&mut output),
         Command::Run(args) => run(args, &mut output),
+        Command::Daemon(args) => daemon::run(args),
+        Command::Client(args) => daemon::client(args, &mut output),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,50 +46,11 @@ fn print_default_config(output: &mut impl Write) -> Result<(), String> {
 }
 
 fn run(args: RunArgs, output: &mut impl Write) -> Result<(), String> {
-    if let Some(path) = args.providers.as_deref() {
-        if args.buffered_request {
-            return Err("--buffered-request only applies to --config".into());
-        }
-        let (providers, _document) = store::load_config(path).map_err(|error| error.to_string())?;
-        let prompt = read_prompt(args.prompt, providers.network.limits.max_request_bytes)?;
-        let mut agent = GenericAgent::builder(AgentConfig::default())
-            .providers(providers)
-            .base_dir(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
-            .session("cli")
-            .agent("main")
-            .build()?;
-        return run_agent(&mut agent, &prompt, output);
-    }
-    let path = args
-        .config
-        .as_deref()
-        .ok_or("--config or --providers is required")?;
-    let settings = Settings::load(path)?;
-    let prompt = read_prompt(args.prompt, settings.network.limits.max_request_bytes)?;
-    let model = OpenAiCompatibleClient::new(
-        &settings.base_url,
-        settings.api_key()?,
-        Some(settings.model.clone()),
-        Duration::from_millis(settings.network.limits.request_timeout_millis),
-    )?
-    .with_streaming_request(settings.stream_request && !args.buffered_request)
-    .with_streaming_response(settings.stream_response);
-    let config = AgentConfig {
-        network: settings.network,
-        model: settings.model,
-        self_optimization: settings.self_optimization,
-        ..AgentConfig::default()
-    };
-    let tools = ToolRegistry::new();
-    tools.register(CalculatorTool);
-    tools.register(EchoTool);
-    let mut agent = GenericAgent::builder(config)
-        .model(Arc::new(model))
-        .tools(tools)
-        .session("cli")
-        .agent("main")
-        .build()?;
-    run_agent(&mut agent, &prompt, output)
+    let mut ready = factory::build(&args.source)?;
+    let prompt = read_prompt(args.prompt, ready.max_prompt_bytes)?;
+    let result = run_agent(&mut ready.agent, &prompt, output);
+    ready.agent.runtime().cancel_all_subagents();
+    result
 }
 
 fn run_agent(
@@ -113,9 +74,7 @@ fn run_agent(
     match result.status {
         RunStatus::Completed => Ok(()),
         RunStatus::MaxSteps => Err("agent reached its step limit".into()),
-        RunStatus::Aborted | RunStatus::Error => Err(result
-            .error
-            .unwrap_or_else(|| "agent did not finish".into())),
+        RunStatus::Aborted | RunStatus::Error => Err("agent did not finish; model diagnostics are withheld".into()),
     }
 }
 

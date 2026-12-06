@@ -82,7 +82,7 @@ impl Prompt {
                 0
             };
             if let Some(compacted) =
-                ContextCompactor::discard_history(&self.messages, agent.runtime.config(), protected)
+                ContextCompactor::discard_history(&self.messages, agent.config(), protected)
             {
                 self.messages = compacted;
                 self.compacted_history = true;

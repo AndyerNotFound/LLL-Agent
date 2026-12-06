@@ -523,6 +523,10 @@ enum Sent {
 }
 
 impl ModelClient for ProviderRouter {
+    fn available_routes(&self) -> Vec<String> {
+        self.settings.routes.keys().cloned().collect()
+    }
+
     fn manages_network_retries(&self) -> bool {
         true
     }

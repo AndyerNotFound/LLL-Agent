@@ -4,13 +4,20 @@
 //! foreground results return inline, poll tasks expose a pull snapshot, and linear tasks
 //! push progress updates. Both background shapes deliver exactly one ordinary message on
 //! completion.
+//!
+//! The sub-agent case is the exception that proves the routing rule: the dispatch tool
+//! itself is always inline, and the sub-agent's *execution* is a poll task whose only
+//! outward signal is the same single ordinary completion message.
 
 use lll_agent_loop::inbox::TaskStatusUpdate;
 use lll_agent_loop::model::{FunctionCall, Message, ModelClient, ModelFailure, Reply, ToolCall};
+use lll_agent_loop::subagent::SubAgentStatus;
 use lll_agent_loop::task::{TaskKind, TaskMode, TaskState};
 use lll_agent_loop::tool::{CancellationToken, ToolContext, ToolRegistry};
 use lll_agent_loop::tool_loop::ToolLoop;
-use lll_agent_loop::tools::{BackgroundTaskTool, EchoTool, QueryTaskTool, SubAgentTool};
+use lll_agent_loop::tools::{
+    BackgroundTaskTool, DispatchSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool,
+};
 use lll_agent_loop::{AgentConfig, AgentRuntime, RunStatus};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -65,7 +72,9 @@ impl ModelClient for RuleModel {
                     vec![call(
                         "c1",
                         "dispatch_sub_agent",
-                        json!({"prompt": "say something", "name": "helper", "foreground": false}),
+                        // No `foreground`: the new interface defaults to background, and
+                        // the old prompt/foreground pair is gone.
+                        json!({"task": "say something", "name": "helper"}),
                     )],
                 ),
                 usage: Default::default(),
@@ -94,7 +103,8 @@ fn registry() -> ToolRegistry {
     tools.register(EchoTool);
     tools.register(BackgroundTaskTool);
     tools.register(QueryTaskTool);
-    tools.register(SubAgentTool);
+    tools.register(DispatchSubAgentTool);
+    tools.register(QuerySubAgentTool);
     tools
 }
 
@@ -357,7 +367,29 @@ fn background_subagent_is_a_poll_task() {
                 .unwrap_or_default()
         });
     assert!(delivered_text.contains("child answer"));
-    assert!(delivered_text.contains(&uid));
+    assert!(
+        delivered_text.contains("background task finished"),
+        "the completion keeps the ordinary background header: {delivered_text}"
+    );
+
+    // The poll task record above is only the internal execution handle. The model keeps
+    // the stable agent uid, and that is what the sub-agent protocol answers to.
+    assert!(
+        wait_until(|| runtime.query_subagents("session", "parent", None).is_ok_and(
+            |snapshots| snapshots.len() == 1 && snapshots[0].status == SubAgentStatus::Completed
+        )),
+        "the dispatched sub-agent must become queryable and complete"
+    );
+    let mut snapshots = runtime
+        .query_subagents("session", "parent", None)
+        .expect("the parent may list its own direct children");
+    let child = snapshots.remove(0);
+    assert!(!child.uid.is_empty(), "the stable uid is never empty");
+    assert!(
+        child.task_uid.is_some(),
+        "the snapshot exposes the internal execution handle of the round"
+    );
+    assert!(child.output.contains("child answer"));
 
     runtime.inbox().drain_messages_for("session", "parent");
     assert_eq!(runtime.inbox().pending_message_count(), 0);

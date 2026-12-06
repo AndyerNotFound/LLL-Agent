@@ -77,6 +77,12 @@ pub struct TaskRecord {
     pub session_id: String,
     pub parent_agent_id: String,
     pub label: String,
+    /// Foreground delegated runs are queryable but do not duplicate their inline result.
+    #[serde(default = "notify_parent_default")]
+    pub notify_parent: bool,
+    /// Stable sub-agent conversation owning this execution, when present.
+    #[serde(default)]
+    pub agent_uid: Option<String>,
     /// Deterministic key derived from the originating tool call. Two dispatches that
     /// normalize to the same key resolve to the same *unfinished* task instead of running
     /// the work twice.
@@ -246,6 +252,8 @@ impl TaskStore {
             session_id,
             parent_agent_id,
             label,
+            notify_parent: true,
+            agent_uid: None,
             idempotency_key,
             state: TaskState::Queued,
             result: String::new(),
@@ -343,6 +351,10 @@ impl TaskStore {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+}
+
+fn notify_parent_default() -> bool {
+    true
 }
 
 fn uid_for(prefix: &str, seq: u64) -> String {

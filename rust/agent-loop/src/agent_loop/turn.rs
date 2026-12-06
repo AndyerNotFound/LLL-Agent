@@ -95,9 +95,10 @@ impl AgentLoop {
             self.pending.push_back(Message::user(text));
         }
         let runtime = self.runtime.clone();
-        let config = runtime.config();
+        let effective_config = self.config.clone();
+        let config = &effective_config;
         if let Some(optimizer) = &mut self.optimizer {
-            optimizer.init_schemas(runtime.tools());
+            optimizer.init_schemas(&runtime.agent_tools(&self.session_id, &self.agent_id));
         }
         while progress.steps < config.max_steps {
             if self.is_aborted() {
@@ -222,6 +223,11 @@ impl AgentLoop {
                 };
                 self.run_tool_batch(&context, &calls);
             }
+            if runtime.is_managed_subagent(&self.session_id, &self.agent_id) {
+                runtime.subagent_supervisor().checkpoint(
+                    &self.session_id, &self.agent_id, self.checkpoint(),
+                );
+            }
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
             }
@@ -315,14 +321,13 @@ impl AgentLoop {
         let runtime = &self.runtime;
         let model = runtime.model();
         let manages_retries = model.manages_network_retries();
-        let config = runtime.config();
-        let default_schemas;
-        let schemas = if let Some(optimizer) = &self.optimizer {
-            optimizer.schemas()
+        let config = &self.config;
+        let mut schemas = if let Some(optimizer) = &self.optimizer {
+            optimizer.schemas().to_vec()
         } else {
-            default_schemas = runtime.tools().wire_schemas();
-            &default_schemas
+            runtime.agent_tools(&self.session_id, &self.agent_id).wire_schemas()
         };
+        runtime.scope_subagent_schemas(&mut schemas, config);
         let network =
             if manages_retries {
                 Some(runtime.network().map_err(|error| {
@@ -347,7 +352,7 @@ impl AgentLoop {
             let outcome = if let Some(on_event) = sink.as_deref_mut() {
                 model.complete_with_deltas(
                     &prompt.messages,
-                    schemas,
+                    &schemas,
                     config,
                     &context,
                     &mut |text| {
@@ -370,7 +375,7 @@ impl AgentLoop {
                     },
                 )
             } else {
-                model.complete_with_context(&prompt.messages, schemas, config, &context)
+                model.complete_with_context(&prompt.messages, &schemas, config, &context)
             };
             let error = match outcome {
                 Ok(completion) => {

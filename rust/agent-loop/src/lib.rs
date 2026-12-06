@@ -33,6 +33,7 @@ pub mod network;
 pub mod openai;
 pub mod optimization;
 pub mod providers;
+pub mod subagent;
 pub mod task;
 pub mod task_key;
 pub mod tool;

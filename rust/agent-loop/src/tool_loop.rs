@@ -103,7 +103,10 @@ impl ToolLoop {
 
         // Calls originating inside a tool worker run inline. This prevents a sub-agent
         // from occupying every worker while waiting for work queued to the same pool.
-        if ON_TOOL_WORKER.with(Cell::get) {
+        if ON_TOOL_WORKER.with(Cell::get)
+            || context.runtime.is_managed_subagent(&context.session_id, &context.agent_id)
+        {
+            let _worker_guard = ToolWorkerGuard::enter();
             return calls
                 .iter()
                 .map(|call| {
@@ -223,12 +226,15 @@ impl ToolLoop {
             Err(error) => return ToolResult::err(call, error),
         };
         let name = &call.function.name;
+        if !context.runtime.tool_allowed(&context.session_id, &context.agent_id, name) {
+            return ToolResult::err(call, "tool is not allowed by this agent's inherited tool whitelist");
+        }
         let Some(tool) = context.runtime.tools().get(name) else {
             return ToolResult::err(
                 call,
                 format!(
                     "unknown tool: {name}; available tools: {}",
-                    context.runtime.tools().names().join(", ")
+                    context.runtime.agent_tools(&context.session_id, &context.agent_id).names().join(", ")
                 ),
             );
         };
@@ -270,6 +276,14 @@ impl ToolLoop {
             return ToolResult::err(call, "invalid background execution mode");
         };
         let task_kind = tool.task_kind();
+        // A child may finish before detached work reaches its worker. Resolve
+        // its approval while the owning conversation is still running, rather
+        // than enqueueing an unanswerable request against a Completed round.
+        let approval_resolved = tool.requires_approval()
+            && context.runtime.is_managed_subagent(&context.session_id, &context.agent_id);
+        if approval_resolved && !context.runtime.authorize(context, name, arguments) {
+            return ToolResult::err(call, format!("approval denied for tool {name}"));
+        }
         let task_context = context.clone();
         let task_call = call.clone();
         let tool_for_task = tool.clone();
@@ -304,6 +318,7 @@ impl ToolLoop {
             spec,
             move |handle| {
                 if tool_for_task.requires_approval()
+                    && !approval_resolved
                     && !task_context.runtime.authorize(
                         &task_context,
                         &task_call.function.name,

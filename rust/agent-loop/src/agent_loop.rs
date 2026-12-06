@@ -12,9 +12,8 @@ use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 /// Outcome of admitting a background task.
 ///
@@ -37,6 +36,9 @@ pub struct TaskSpec {
     pub label: String,
     /// Empty means "always start a new task".
     pub idempotency_key: String,
+    /// Deliver the terminal record to the parent's ordinary inbox.
+    pub notify_parent: bool,
+    pub agent_uid: Option<String>,
 }
 
 impl TaskSpec {
@@ -46,11 +48,23 @@ impl TaskSpec {
             mode,
             label: label.into(),
             idempotency_key: String::new(),
+            notify_parent: true,
+            agent_uid: None,
         }
     }
 
     pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
         self.idempotency_key = key.into();
+        self
+    }
+
+    pub fn with_agent_uid(mut self, uid: impl Into<String>) -> Self {
+        self.agent_uid = Some(uid.into());
+        self
+    }
+
+    pub fn with_parent_notification(mut self, enabled: bool) -> Self {
+        self.notify_parent = enabled;
         self
     }
 }
@@ -70,7 +84,7 @@ struct RuntimeInner {
     inbox: Inbox,
     feedback: Feedback,
     approval: Arc<dyn ApprovalHandler>,
-    child_seq: AtomicU64,
+    subagents: crate::subagent::Supervisor,
     active_background: Arc<AtomicUsize>,
     active_subagents: Arc<AtomicUsize>,
     subagent_slots: Mutex<()>,
@@ -114,7 +128,7 @@ impl AgentRuntime {
                 inbox,
                 feedback,
                 approval,
-                child_seq: AtomicU64::new(1),
+                subagents: crate::subagent::Supervisor::default(),
                 active_background: Arc::new(AtomicUsize::new(0)),
                 active_subagents: Arc::new(AtomicUsize::new(0)),
                 subagent_slots: Mutex::new(()),
@@ -182,12 +196,25 @@ impl AgentRuntime {
         &self.inner.tool_pool
     }
 
+    pub(crate) fn subagent_supervisor(&self) -> &crate::subagent::Supervisor {
+        &self.inner.subagents
+    }
+
+    pub(crate) fn task_worker_active(&self, uid: &str) -> bool {
+        // Terminal task state alone does not prove an uncooperative worker exited.
+        self.inner.task_cancellations.lock()
+            .map(|tokens| tokens.contains_key(uid)).unwrap_or(true)
+    }
+
     pub fn authorize(
         &self,
         context: &ToolContext,
         tool_name: &str,
         arguments: serde_json::Value,
     ) -> bool {
+        if let Some(decision) = self.inner.subagents.authorize(self, context, tool_name, &arguments) {
+            return decision;
+        }
         self.inner.approval.approve(&crate::tool::ToolApproval {
             session_id: context.session_id.clone(),
             agent_id: context.agent_id.clone(),
@@ -268,6 +295,8 @@ impl AgentRuntime {
             mode,
             label,
             idempotency_key,
+            notify_parent,
+            agent_uid,
         } = spec;
 
         // Serialize admission so concurrent loops cannot exceed the cap and two identical
@@ -330,6 +359,10 @@ impl AgentRuntime {
             });
         }
         let uid = record.uid.clone();
+        let _ = self.inner.tasks.update(&uid, |task| {
+            task.notify_parent = notify_parent;
+            task.agent_uid = agent_uid;
+        });
 
         let cancellation = CancellationToken::default();
         {
@@ -363,11 +396,15 @@ impl AgentRuntime {
         let tasks = self.inner.tasks.clone();
         let cancellation_map = self.inner.task_cancellations.clone();
         let worker_uid = uid.clone();
-        pool.execute(move || {
-            let _permit = ActiveTaskPermit {
-                background: active_background,
-                subagents: (kind == TaskKind::SubAgent).then_some(active_subagents),
-            };
+        // Capture the permit before spawning: dropping a rejected spawn closure
+        // must release its counters too. Managed child loops have their own bounded
+        // threads, so foreground nesting/approval cannot exhaust the job pool.
+        let permit = ActiveTaskPermit {
+            background: active_background,
+            subagents: (kind == TaskKind::SubAgent).then_some(active_subagents),
+        };
+        let worker_runtime = (kind == TaskKind::SubAgent).then(|| self.clone());
+        let worker = move || {
             if cancellation.is_cancelled() {
                 let _ = tasks.update(&worker_uid, |task| {
                     task.cancel("cancelled before execution")
@@ -409,7 +446,23 @@ impl AgentRuntime {
             if let Ok(mut tokens) = cancellation_map.lock() {
                 tokens.remove(&worker_uid);
             }
-        });
+            drop(permit);
+            if let Some(runtime) = worker_runtime {
+                runtime.subagent_supervisor().worker_exited(&runtime, &worker_uid);
+            }
+        };
+        if kind == TaskKind::SubAgent {
+            if std::thread::Builder::new().name("lll-subagent".into()).spawn(worker).is_err() {
+                if let Ok(mut tokens) = self.inner.task_cancellations.lock() {
+                    tokens.remove(&uid);
+                }
+                let _ = self.inner.tasks.update(&uid, |task| task.fail("could not start sub-agent worker"));
+                handle.publish_current();
+                return Err("could not start sub-agent worker".into());
+            }
+        } else {
+            pool.execute(worker);
+        }
 
         Ok(TaskDispatch { uid, reused: false })
     }
@@ -464,57 +517,19 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// Spawn a sub-agent as a background poll task.
-    ///
-    /// Sub-agents keep the poll shape: the parent pulls progress through `query_task`
-    /// instead of receiving every step, and only the final answer is queued.
+    /// Legacy host helper returning the per-execution task UID. New callers
+    /// should use dispatch_subagent, which returns a stable agent UID as well.
     pub fn spawn_subagent(
         &self,
         context: &ToolContext,
         prompt: String,
         name: String,
     ) -> Result<String, String> {
-        if context.depth + 1 >= self.inner.config.max_agent_depth {
-            return Err(format!(
-                "maximum agent depth {} reached",
-                self.inner.config.max_agent_depth
-            ));
-        }
-        let child_id = format!(
-            "sub-{}",
-            self.inner.child_seq.fetch_add(1, Ordering::Relaxed)
-        );
-        let runtime = self.clone();
-        let child_depth = context.depth + 1;
-        self.spawn_task(
-            context.session_id.clone(),
-            context.agent_id.clone(),
-            TaskSpec::new(TaskKind::SubAgent, TaskMode::Poll, name),
-            move |task| {
-                let timeout = Duration::from_millis(runtime.inner.config.subagent_timeout_millis);
-                let cancellation = task.cancellation_token().with_timeout(timeout);
-                let mut child = runtime.new_loop_with_cancellation(
-                    task.session_id().to_owned(),
-                    child_id,
-                    child_depth,
-                    false,
-                    cancellation,
-                );
-                child.set_system_prompt(
-                    "You are a delegated sub-agent. Complete only the assigned task.",
-                );
-                let result = child.run(Some(&prompt));
-                match result.status {
-                    RunStatus::Completed => Ok(result.output),
-                    RunStatus::MaxSteps => {
-                        Err("sub-agent reached the maximum number of steps".into())
-                    }
-                    _ => Err(result
-                        .error
-                        .unwrap_or_else(|| format!("sub-agent ended with {:?}", result.status))),
-                }
-            },
-        )
+        self.dispatch_subagent(context, crate::subagent::DispatchRequest {
+            task: prompt,
+            name: Some(name),
+            ..crate::subagent::DispatchRequest::default()
+        })?.task_uid.ok_or_else(|| "sub-agent task was not admitted".into())
     }
 }
 
@@ -618,7 +633,11 @@ impl TaskHandle {
         };
         let snapshot = TaskSnapshot::from(&record);
         if record.is_done() {
-            self.inbox.publish_terminal(snapshot);
+            if record.notify_parent {
+                self.inbox.publish_terminal_for_agent(snapshot, record.agent_uid.as_deref());
+            } else if record.mode == TaskMode::Poll {
+                self.inbox.publish_snapshot(snapshot);
+            }
             return;
         }
         match record.mode {
@@ -665,8 +684,32 @@ pub struct RunResult {
     pub messages: Vec<Message>,
 }
 
+/// Runtime-free checkpoint: idle children do not retain an Arc back into their
+/// supervisor. Only fully committed exchanges are shared with reroll.
+#[derive(Clone)]
+pub(crate) struct LoopCheckpoint {
+    messages: Vec<Message>,
+    pending: VecDeque<Message>,
+    deferred_input: bool,
+    has_system_prompt: bool,
+    observed_tokens: usize,
+    turn_id: u64,
+}
+
+impl LoopCheckpoint {
+    pub(crate) fn replace_system_prompt(&mut self, prompt: &str) {
+        if self.has_system_prompt && !self.messages.is_empty() {
+            self.messages[0] = Message::system(prompt);
+        } else {
+            self.messages.insert(0, Message::system(prompt));
+            self.has_system_prompt = true;
+        }
+    }
+}
+
 pub struct AgentLoop {
     runtime: AgentRuntime,
+    config: AgentConfig,
     session_id: String,
     agent_id: String,
     depth: usize,
@@ -707,9 +750,13 @@ impl AgentLoop {
         foreground: bool,
         cancellation: CancellationToken,
     ) -> Self {
-        let optimizer = runtime.config().self_optimization.then(Optimizer::default);
+        let preset = runtime.subagent_supervisor().register_root(
+            &runtime, &session_id, &agent_id, depth, &cancellation,
+        );
+        let optimizer = preset.config.self_optimization.then(Optimizer::default);
         Self {
             runtime,
+            config: preset.config,
             session_id,
             agent_id,
             depth,
@@ -726,6 +773,8 @@ impl AgentLoop {
     }
 
     pub fn set_system_prompt(&mut self, prompt: impl Into<String>) {
+        let prompt = prompt.into();
+        self.runtime.subagent_supervisor().set_prompt(&self.session_id, &self.agent_id, &prompt);
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
         self.has_system_prompt = true;
@@ -738,7 +787,7 @@ impl AgentLoop {
     /// on the agent thread outside inbox locks. Returns false if optimization is disabled.
     pub fn track_goal(&mut self, probe: impl Fn() -> GoalState + Send + Sync + 'static) -> bool {
         if let Some(optimizer) = &mut self.optimizer {
-            optimizer.track_goal(self.runtime.config().max_world_states, probe);
+            optimizer.track_goal(self.config.max_world_states, probe);
             true
         } else {
             false
@@ -752,6 +801,33 @@ impl AgentLoop {
 
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    pub fn config(&self) -> &AgentConfig {
+        &self.config
+    }
+
+    pub(crate) fn checkpoint(&self) -> LoopCheckpoint {
+        LoopCheckpoint {
+            messages: self.messages.clone(),
+            pending: self.pending.clone(),
+            deferred_input: self.deferred_input,
+            has_system_prompt: self.has_system_prompt,
+            observed_tokens: self.observed_tokens,
+            turn_id: self.turn_id,
+        }
+    }
+
+    pub(crate) fn restore_checkpoint(&mut self, checkpoint: LoopCheckpoint) {
+        self.messages = checkpoint.messages;
+        self.pending = checkpoint.pending;
+        self.deferred_input = checkpoint.deferred_input;
+        self.has_system_prompt = checkpoint.has_system_prompt;
+        self.observed_tokens = checkpoint.observed_tokens;
+        self.turn_id = checkpoint.turn_id;
+        if let Some(optimizer) = &mut self.optimizer {
+            optimizer.mark_history_gap();
+        }
     }
 
     pub fn session_id(&self) -> &str {
@@ -785,6 +861,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use std::thread;
+    use std::time::Duration;
 
     /// Captures the prompt it was given, then answers without tool calls.
     struct RecordingModel {

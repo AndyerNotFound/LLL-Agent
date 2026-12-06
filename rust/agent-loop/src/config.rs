@@ -9,6 +9,12 @@ pub struct AgentConfig {
     pub max_subagent_parallelism: usize,
     pub max_background_tasks: usize,
     pub background_worker_threads: usize,
+    /// Permit children to select a route explicitly registered by the model adapter.
+    pub subagent_model_selection: bool,
+    /// Route approval-required child tools to an ancestor agent or the host user,
+    /// instead of the host ApprovalHandler. Disable to retain the host policy.
+    /// Unanswered approvals have a five-minute fallback when child timeouts are off.
+    pub subagent_tool_approval: bool,
     pub max_agent_depth: usize,
     /// Legacy retry budget for custom, non-network-managed model adapters.
     pub max_retries: usize,
@@ -40,6 +46,8 @@ impl Default for AgentConfig {
             max_subagent_parallelism: 2,
             max_background_tasks: 64,
             background_worker_threads: 4,
+            subagent_model_selection: false,
+            subagent_tool_approval: true,
             max_agent_depth: 3,
             max_retries: 3,
             network: crate::network::NetworkConfig::default(),
