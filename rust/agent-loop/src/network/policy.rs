@@ -84,9 +84,7 @@ pub(super) fn validate_proxy(route: &ProxyRoute) -> Result<Option<Url>, NetworkE
         || parsed.query().is_some()
         || parsed.fragment().is_some()
         || !matches!(parsed.path(), "" | "/")
-        || parsed
-            .port_or_known_default()
-            .is_none_or(|port| port == 0)
+        || parsed.port_or_known_default().is_none_or(|port| port == 0)
         || password.is_some() && username.is_none()
         || username
             .as_ref()

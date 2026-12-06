@@ -63,7 +63,7 @@ impl Traffic {
                 previous
                     .status
                     .get(uid)
-                    .map_or(true, |&(old_revision, old_count)| {
+                    .is_none_or(|&(old_revision, old_count)| {
                         revision > old_revision || count > old_count
                     })
             })
