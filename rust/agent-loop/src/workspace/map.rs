@@ -9,7 +9,7 @@
 //! canonical root, symlinks are never followed, and every rendered path is the
 //! masked form the model already uses.
 
-use super::{Workspace, WorkspaceError};
+use super::{Workspace, WorkspaceError, WorkspaceErrorKind};
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use std::fs;

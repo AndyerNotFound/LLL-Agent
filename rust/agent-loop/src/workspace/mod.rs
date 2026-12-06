@@ -201,11 +201,12 @@ impl Workspace {
         config.max_output_bytes = config.max_output_bytes.min(MAX_OUTPUT_CEILING);
         config.max_command_millis = config.max_command_millis.min(MAX_COMMAND_CEILING);
         config.map_max_files = config.map_max_files.min(MAX_MAP_CEILING);
+        let strict = strict_live || config.strict;
         config.root = Some(guard.root().to_path_buf());
         Ok(Arc::new(Self {
             config,
             guard,
-            strict: strict_live || config.strict,
+            strict,
         }))
     }
 

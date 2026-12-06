@@ -463,7 +463,7 @@ mod tests {
     use std::fs;
     use std::sync::Arc;
 
-    fn workspace(name: &str, strict: bool, config: WorkspaceConfig) -> (PathBuf, Arc<Workspace>) {
+    fn open(name: &str, strict: bool, config: WorkspaceConfig) -> (PathBuf, Arc<Workspace>) {
         let root = std::env::temp_dir().join(format!(
             "lll-workspace-run-{name}-{}-{:016x}",
             std::process::id(),
@@ -494,7 +494,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_masked_absolute_argument_reads_the_workspace_copy() {
-        let (root, workspace) = workspace("masked-arg", true, WorkspaceConfig::default());
+        let (root, workspace) = open("masked-arg", true, WorkspaceConfig::default());
         let outcome = workspace
             .run(&request("cat", &["/hello.txt"]), None)
             .expect("run");
@@ -507,7 +507,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_host_path_argument_does_not_escape_through_the_rewrite() {
-        let (root, workspace) = workspace("escape-arg", true, WorkspaceConfig::default());
+        let (root, workspace) = open("escape-arg", true, WorkspaceConfig::default());
         let outcome = workspace
             .run(&request("cat", &["/etc/passwd"]), None)
             .expect("run");
@@ -524,7 +524,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_working_directory_stays_inside_the_workspace() {
-        let (root, workspace) = workspace("cwd", true, WorkspaceConfig::default());
+        let (root, workspace) = open("cwd", true, WorkspaceConfig::default());
         let outcome = workspace
             .run(
                 &CommandRequest {
@@ -553,7 +553,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_strict_workspace_refuses_network_programs() {
-        let (root, workspace) = workspace("network", true, WorkspaceConfig::default());
+        let (root, workspace) = open("network", true, WorkspaceConfig::default());
         let error = workspace.run(&request("curl", &["https://example.com"]), None);
         let error = error.unwrap_err();
         assert_eq!(error.kind(), WorkspaceErrorKind::Denied);
@@ -567,7 +567,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_allowed_program_passes_the_network_gate() {
-        let (root, workspace) = workspace(
+        let (root, workspace) = open(
             "network-allow",
             true,
             WorkspaceConfig {
@@ -589,7 +589,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn deny_rules_and_the_allowlist_gate_the_command() {
-        let (root, workspace) = workspace(
+        let (root, workspace) = open(
             "rules",
             false,
             WorkspaceConfig {
@@ -607,7 +607,7 @@ mod tests {
         assert!(error.to_string().contains("no deletions"));
         let _ = fs::remove_dir_all(root);
 
-        let (root, workspace) = workspace(
+        let (root, workspace) = open(
             "allowlist",
             false,
             WorkspaceConfig {
@@ -628,7 +628,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_is_bounded_and_a_timeout_kills_the_child() {
-        let (root, workspace) = workspace(
+        let (root, workspace) = open(
             "limits",
             false,
             WorkspaceConfig {
@@ -658,7 +658,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cancellation_stops_a_running_command() {
-        let (root, workspace) = workspace("cancel", false, WorkspaceConfig::default());
+        let (root, workspace) = open("cancel", false, WorkspaceConfig::default());
         let token = CancellationToken::default();
         let child = token.clone();
         std::thread::spawn(move || {
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn arguments_are_rewritten_only_when_masked() {
-        let (root, workspace) = workspace("rewrite", true, WorkspaceConfig::default());
+        let (root, workspace) = open("rewrite", true, WorkspaceConfig::default());
         let rewritten = workspace
             .rewrite_arguments(&[
                 "/hello.txt".into(),
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(rewritten[4], "https://example.com/a");
         let _ = fs::remove_dir_all(root);
 
-        let (root, relaxed) = workspace("rewrite-off", false, WorkspaceConfig::default());
+        let (root, relaxed) = open("rewrite-off", false, WorkspaceConfig::default());
         let rewritten = relaxed
             .rewrite_arguments(&["/hello.txt".into()])
             .expect("rewrite");
@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     fn a_program_path_must_exist_inside_the_workspace() {
-        let (root, workspace) = workspace("program", true, WorkspaceConfig::default());
+        let (root, workspace) = open("program", true, WorkspaceConfig::default());
         let error = workspace
             .run(&request("/bin/sh", &["-c", "true"]), None)
             .unwrap_err();
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn malformed_requests_are_rejected_before_any_child_starts() {
-        let (root, workspace) = workspace("validate", false, WorkspaceConfig::default());
+        let (root, workspace) = open("validate", false, WorkspaceConfig::default());
         assert!(workspace.run(&request("  ", &[]), None).is_err());
         assert!(workspace
             .run(
