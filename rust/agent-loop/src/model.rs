@@ -21,6 +21,15 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Opaque, provider-owned replay data for this turn, namespaced by protocol
+    /// id (see [`crate::providers::protocol::Protocol::metadata_namespace`]).
+    ///
+    /// Provider codecs read only their own namespace and build request bodies
+    /// field by field; this value is never forwarded verbatim to a provider.
+    /// Codecs that cannot replay a namespace marked `{"required": true}` for the
+    /// target protocol return a redacted error instead of dropping it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_metadata: Option<Value>,
 }
 
 impl Message {
@@ -40,6 +49,7 @@ impl Message {
             tool_calls,
             tool_call_id: None,
             name: None,
+            provider_metadata: None,
         }
     }
     pub fn tool(
@@ -53,6 +63,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
             name: Some(name.into()),
+            provider_metadata: None,
         }
     }
     fn plain(role: Role, content: impl Into<String>) -> Self {
@@ -62,7 +73,21 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
+            provider_metadata: None,
         }
+    }
+    /// Attach opaque provider replay data; see [`Message::provider_metadata`].
+    pub fn with_provider_metadata(mut self, metadata: Value) -> Self {
+        self.provider_metadata = Some(metadata);
+        self
+    }
+    /// Provider replay data for one protocol namespace, if present.
+    pub fn metadata_for(&self, namespace: &str) -> Option<&Value> {
+        self.provider_metadata.as_ref()?.get(namespace)
+    }
+    /// Text view of the message content (`""` when absent).
+    pub fn text(&self) -> &str {
+        self.content.as_deref().unwrap_or("")
     }
 }
 
@@ -95,7 +120,7 @@ impl ToolCall {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
@@ -113,6 +138,28 @@ impl Usage {
                 .saturating_add(other.completion_tokens),
         }
     }
+}
+
+/// One increment of a streaming model reply.
+///
+/// Native provider adapters emit these as bytes arrive. The terminal [`Reply`]
+/// remains authoritative: a sink that renders events must never execute tools
+/// from [`ModelEvent::ToolCallDelta`] alone, because deltas may be truncated,
+/// superseded, or belong to a refusal that produces no tool call at all.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelEvent {
+    /// Append this text to the assistant content.
+    TextDelta(String),
+    /// One fragment of a tool call. `index` is the provider's stable slot for the
+    /// call within this reply; `id` and `name` are present once known.
+    ToolCallDelta {
+        index: usize,
+        id: Option<String>,
+        name: Option<String>,
+        arguments: String,
+    },
+    /// Token accounting, emitted when the provider reports it.
+    Usage(Usage),
 }
 
 #[derive(Clone, Debug)]

@@ -48,6 +48,18 @@ impl AgentLoop {
             .iter()
             .map(|outcome| outcome.result.clone())
             .collect();
+        if self.foreground {
+            for result in &results {
+                self.runtime.inbox().publish_tool_result(
+                    &self.session_id,
+                    &self.agent_id,
+                    self.turn_id,
+                    &result.name,
+                    &result.call_id,
+                    result.render(),
+                );
+            }
+        }
         self.messages.extend(Harness::tool_messages(&results));
         if self.optimizer.is_some() {
             let observable = self.world_is_observable();

@@ -54,6 +54,12 @@ impl NetworkError {
         self.request_not_sent = true;
         self
     }
+
+    /// True when the transport knows the request body was never written, so a
+    /// failover to another credential cannot duplicate a side effect.
+    pub fn request_was_not_sent(&self) -> bool {
+        self.request_not_sent
+    }
 }
 
 impl fmt::Display for NetworkError {

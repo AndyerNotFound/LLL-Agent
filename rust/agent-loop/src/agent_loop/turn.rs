@@ -197,6 +197,15 @@ impl AgentLoop {
             let routed = Harness::receive(reply);
             progress.usage = progress.usage.plus(routed.usage);
             progress.last_text = routed.text;
+            if self.foreground && !progress.last_text.is_empty() {
+                runtime.inbox().publish_speech(
+                    &self.session_id,
+                    &self.agent_id,
+                    self.turn_id,
+                    &progress.last_text,
+                    routed.usage,
+                );
+            }
             let calls = routed.tool_calls;
             self.messages.push(routed.assistant_message);
             if !calls.is_empty() {
@@ -403,6 +412,24 @@ impl AgentLoop {
     }
 
     fn result(&self, status: RunStatus, error: Option<String>, progress: Progress) -> RunResult {
+        if self.foreground {
+            let outcome = match status {
+                RunStatus::Completed => crate::inbox::TakeOutcome::Completed,
+                RunStatus::MaxSteps => crate::inbox::TakeOutcome::StepLimit,
+                RunStatus::Aborted => crate::inbox::TakeOutcome::Aborted,
+                RunStatus::Error => crate::inbox::TakeOutcome::Error,
+            };
+            let text = error
+                .clone()
+                .unwrap_or_else(|| progress.last_text.clone());
+            self.runtime.inbox().publish_run_end(
+                &self.session_id,
+                &self.agent_id,
+                self.turn_id,
+                outcome,
+                text,
+            );
+        }
         RunResult {
             status,
             session_id: self.session_id.clone(),

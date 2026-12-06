@@ -389,6 +389,7 @@ pub fn parse_reply(text: &str) -> Result<Reply, String> {
             tool_calls: calls,
             tool_call_id: None,
             name: None,
+            provider_metadata: None,
         },
         usage,
     })

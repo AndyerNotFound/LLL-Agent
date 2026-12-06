@@ -5,6 +5,7 @@ pub(crate) use self::feedback::{
 };
 
 use crate::feedback::{FeedbackEvent, FeedbackId};
+use crate::model::Usage;
 use crate::task::{TaskKind, TaskMode, TaskRecord, TaskState};
 use crate::tool::CancellationToken;
 use std::collections::{HashMap, VecDeque};
@@ -81,6 +82,78 @@ pub struct InboxMessage {
     pub content: String,
 }
 
+/// What a foreground agent produced at one point in a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeKind {
+    /// Assistant text accepted into the transcript.
+    Speech,
+    /// One rendered tool result.
+    ToolResult,
+    /// The run stopped, whether it completed or not.
+    Terminal,
+}
+
+impl TakeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Speech => "speech",
+            Self::ToolResult => "tool_result",
+            Self::Terminal => "terminal",
+        }
+    }
+}
+
+/// How a foreground run ended, mirrored from `RunStatus` without coupling the
+/// inbox to the agent-loop type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeOutcome {
+    Completed,
+    StepLimit,
+    Aborted,
+    Error,
+}
+
+impl TakeOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::StepLimit => "step_limit",
+            Self::Aborted => "aborted",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// One unit of foreground output harvested by the host.
+///
+/// Takes are deliberately separate from [`InboxMessage`]: task traffic is fed
+/// back into the model as system messages, while takes are only ever read by the
+/// host. A take is addressed to the agent that produced it, so several agents in
+/// one session can be consumed independently.
+#[derive(Clone, Debug)]
+pub struct Take {
+    /// Inbox-assigned, monotonic within this runtime.
+    pub uid: String,
+    pub session_id: String,
+    pub agent_id: String,
+    /// Foreground turn number, starting at one.
+    pub turn: u64,
+    pub kind: TakeKind,
+    pub text: String,
+    /// Set on [`TakeKind::ToolResult`].
+    pub tool: Option<String>,
+    /// Set on [`TakeKind::ToolResult`].
+    pub call_id: Option<String>,
+    /// Token accounting for the assistant turn; zero for other kinds.
+    pub usage: Usage,
+    /// Set on [`TakeKind::Terminal`].
+    pub outcome: Option<TakeOutcome>,
+}
+
+/// Upper bound on undrained takes per address. The oldest take is dropped first so
+/// a host that stops draining cannot grow a long-lived runtime without bound.
+const TAKE_LIMIT_PER_AGENT: usize = 256;
+
 /// Parent-owned mailbox with separate feedback and background task channels:
 ///
 /// * `priority` — released observations, reserved before ordinary model inputs.
@@ -104,6 +177,8 @@ struct InboxState {
     status_per_task: HashMap<String, usize>,
     terminal: VecDeque<InboxMessage>,
     terminal_uids: HashMap<String, ()>,
+    takes: VecDeque<Take>,
+    next_take: u64,
 }
 
 impl Inbox {
@@ -398,6 +473,121 @@ impl Inbox {
             .collect()
     }
 
+    /// Record assistant text accepted into the foreground transcript.
+    pub fn publish_speech(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        turn: u64,
+        text: impl Into<String>,
+        usage: Usage,
+    ) {
+        self.push_take(Take {
+            uid: String::new(),
+            session_id: session_id.into(),
+            agent_id: agent_id.into(),
+            turn,
+            kind: TakeKind::Speech,
+            text: text.into(),
+            tool: None,
+            call_id: None,
+            usage,
+            outcome: None,
+        });
+    }
+
+    /// Record one rendered tool result produced by the foreground agent.
+    pub fn publish_tool_result(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        turn: u64,
+        tool: &str,
+        call_id: &str,
+        text: impl Into<String>,
+    ) {
+        self.push_take(Take {
+            uid: String::new(),
+            session_id: session_id.into(),
+            agent_id: agent_id.into(),
+            turn,
+            kind: TakeKind::ToolResult,
+            text: text.into(),
+            tool: Some(tool.into()),
+            call_id: Some(call_id.into()),
+            usage: Usage::default(),
+            outcome: None,
+        });
+    }
+
+    /// Record the end of a foreground run.
+    pub fn publish_run_end(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        turn: u64,
+        outcome: TakeOutcome,
+        text: impl Into<String>,
+    ) {
+        self.push_take(Take {
+            uid: String::new(),
+            session_id: session_id.into(),
+            agent_id: agent_id.into(),
+            turn,
+            kind: TakeKind::Terminal,
+            text: text.into(),
+            tool: None,
+            call_id: None,
+            usage: Usage::default(),
+            outcome: Some(outcome),
+        });
+    }
+
+    fn push_take(&self, take: Take) {
+        let mut state = self.inner.lock().expect("inbox poisoned");
+        state.next_take = state.next_take.saturating_add(1);
+        let uid = format!("take-{}", state.next_take);
+        let same_address = |queued: &Take| {
+            queued.session_id == take.session_id && queued.agent_id == take.agent_id
+        };
+        if state.takes.iter().filter(|queued| same_address(queued)).count()
+            >= TAKE_LIMIT_PER_AGENT
+        {
+            if let Some(index) = state.takes.iter().position(same_address) {
+                state.takes.remove(index);
+            }
+        }
+        state.takes.push_back(Take { uid, ..take });
+    }
+
+    /// Consume the takes produced by one foreground agent.
+    pub fn drain_takes_for(&self, session_id: &str, agent_id: &str) -> Vec<Take> {
+        let mut state = self.inner.lock().expect("inbox poisoned");
+        let mut delivered = Vec::new();
+        let mut pending = VecDeque::new();
+        while let Some(take) = state.takes.pop_front() {
+            if take.session_id == session_id && take.agent_id == agent_id {
+                delivered.push(take);
+            } else {
+                pending.push_back(take);
+            }
+        }
+        state.takes = pending;
+        delivered
+    }
+
+    /// Non-consuming view of the takes waiting for one foreground agent.
+    pub fn pending_takes_for(&self, session_id: &str, agent_id: &str) -> Vec<Take> {
+        self.inner
+            .lock()
+            .expect("inbox poisoned")
+            .takes
+            .iter()
+            .filter(|take| take.session_id == session_id && take.agent_id == agent_id)
+            .cloned()
+            .collect()
+    }
+
     /// Drop every trace of a task. Used when a task record is reclaimed.
     pub fn forget(&self, uid: &str) {
         let mut state = self.inner.lock().expect("inbox poisoned");
@@ -570,5 +760,54 @@ mod tests {
         assert!(inbox.latest("bg-1").is_none());
         assert_eq!(inbox.pending_status_count(), 0);
         assert_eq!(inbox.pending_message_count(), 0);
+    }
+
+    #[test]
+    fn takes_are_harvested_per_agent_and_never_enter_task_mail() {
+        let inbox = Inbox::new();
+        inbox.publish_speech(
+            "s",
+            "main",
+            1,
+            "hello",
+            Usage {
+                prompt_tokens: 3,
+                completion_tokens: 2,
+            },
+        );
+        inbox.publish_tool_result("s", "main", 1, "echo", "call-1", "OK: hello");
+        inbox.publish_run_end("s", "main", 1, TakeOutcome::Completed, "hello");
+        inbox.publish_speech("s", "other", 1, "elsewhere", Usage::default());
+
+        let takes = inbox.drain_takes_for("s", "main");
+        assert_eq!(takes.len(), 3);
+        assert_eq!(takes[0].kind, TakeKind::Speech);
+        assert_eq!(takes[0].usage.total(), 5);
+        assert_eq!(takes[1].kind, TakeKind::ToolResult);
+        assert_eq!(takes[1].tool.as_deref(), Some("echo"));
+        assert_eq!(takes[1].call_id.as_deref(), Some("call-1"));
+        assert_eq!(takes[2].outcome, Some(TakeOutcome::Completed));
+        assert!(takes.iter().all(|take| take.uid.starts_with("take-")));
+
+        assert_eq!(inbox.pending_takes_for("s", "main").len(), 0);
+        assert_eq!(inbox.pending_takes_for("s", "other").len(), 1);
+        assert_eq!(inbox.pending_message_count(), 0);
+        assert_eq!(inbox.pending_status_count(), 0);
+    }
+
+    #[test]
+    fn take_queue_keeps_the_newest_output_under_the_cap() {
+        let inbox = Inbox::new();
+        for index in 0..TAKE_LIMIT_PER_AGENT + 2 {
+            inbox.publish_speech("s", "main", 1, format!("t{index}"), Usage::default());
+        }
+
+        let takes = inbox.drain_takes_for("s", "main");
+        assert_eq!(takes.len(), TAKE_LIMIT_PER_AGENT);
+        assert_eq!(takes[0].text, "t2");
+        assert_eq!(
+            takes[TAKE_LIMIT_PER_AGENT - 1].text,
+            format!("t{}", TAKE_LIMIT_PER_AGENT + 1)
+        );
     }
 }
