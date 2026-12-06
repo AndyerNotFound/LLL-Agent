@@ -1,0 +1,55 @@
+name: Rust CLI checks
+
+on:
+  push:
+    branches: [main, core/agent-loop]
+    paths: ['crates/**', '.github/workflows/cli-check.yml']
+  pull_request:
+    paths: ['crates/**', '.github/workflows/cli-check.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/lll-agent-cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+      - name: Formatting
+        run: cargo +1.97.1 fmt --all -- --check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: cargo +1.97.1 check --locked --all-targets
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: cargo +1.97.1 clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo +1.97.1 test --locked
+
+      # Keep formatting reproducible when the editing Workspace has no Rust tools.
+      # CI returns artifacts but never receives repository write permission.
+      - name: Prepare formatted source
+        if: ${{ always() && matrix.os == 'ubuntu-24.04' }}
+        run: cargo +1.97.1 fmt --all
+      - name: Upload formatted source
+        if: ${{ always() && matrix.os == 'ubuntu-24.04' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-formatted-source
+          path: |
+            crates/lll-agent-cli/src
+            crates/lll-agent-cli/tests

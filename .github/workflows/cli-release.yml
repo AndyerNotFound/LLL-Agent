@@ -1,0 +1,227 @@
+name: Native CLI distribution
+
+on:
+  push:
+    branches: [main, core/agent-loop]
+    tags: ['cli-v*']
+    paths: ['crates/**', 'install/**', 'packaging/**', 'dist-workspace.toml', '.github/workflows/cli-release.yml']
+  pull_request:
+    paths: ['crates/**', 'install/**', 'packaging/**', 'dist-workspace.toml', '.github/workflows/cli-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-distribution-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  RUSTUP_TOOLCHAIN: 1.97.1
+  CARGO_TERM_COLOR: never
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install script linters
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y shellcheck
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: ruff==0.14.8
+      - name: Lint installers and packaging
+        run: |
+          sh -n install/install.sh
+          shellcheck --severity=warning install/install.sh
+          ruff check --select E9,F63,F7,F82 packaging install/tests
+      - name: Fault injection and DEB policy tests (no native compilation)
+        run: |
+          python3 -B -m unittest discover -s install/tests -p 'test_posix.py' -v
+          python3 -B -m unittest discover -s packaging/tests -v
+
+  desktop:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy --target ${{ matrix.target }}
+      - name: Linux musl C toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_$(echo "$TARGET" | tr 'a-z-' 'A-Z_')_LINKER=musl-gcc" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Format / type check / lint / tests
+        shell: bash
+        working-directory: crates/lll-agent-cli
+        run: |
+          cargo fmt --all -- --check
+          cargo check --locked --all-targets --target "$TARGET"
+          cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+          cargo test --locked --target "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Download and verify pinned cargo-dist
+        shell: bash
+        run: |
+          python packaging/install_dist.py "$RUNNER_TEMP/dist-bin"
+          echo "$RUNNER_TEMP/dist-bin" >> "$GITHUB_PATH"
+      - name: Build native archive (and per-user MSI on Windows)
+        shell: bash
+        run: |
+          VERSION=$(python -c 'import tomllib; print(tomllib.load(open("crates/lll-agent-cli/Cargo.toml","rb"))["package"]["version"])')
+          dist build --artifacts=local --target "$TARGET" --tag "v$VERSION" --output-format=json > "$RUNNER_TEMP/dist-result.json"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Actual POSIX archive install and uninstall
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python3 packaging/smoke_posix.py "target/distrib/lll-agent-$TARGET.tar.gz"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Windows PowerShell 5.1 installer fault tests
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Expand-Archive -LiteralPath target/distrib/lll-agent-x86_64-pc-windows-msvc.zip -DestinationPath "$env:RUNNER_TEMP/cli-test-bin"
+          & install/tests/windows.ps1 -BinaryPath "$env:RUNNER_TEMP/cli-test-bin/lll-agent.exe"
+      - name: Actual per-user MSI install and uninstall
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: '& install/tests/msi.ps1 -MsiPath target/distrib/lll-agent-x86_64-pc-windows-msvc.msi'
+      - name: Upload desktop outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: |
+            target/distrib/lll-agent-*.tar.gz
+            target/distrib/lll-agent-*.zip
+            target/distrib/lll-agent-*.msi
+          if-no-files-found: error
+          retention-days: 7
+
+  termux:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and Android NDK
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component clippy --target aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
+          NDK_BIN="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$NDK_BIN/llvm-ar" >> "$GITHUB_ENV"
+          # 16 KiB page alignment for current Android arm64 devices.
+          echo 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384' >> "$GITHUB_ENV"
+      - name: Android type check, lint and single release build
+        working-directory: crates/lll-agent-cli
+        run: |
+          cargo check --locked --all-targets --target aarch64-linux-android
+          cargo clippy --locked --all-targets --target aarch64-linux-android -- -D warnings
+          cargo build --locked --profile dist --target aarch64-linux-android
+      - name: Validate Bionic ABI and package for Termux APT
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/lll-agent-cli/Cargo.toml","rb"))["package"]["version"])')
+          export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          python3 packaging/termux/build_deb.py --binary crates/lll-agent-cli/target/aarch64-linux-android/dist/lll-agent --version "$VERSION" --output-dir termux-output
+          dpkg-deb --info termux-output/lll-agent_*.deb
+          dpkg-deb --contents termux-output/lll-agent_*.deb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-aarch64-linux-android
+          path: termux-output/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle:
+    needs: [desktop, termux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: cli-*
+          path: release-assets
+          merge-multiple: true
+      - name: Require all platforms and checksum every public asset
+        run: python3 packaging/assemble.py release-assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: bundle
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cli-release-bundle
+          path: release-assets
+      - name: Check exact tag and payload hashes
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/lll-agent-cli/Cargo.toml","rb"))["package"]["version"])')
+          test "$GITHUB_REF_NAME" = "cli-v$VERSION"
+          cd release-assets
+          sha256sum --check SHA256SUMS
+      - name: Attest release assets with GitHub OIDC
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release-assets/*
+      - name: Stage a draft and validate actual GitHub attachment names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft --prerelease --latest=false --title "LLL-Agent CLI ${GITHUB_REF_NAME#cli-v}" --notes-file docs/cli-preview-release.md
+          python3 packaging/verify_published.py release-assets "$GITHUB_REF_NAME"
+      - name: Publish only the verified draft (never APK canary/latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false

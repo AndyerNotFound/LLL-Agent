@@ -1,0 +1,40 @@
+[package]
+name = "lll-agent"
+version = "0.1.0-preview.2"
+edition = "2024"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+description = "Native LLL-Agent preview: offline diagnostics and real tool-approval demos"
+repository = "https://github.com/AndyerNotFound/LLL-Agent"
+authors = ["LLL-Agent contributors"]
+publish = false
+readme = false
+
+[[bin]]
+name = "lll-agent"
+path = "src/main.rs"
+
+[dependencies]
+agent-inbox = { path = "../agent-inbox" }
+clap = { version = "=4.6.10", features = ["derive"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+directories = "=6.0.0"
+tempfile = "=3.27.0"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+# Keep unwind enabled: tool handlers are isolated with catch_unwind.
+
+[profile.dist]
+inherits = "release"
+
+[package.metadata.dist]
+dist = true
+
+[package.metadata.wix]
+upgrade-guid = "CD3935EB-BFE7-4E57-9E25-EE4320AFCC54"
+path-guid = "7E120F79-2D3F-4FB6-B4E2-0CB6342A6D31"
+license = false
+eula = false

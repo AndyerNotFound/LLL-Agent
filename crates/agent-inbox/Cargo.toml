@@ -1,0 +1,13 @@
+[package]
+name = "agent-inbox"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits", "uuid"] }
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"
+uuid = { version = "=1.29.3", features = ["v4"] }

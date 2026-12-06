@@ -1,0 +1,43 @@
+name: Rust agent inbox
+
+on:
+  push:
+    branches: [main, core/agent-loop]
+    paths:
+      - 'crates/agent-inbox/**'
+      - '.github/workflows/agent-inbox.yml'
+  pull_request:
+    paths:
+      - 'crates/agent-inbox/**'
+      - '.github/workflows/agent-inbox.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/agent-inbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+
+      - name: Check Rust formatting
+        run: cargo +1.97.1 fmt --all -- --check
+
+      - name: Type check
+        run: cargo +1.97.1 check --locked --all-targets
+
+      - name: Lint
+        run: cargo +1.97.1 clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo +1.97.1 test --locked

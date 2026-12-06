@@ -1,0 +1,39 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Derived from cargo-wix's Apache-2.0 template (Copyright 2017 Christopher R. Field).
+     Intentionally per-user and separate from script-managed installations. -->
+<Wix xmlns='http://schemas.microsoft.com/wix/2006/wi'>
+  <Product Id='*' Name='LLL-Agent CLI preview' Language='1033' Version='$(var.Version)'
+      Manufacturer='LLL-Agent contributors' UpgradeCode='CD3935EB-BFE7-4E57-9E25-EE4320AFCC54'>
+    <Package InstallerVersion='450' Compressed='yes' InstallScope='perUser' InstallPrivileges='limited'/>
+    <MajorUpgrade Schedule='afterInstallInitialize' AllowSameVersionUpgrades='yes'
+        DowngradeErrorMessage='A newer LLL-Agent version is installed.'/>
+    <MediaTemplate EmbedCab='yes'/>
+    <Directory Id='TARGETDIR' Name='SourceDir'>
+      <Directory Id='LocalAppDataFolder'>
+        <Directory Id='APPLICATIONFOLDER' Name='LLL-Agent-MSI'>
+          <Directory Id='Bin' Name='bin'>
+            <Component Id='Binary' Guid='2C389FB3-EE13-4B16-9A55-A9470D46D802' Win64='yes'>
+              <File Id='AgentExe' Name='lll-agent.exe' Source='$(var.CargoTargetBinDir)\lll-agent.exe'/>
+              <RegistryValue Root='HKCU' Key='Software\LLL-Agent\MSI' Name='Version' Value='$(var.Version)' Type='string' KeyPath='yes'/>
+              <RemoveFolder Id='RemoveBin' On='uninstall'/>
+            </Component>
+            <Component Id='Path' Guid='7E120F79-2D3F-4FB6-B4E2-0CB6342A6D31' Win64='yes'>
+              <RegistryValue Root='HKCU' Key='Software\LLL-Agent\MSI' Name='Path' Value='[Bin]' Type='string' KeyPath='yes'/>
+              <Environment Id='UserPath' Name='PATH' Value='[Bin]' Permanent='no' Part='last' Action='set' System='no'/>
+            </Component>
+          </Directory>
+          <Component Id='License' Guid='0FDB0119-4D93-468B-91D1-2C5724F0B655' Win64='yes'>
+            <File Id='LicenseFile' Name='LICENSE' Source='$(sys.SOURCEFILEDIR)..\..\..\LICENSE'/>
+            <RegistryValue Root='HKCU' Key='Software\LLL-Agent\MSI' Name='License' Value='AGPL-3.0-or-later' Type='string' KeyPath='yes'/>
+            <RemoveFolder Id='RemoveApp' On='uninstall'/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id='Application' Title='LLL-Agent' Level='1'>
+      <ComponentRef Id='Binary'/><ComponentRef Id='Path'/><ComponentRef Id='License'/>
+    </Feature>
+    <Property Id='ARPHELPLINK' Value='https://github.com/AndyerNotFound/LLL-Agent'/>
+    <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
+  </Product>
+</Wix>
