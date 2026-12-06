@@ -146,8 +146,7 @@ impl TestModel {
             .lock()
             .expect("prompt log poisoned")
             .iter()
-            .filter(|prompt| prompt.depth == depth && prompt.assistant_turns == assistant_turns)
-            .next_back()
+            .rfind(|prompt| prompt.depth == depth && prompt.assistant_turns == assistant_turns)
             .cloned()
             .unwrap_or_else(|| {
                 panic!("no model call recorded at depth {depth} with {assistant_turns} committed turns")

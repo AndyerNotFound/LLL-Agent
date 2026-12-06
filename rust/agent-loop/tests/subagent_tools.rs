@@ -780,3 +780,27 @@ fn reroll_allocates_a_new_uid_and_keeps_the_source_record() {
         "the rerolled agent runs to completion"
     );
 }
+
+
+#[test]
+fn duplicate_request_fields_are_rejected_before_any_work_is_admitted() {
+    let runtime = runtime(TestModel::answering());
+    let (_parent, context) = root(&runtime, "parent");
+    for (name, raw) in [
+        ("dispatch_sub_agent", r#"{"task":"first-value","task":"second-value"}"#),
+        ("query_sub_agent", r#"{"uid":"first-value","uid":"second-value"}"#),
+        ("control_sub_agent", r#"{"action":"cancel","action":"cancel"}"#),
+    ] {
+        let mut request = call("duplicate", name, json!({}));
+        request.function.arguments = raw.into();
+        let result = ToolLoop::execute_one(&context, &request);
+        assert!(result.error, "duplicate fields must be rejected for {name}");
+        assert!(result.content.contains("arguments do not match the tool schema"));
+        assert!(!result.content.contains("first-value"));
+        assert!(!result.content.contains("second-value"));
+    }
+    assert!(runtime.tasks().is_empty());
+    let mut request = call("empty", "query_sub_agent", json!({}));
+    request.function.arguments = "   ".into();
+    assert_eq!(payload(&ToolLoop::execute_one(&context, &request)), json!([]));
+}

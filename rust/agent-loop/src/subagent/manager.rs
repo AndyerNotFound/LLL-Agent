@@ -177,7 +177,7 @@ impl Supervisor {
         request: &DispatchRequest,
         uid: &str,
     ) -> Result<(AgentPreset, Option<Approver>), String> {
-        let parent = self
+        let mut parent = self
             .preset(&context.session_id, &context.agent_id)
             .unwrap_or_else(|| {
                 self.register_root(
@@ -188,6 +188,11 @@ impl Supervisor {
                     &context.cancellation,
                 )
             });
+        // Host roots keep the existing live registry semantics. A previously
+        // delegated child's capability snapshot must never widen automatically.
+        if parent.parent.is_none() {
+            parent.allowed_tools = runtime.tools().names();
+        }
         if parent.depth.saturating_add(1) >= parent.config.max_agent_depth {
             return Err(format!(
                 "maximum agent depth {} reached",

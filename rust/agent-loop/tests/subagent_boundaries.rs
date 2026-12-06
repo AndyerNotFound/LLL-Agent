@@ -250,3 +250,52 @@ fn raw_request_protocol_never_grants_the_user_actor_to_a_model() {
         ControlAction::Cancel
     );
 }
+
+
+#[test]
+fn host_registration_after_root_creation_only_reaches_new_delegations() {
+    let (entered, _ready) = mpsc::channel();
+    let model = Arc::new(BoundaryModel {
+        entered,
+        calls: AtomicUsize::new(0),
+        prompts: Mutex::default(),
+        interruptible: false,
+    });
+    let tools = ToolRegistry::new();
+    tools.register(SubAgentTool);
+    let runtime = AgentRuntime::new(AgentConfig::default(), model, tools);
+    let _parent = runtime.new_loop("s", "main", 0, true);
+    let context = runtime.subagent_context("s", "main").unwrap();
+    let old_child = runtime
+        .dispatch_subagent(&context, dispatch("before registration", false))
+        .unwrap();
+    assert!(!old_child.allowed_tools.iter().any(|name| name == "effect"));
+
+    let effects = Arc::new(AtomicUsize::new(0));
+    runtime.tools().register(Effect(effects.clone()));
+    let call = ToolCall {
+        id: "effect-1".into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: "effect".into(),
+            arguments: "{}".into(),
+        },
+    };
+    let root_result = lll_agent_loop::tool_loop::ToolLoop::execute_one(&context, &call);
+    assert!(!root_result.error, "root must retain the live host registry");
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+
+    let old_context = runtime.subagent_context("s", &old_child.uid).unwrap();
+    let old_result = lll_agent_loop::tool_loop::ToolLoop::execute_one(&old_context, &call);
+    assert!(old_result.error, "existing child permissions must not widen");
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+
+    let new_child = runtime
+        .dispatch_subagent(&context, dispatch("after registration", false))
+        .unwrap();
+    assert!(new_child.allowed_tools.iter().any(|name| name == "effect"));
+    let new_context = runtime.subagent_context("s", &new_child.uid).unwrap();
+    let new_result = lll_agent_loop::tool_loop::ToolLoop::execute_one(&new_context, &call);
+    assert!(!new_result.error);
+    assert_eq!(effects.load(Ordering::SeqCst), 2);
+}

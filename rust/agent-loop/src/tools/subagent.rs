@@ -142,7 +142,13 @@ pub(super) fn strict_request<T: DeserializeOwned>(
             }
         }
     }
-    serde_json::from_value(arguments)
+    // Deserializing the original object preserves serde's duplicate-field
+    // checks. Going through Value here would silently accept the last copy.
+    let raw = match call.function.arguments.trim() {
+        "" => "{}",
+        raw => raw,
+    };
+    serde_json::from_str(raw)
         .map_err(|_| format!("{tool}: arguments do not match the tool schema"))
 }
 

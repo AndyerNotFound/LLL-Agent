@@ -122,7 +122,13 @@ impl AgentRuntime {
     pub(crate) fn agent_tools(&self, session: &str, agent: &str) -> ToolRegistry {
         self.subagent_supervisor()
             .preset(session, agent)
-            .map(|preset| self.tools().restricted(&preset.allowed_tools))
+            .map(|preset| {
+                if preset.parent.is_none() {
+                    self.tools().clone()
+                } else {
+                    self.tools().restricted(&preset.allowed_tools)
+                }
+            })
             .unwrap_or_else(|| {
                 if agent.starts_with("agent-") {
                     ToolRegistry::new()
@@ -136,7 +142,8 @@ impl AgentRuntime {
         self.subagent_supervisor()
             .preset(session, agent)
             .map_or(!agent.starts_with("agent-"), |preset| {
-                preset.allowed_tools.iter().any(|tool| tool == name)
+                preset.parent.is_none()
+                    || preset.allowed_tools.iter().any(|tool| tool == name)
             })
     }
 

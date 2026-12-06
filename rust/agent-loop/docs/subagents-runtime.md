@@ -36,8 +36,13 @@ instruction, effective AgentConfig, session, network/model adapter, and tool
 implementations. Provider credentials and host network identities stay in the
 shared runtime, not in model-visible presets.
 
-An omitted `allowed_tools` inherits the parent's tool set. An explicit list,
-including an empty list, only narrows it. Unknown tools and attempts to restore a
+An omitted `allowed_tools` inherits the parent's tool set. Host roots retain the
+live registered tool set, including tools registered after constructing a root.
+Existing delegated conversations keep their captured capabilities; a newly
+registered root tool is available only to later delegations, not retroactively
+granted to existing children. Register tools before the first run when using the
+optimizer's frozen schema prefix. An explicit list, including an empty list, only
+narrows the captured set. Unknown tools and attempts to restore a
 tool absent from the parent are rejected. The same policy is checked when tools
 execute; hiding a schema alone is not authorization.
 
