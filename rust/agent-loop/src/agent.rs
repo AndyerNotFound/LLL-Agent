@@ -33,7 +33,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The stages this module wires together, in order.
-pub const PIPELINE: &str = "user input -> provider routing -> network -> harness -> tools -> inbox";
+pub const PIPELINE: &str =
+    "user input -> provider routing -> network -> harness -> tool approval -> outbox -> tools -> inbox";
 
 /// A foreground agent with its runtime and conversation state.
 pub struct GenericAgent {

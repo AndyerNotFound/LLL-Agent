@@ -8,12 +8,16 @@ use crate::inbox::{Inbox, TaskSnapshot, TaskStatusUpdate};
 use crate::model::{Message, ModelClient, Role, Usage};
 use crate::network::{NetworkClient, NetworkError, StrictSecurityMode};
 use crate::optimization::{GoalReport, GoalState, Optimizer};
+use crate::outbox::{
+    Outbox, OutboxAdmission, OutboxLane, OutboxLimits, OutboxRequest, WorkerAdmission,
+};
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 /// Outcome of admitting a background task.
 ///
@@ -39,6 +43,9 @@ pub struct TaskSpec {
     /// Deliver the terminal record to the parent's ordinary inbox.
     pub notify_parent: bool,
     pub agent_uid: Option<String>,
+    /// How a sub-agent round joins the outbox. `Queue` waits for a permit; `Try` is the
+    /// control-plane shape that refuses instead of queueing.
+    pub admission: OutboxAdmission,
 }
 
 impl TaskSpec {
@@ -50,6 +57,7 @@ impl TaskSpec {
             idempotency_key: String::new(),
             notify_parent: true,
             agent_uid: None,
+            admission: OutboxAdmission::Queue,
         }
     }
 
@@ -65,6 +73,11 @@ impl TaskSpec {
 
     pub fn with_parent_notification(mut self, enabled: bool) -> Self {
         self.notify_parent = enabled;
+        self
+    }
+
+    pub fn with_admission(mut self, admission: OutboxAdmission) -> Self {
+        self.admission = admission;
         self
     }
 }
@@ -87,14 +100,13 @@ struct RuntimeInner {
     subagents: crate::subagent::Supervisor,
     active_background: Arc<AtomicUsize>,
     active_subagents: Arc<AtomicUsize>,
-    subagent_slots: Mutex<()>,
     task_slots: Mutex<()>,
     task_cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
     background_pool: threadpool::ThreadPool,
     tool_pool: threadpool::ThreadPool,
-    /// Shared by the root loop and every managed child: `max_tool_parallelism` bounds the
-    /// total number of tool bodies, not the number per agent.
-    tool_slots: Arc<crate::tool_slots::ToolSlots>,
+    /// Ordered admission shared by the root loop and every managed child. The tool lane
+    /// bounds bodies and the sub-agent lane bounds dispatched rounds.
+    outbox: Outbox,
 }
 
 impl AgentRuntime {
@@ -119,7 +131,11 @@ impl AgentRuntime {
     ) -> Self {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
-        let tool_slots = crate::tool_slots::ToolSlots::with_limit(tool_workers);
+        let outbox = Outbox::with_limits(OutboxLimits {
+            tool: tool_workers,
+            subagent: config.max_subagent_parallelism,
+            per_tool: config.tool_parallel_limits.clone(),
+        });
         let feedback = Feedback::with_priority(inbox.priority.clone());
         Self {
             inner: Arc::new(RuntimeInner {
@@ -135,12 +151,11 @@ impl AgentRuntime {
                 subagents: crate::subagent::Supervisor::default(),
                 active_background: Arc::new(AtomicUsize::new(0)),
                 active_subagents: Arc::new(AtomicUsize::new(0)),
-                subagent_slots: Mutex::new(()),
                 task_slots: Mutex::new(()),
                 task_cancellations: Arc::new(Mutex::new(HashMap::new())),
                 background_pool: threadpool::ThreadPool::new(background_workers),
                 tool_pool: threadpool::ThreadPool::new(tool_workers),
-                tool_slots,
+                outbox,
             }),
         }
     }
@@ -201,20 +216,22 @@ impl AgentRuntime {
         &self.inner.tool_pool
     }
 
-    /// Take one shared tool slot, or reuse the slot this thread already holds.
+    /// Ordered admission shared by the root loop and every managed child.
     ///
-    /// Call this after approval and after the foreground/background decision: an approval
-    /// wait must never hold a slot another agent needs.
-    pub(crate) fn acquire_tool_slot(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<crate::tool_slots::ToolSlot, crate::tool_slots::SlotWait> {
-        self.inner.tool_slots.acquire(cancellation)
+    /// Callers take a permit after approval and after the foreground/background decision:
+    /// an approval wait must never hold capacity another agent needs.
+    pub fn outbox(&self) -> &Outbox {
+        &self.inner.outbox
     }
 
-    /// Free slots in the shared tool budget. Used by hosts and tests to observe pressure.
+    /// Free permits in the shared tool lane.
     pub fn available_tool_slots(&self) -> usize {
-        self.inner.tool_slots.available()
+        self.inner.outbox.available(OutboxLane::Tool)
+    }
+
+    /// Point-in-time outbox state, including the queue in grant order.
+    pub fn outbox_snapshot(&self) -> crate::outbox::OutboxSnapshot {
+        self.inner.outbox.snapshot()
     }
 
     pub(crate) fn subagent_supervisor(&self) -> &crate::subagent::Supervisor {
@@ -325,6 +342,7 @@ impl AgentRuntime {
             idempotency_key,
             notify_parent,
             agent_uid,
+            admission,
         } = spec;
 
         // Serialize admission so concurrent loops cannot exceed the cap and two identical
@@ -334,16 +352,6 @@ impl AgentRuntime {
             .task_slots
             .lock()
             .map_err(|_| "task admission lock poisoned")?;
-        let _subagent_slots = if kind == TaskKind::SubAgent {
-            Some(
-                self.inner
-                    .subagent_slots
-                    .lock()
-                    .map_err(|_| "sub-agent admission lock poisoned")?,
-            )
-        } else {
-            None
-        };
 
         if let Some(existing) =
             self.inner
@@ -362,9 +370,16 @@ impl AgentRuntime {
                 self.inner.config.max_background_tasks
             ));
         }
-        if kind == TaskKind::SubAgent
-            && self.inner.active_subagents.load(Ordering::Acquire)
-                >= self.inner.config.max_subagent_parallelism
+        // A sub-agent round joins the outbox instead of being refused. The lane request
+        // is built before the record exists so a `Try` probe can still leave no ghost.
+        let lane = (kind == TaskKind::SubAgent).then(|| {
+            let name = agent_uid.clone().unwrap_or_else(|| label.clone());
+            OutboxRequest::subagent(name).with_owner(session_id.clone(), parent_agent_id.clone())
+        });
+        if admission == OutboxAdmission::Try
+            && lane
+                .as_ref()
+                .is_some_and(|request| !self.inner.outbox.admits(request))
         {
             return Err(format!(
                 "sub-agent limit {} reached",
@@ -386,6 +401,15 @@ impl AgentRuntime {
                 reused: true,
             });
         }
+        // A dispatch issued from inside an admitted sub-agent inherits that permit:
+        // queueing for a second one would deadlock a parent that waits for its child.
+        let lane = lane.map(|request| {
+            if crate::outbox::permits_held_here(OutboxLane::SubAgent) {
+                WorkerAdmission::Inherited
+            } else {
+                WorkerAdmission::Queue(request)
+            }
+        });
         let uid = record.uid.clone();
         let _ = self.inner.tasks.update(&uid, |task| {
             task.notify_parent = notify_parent;
@@ -393,6 +417,15 @@ impl AgentRuntime {
         });
 
         let cancellation = CancellationToken::default();
+        // A queued round is still bounded by the sub-agent budget: waiting longer than
+        // the round itself could run is pointless, and a cancelled parent must not leave
+        // a worker parked in the lane forever.
+        let subagent_budget = self.inner.config.subagent_timeout_millis;
+        let lane_cancellation = if subagent_budget == 0 {
+            cancellation.clone()
+        } else {
+            cancellation.with_timeout(Duration::from_millis(subagent_budget))
+        };
         {
             let mut cancellations = self
                 .inner
@@ -432,44 +465,70 @@ impl AgentRuntime {
             subagents: (kind == TaskKind::SubAgent).then_some(active_subagents),
         };
         let worker_runtime = (kind == TaskKind::SubAgent).then(|| self.clone());
+        let outbox = self.inner.outbox.clone();
+        let lane_name = lane
+            .as_ref()
+            .map(|admission| match admission {
+                WorkerAdmission::Queue(request) => request.name.clone(),
+                WorkerAdmission::Inherited => worker_uid.clone(),
+            })
+            .unwrap_or_else(|| worker_uid.clone());
         let worker = move || {
-            if cancellation.is_cancelled() {
-                let _ = tasks.update(&worker_uid, |task| {
-                    task.cancel("cancelled before execution")
-                });
-                task_handle.publish_current();
-            } else {
-                let _ = tasks.update(&worker_uid, |task| {
-                    if !task.is_done() {
-                        task.set_state(TaskState::Running);
+            'run: {
+                // A sub-agent round holds its lane permit for the whole run, so the record
+                // stays `Queued` until the outbox admits it. Detached work already holds
+                // its tool-lane permit inside the closure and skips this block.
+                let _lane = match lane
+                    .as_ref()
+                    .map(|admission| admission.acquire(&outbox, &lane_cancellation))
+                {
+                    Some(Ok(permit)) => permit,
+                    Some(Err(error)) => {
+                        let _ = tasks
+                            .update(&worker_uid, |task| task.fail(error.message(&lane_name)));
+                        task_handle.publish_current();
+                        break 'run;
                     }
-                });
-                task_handle.publish_current();
-                let outcome = catch_unwind(AssertUnwindSafe(|| work(task_handle.clone())));
-                match outcome {
-                    Ok(Ok(result)) => {
-                        let _ = tasks.update(&worker_uid, |task| {
-                            if !task.is_done() {
-                                task.complete(result);
-                            }
-                        });
+                    None => None,
+                };
+                if cancellation.is_cancelled() {
+                    let _ = tasks.update(&worker_uid, |task| {
+                        task.cancel("cancelled before execution")
+                    });
+                    task_handle.publish_current();
+                } else {
+                    let _ = tasks.update(&worker_uid, |task| {
+                        if !task.is_done() {
+                            task.set_state(TaskState::Running);
+                        }
+                    });
+                    task_handle.publish_current();
+                    let outcome = catch_unwind(AssertUnwindSafe(|| work(task_handle.clone())));
+                    match outcome {
+                        Ok(Ok(result)) => {
+                            let _ = tasks.update(&worker_uid, |task| {
+                                if !task.is_done() {
+                                    task.complete(result);
+                                }
+                            });
+                        }
+                        Ok(Err(error)) => {
+                            let _ = tasks.update(&worker_uid, |task| {
+                                if !task.is_done() {
+                                    task.fail(error);
+                                }
+                            });
+                        }
+                        Err(_) => {
+                            let _ = tasks.update(&worker_uid, |task| {
+                                if !task.is_done() {
+                                    task.fail("background task panicked");
+                                }
+                            });
+                        }
                     }
-                    Ok(Err(error)) => {
-                        let _ = tasks.update(&worker_uid, |task| {
-                            if !task.is_done() {
-                                task.fail(error);
-                            }
-                        });
-                    }
-                    Err(_) => {
-                        let _ = tasks.update(&worker_uid, |task| {
-                            if !task.is_done() {
-                                task.fail("background task panicked");
-                            }
-                        });
-                    }
+                    task_handle.publish_current();
                 }
-                task_handle.publish_current();
             }
             if let Ok(mut tokens) = cancellation_map.lock() {
                 tokens.remove(&worker_uid);

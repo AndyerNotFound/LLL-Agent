@@ -2,7 +2,7 @@
 //!
 //! [`agent::GenericAgent`] wires the five stages a host normally configures
 //! separately: user input -> [`providers`] routing -> [`network`] transport ->
-//! [`harness`] classification -> [`tool_loop`] execution -> [`inbox`] takes.
+//! [`harness`] classification -> [`outbox`] admission -> [`tool_loop`] execution -> [`inbox`] takes.
 //! The stages remain usable on their own; the generic agent only owns the
 //! composition.
 //!
@@ -33,13 +33,13 @@ pub mod model;
 pub mod network;
 pub mod openai;
 pub mod optimization;
+pub mod outbox;
 pub mod providers;
 pub mod subagent;
 pub mod task;
 pub mod task_key;
 pub mod tool;
 pub mod tool_loop;
-mod tool_slots;
 pub mod tools;
 
 pub use agent::{GenericAgent, GenericAgentBuilder, PIPELINE};
@@ -61,6 +61,10 @@ pub use model::{
 pub use network::{
     ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkIoConfig, NetworkRequest,
     NetworkResponse, NetworkStreamResponse, StrictSecurityMode,
+};
+pub use outbox::{
+    Outbox, OutboxAdmission, OutboxError, OutboxLane, OutboxLimits, OutboxPermit, OutboxPolicy,
+    OutboxPriority, OutboxQueueEntry, OutboxRequest, OutboxSnapshot, OutboxStats,
 };
 pub use providers::{
     KeyConfig, ProviderConfig, ProviderError, ProviderRouter, ProvidersConfig, RouteConfig,

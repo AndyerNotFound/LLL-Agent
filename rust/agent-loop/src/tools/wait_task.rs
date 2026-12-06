@@ -14,10 +14,11 @@
 //!
 //! Waiting never consumes inbox mail: a result is still delivered as a message, exactly as
 //! if this tool had not been called. The call is a coordination step, so it does not hold a
-//! shared tool slot; otherwise `max_tool_parallelism = 1` would deadlock a parent against
+//! tool permit; otherwise `max_tool_parallelism = 1` would deadlock a parent against
 //! the child whose result it is waiting for.
 
 use crate::model::ToolCall;
+use crate::outbox::OutboxPolicy;
 use crate::subagent::SubAgentStatus;
 use crate::task::TaskState;
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
@@ -120,9 +121,10 @@ impl Tool for WaitTaskTool {
         }
     }
 
-    /// The wait itself is the work. Holding a shared slot here would starve the child.
-    fn uses_tool_slot(&self) -> bool {
-        false
+    /// The wait itself is the work. Holding a tool permit here would starve the child it
+    /// waits for, so a wait is a privileged coordination call, not a queue member.
+    fn outbox_policy(&self) -> OutboxPolicy {
+        OutboxPolicy::Bypass
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
@@ -322,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_is_a_coordination_call_and_holds_no_tool_slot() {
-        assert!(!WaitTaskTool.uses_tool_slot());
+    fn the_wait_is_a_privileged_coordination_call() {
+        assert_eq!(WaitTaskTool.outbox_policy(), OutboxPolicy::Bypass);
     }
 }

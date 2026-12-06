@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 #[derive(Clone, Debug)]
 pub struct AgentConfig {
     pub max_steps: usize,
@@ -5,7 +7,14 @@ pub struct AgentConfig {
     /// Once exhausted, the run returns `MaxSteps` and leaves interrupted feedback queued.
     /// A value of zero ends the run on its first interruption.
     pub max_feedback_interrupts: usize,
+    /// Tool-lane capacity of the outbox, shared by the root agent and every managed
+    /// child. A call that arrives at a saturated lane queues instead of failing.
     pub max_tool_parallelism: usize,
+    /// Optional per-tool cap inside the tool lane. A tool absent from the map is bounded
+    /// only by `max_tool_parallelism`; a value of zero also means "no per-tool bound".
+    pub tool_parallel_limits: BTreeMap<String, usize>,
+    /// Sub-agent lane capacity. A dispatch beyond it waits in the outbox rather than
+    /// returning an admission error; the round starts as soon as a permit is free.
     pub max_subagent_parallelism: usize,
     pub max_background_tasks: usize,
     pub background_worker_threads: usize,
@@ -43,6 +52,7 @@ impl Default for AgentConfig {
             max_steps: 12,
             max_feedback_interrupts: 8,
             max_tool_parallelism: 4,
+            tool_parallel_limits: BTreeMap::new(),
             max_subagent_parallelism: 2,
             max_background_tasks: 64,
             background_worker_threads: 4,

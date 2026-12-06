@@ -15,6 +15,7 @@
 //! the per-target results.
 
 use crate::model::ToolCall;
+use crate::outbox::OutboxPolicy;
 use crate::subagent::{ControlAction, ControlRequest};
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
 use serde_json::json;
@@ -100,8 +101,10 @@ impl Tool for ControlSubAgentTool {
         }
     }
 
-    fn uses_tool_slot(&self) -> bool {
-        false
+    /// A control command is privileged: cancel, approval and reroll must act immediately,
+    /// never behind queued tool work.
+    fn outbox_policy(&self) -> OutboxPolicy {
+        OutboxPolicy::Bypass
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {

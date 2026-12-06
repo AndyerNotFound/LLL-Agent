@@ -1,6 +1,7 @@
 use crate::config::AgentConfig;
 use crate::inbox::Inbox;
 use crate::model::ToolCall;
+use crate::outbox::OutboxPolicy;
 use crate::task::{TaskKind, TaskMode, TaskStore};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -239,16 +240,19 @@ pub trait Tool: Send + Sync {
         false
     }
 
-    /// Whether one execution of this tool consumes a shared tool slot
-    /// (`AgentConfig::max_tool_parallelism`), which the root agent and every managed
-    /// child draw from together.
+    /// How one execution of this tool is admitted by the [`crate::outbox`].
     ///
-    /// Coordination tools that wait for another agent to make progress opt out. Otherwise
-    /// the narrowest budget (`max_tool_parallelism = 1`) becomes a deadlock: the parent
-    /// holds the only slot while the child needs that same slot to produce the result the
-    /// parent is waiting for.
-    fn uses_tool_slot(&self) -> bool {
-        true
+    /// The default joins the tool lane, so the call runs while a permit is free and
+    /// queues in ticket order otherwise.
+    ///
+    /// Coordination tools that wait for another agent to make progress return
+    /// [`OutboxPolicy::Bypass`]. Otherwise the narrowest budget
+    /// (`max_tool_parallelism = 1`) becomes a deadlock: the parent holds the only permit
+    /// while the child needs that same permit to produce the result the parent waits for.
+    /// Privileged commands (`kill`, `exit`, `clear`) also bypass, because they must never
+    /// wait behind queued work.
+    fn outbox_policy(&self) -> OutboxPolicy {
+        OutboxPolicy::default()
     }
 
     /// Run the tool inline. Called only when `execution_mode` resolves to `Foreground`.

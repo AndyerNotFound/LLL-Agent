@@ -3,6 +3,7 @@ use super::manager::{
 };
 use super::{ApprovalStatus, DispatchRequest, SubAgentSnapshot, SubAgentStatus};
 use crate::agent_loop::TaskSpec;
+use crate::outbox::OutboxAdmission;
 use crate::{
     AgentRuntime, CancellationToken, RunStatus, TaskHandle, TaskKind, TaskMode, TaskState,
     ToolContext,
@@ -100,7 +101,7 @@ impl Supervisor {
                     );
                     state.order.push(uid.clone());
                 }
-                if let Err(error) = self.start(runtime, &uid) {
+                if let Err(error) = self.start(runtime, &uid, OutboxAdmission::Queue) {
                     // Admission failures must not leave a ghost child or consume a UID slot.
                     let mut state = self
                         .state
@@ -126,7 +127,12 @@ impl Supervisor {
 
     /// Start one new task for an idle conversation. The caller serializes external
     /// admission with `gate`; workers never hold it while running models or tools.
-    pub(super) fn start(&self, runtime: &AgentRuntime, uid: &str) -> Result<(), String> {
+    pub(super) fn start(
+        &self,
+        runtime: &AgentRuntime,
+        uid: &str,
+        admission: OutboxAdmission,
+    ) -> Result<(), String> {
         let (session, parent, label, round, notify_parent) = {
             let mut state = self
                 .state
@@ -193,7 +199,8 @@ impl Supervisor {
             parent,
             TaskSpec::new(TaskKind::SubAgent, TaskMode::Poll, label)
                 .with_parent_notification(notify_parent)
-                .with_agent_uid(uid),
+                .with_agent_uid(uid)
+                .with_admission(admission),
             move |handle| {
                 let supervisor = worker_runtime.subagent_supervisor();
                 let outcome = catch_unwind(AssertUnwindSafe(|| {

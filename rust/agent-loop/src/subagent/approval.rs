@@ -1,5 +1,6 @@
 use super::manager::{now_millis, Supervisor, MAX_APPROVALS};
 use super::{ApprovalDecision, ApprovalRequest, ApprovalStatus, Approver, SubAgentStatus};
+use crate::outbox::OutboxAdmission;
 use crate::{AgentRuntime, FeedbackAction, FeedbackDelivery, FeedbackSpec, ToolContext};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -237,7 +238,7 @@ impl Supervisor {
             })
             .unwrap_or(false);
         if idle {
-            self.start(runtime, uid)?;
+            self.start(runtime, uid, OutboxAdmission::Queue)?;
         }
         Ok(())
     }

@@ -41,7 +41,7 @@ a file, an inline value, or an explicit `none` for a trusted local endpoint.
 The pipeline is the same one the library exposes:
 
 ```text
-user input -> provider routing -> host-owned network -> harness -> tools -> inbox
+user input -> provider routing -> host-owned network -> harness -> tool approval -> outbox -> tools -> inbox
 ```
 
 Routes select ordered, round-robin, or weighted candidates. The router owns

@@ -1,5 +1,6 @@
 use crate::inbox::ToolBlocked;
 use crate::model::ToolCall;
+use crate::outbox::{OutboxPermit, OutboxPolicy, OutboxRequest};
 use crate::task_key;
 use crate::tool::{CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolResult};
 use std::cell::Cell;
@@ -27,8 +28,8 @@ pub(crate) struct ToolExecution {
     pub(crate) started: bool,
 }
 
-/// The start and timeout paths race for the same slot. Once closed, a worker
-/// that has yet to claim the slot cannot start after the batch returns.
+/// The start and timeout paths race for the same start flag. Once closed, a worker
+/// that has yet to claim it cannot start after the batch returns.
 #[derive(Default)]
 struct ExecutionStart(AtomicU8);
 
@@ -79,11 +80,16 @@ impl Drop for ToolWorkerGuard {
 /// the current step. Background calls only reserve a task and return its UID; the work
 /// runs on the background pool and reports through the inbox.
 ///
-/// Feedback preemption is admission-based. A call that has not been admitted yet is skipped
-/// once an interrupt is queued, while a call that already holds an admission guard keeps
-/// running: feedback alone never cancels work that has started. Every skip still produces a
-/// result carrying the original call ID, so each tool call is answered exactly once and in
-/// order.
+/// The path of a call is fixed: the model reply is parsed by the harness, approval is
+/// resolved here, and only then is the call offered to the [`crate::outbox`]. The outbox
+/// owns the parallel budget and the queue order; this module owns routing and result
+/// ordering.
+///
+/// Feedback preemption is admission-based. A call that has not started yet is skipped once
+/// an interrupt is queued, even when it already holds an admission guard, while a call that
+/// has started keeps running: feedback alone never cancels work already in progress. Every
+/// skip still produces a result carrying the original call ID, so each tool call is
+/// answered exactly once and in order.
 pub struct ToolLoop;
 impl ToolLoop {
     pub fn execute_batch(context: &ToolContext, calls: &[ToolCall]) -> Vec<ToolResult> {
@@ -129,19 +135,17 @@ impl ToolLoop {
             .collect::<Vec<_>>()
             .into();
         let mut ordered: Vec<Option<ToolResult>> = vec![None; calls.len()];
-        let width = context.config.max_tool_parallelism.max(1);
-        for base in (0..calls.len()).step_by(width) {
-            // Safe boundary: no call of this chunk is admitted yet, so an interrupt that is
-            // already queued skips the remainder instead of starting new side effects. Calls
-            // of an earlier chunk are untouched here: they hold their admission guard and are
-            // left to finish or to hit their own deadline.
-            if let Some(reason) = Self::blocked(context) {
-                for index in base..calls.len() {
-                    ordered[index] = Some(Self::skipped(&calls[index], reason));
-                }
-                break;
+        // Safe boundary: no call is admitted yet, so an interrupt that is already queued
+        // skips the whole batch instead of starting new side effects. A call that begins
+        // later re-checks this itself and is skipped there.
+        if let Some(reason) = Self::blocked(context) {
+            for (index, call) in calls.iter().enumerate() {
+                ordered[index] = Some(Self::skipped(call, reason));
             }
-            let end = (base + width).min(calls.len());
+        } else {
+            // Every call is submitted together and the outbox decides who runs. Chunking
+            // the batch here would leave free lane capacity idle behind the slowest call
+            // and would give the queue a second, invisible ordering.
             let pool = context.runtime.tool_pool();
             let (sender, receiver) = mpsc::channel();
             let timeout = context.config.tool_timeout_millis;
@@ -152,8 +156,7 @@ impl ToolLoop {
                     .cancellation
                     .with_timeout(Duration::from_millis(timeout))
             };
-            for (offset, call) in calls[base..end].iter().cloned().enumerate() {
-                let index = base + offset;
+            for (index, call) in calls.iter().cloned().enumerate() {
                 let tx = sender.clone();
                 let starts = starts.clone();
                 let mut ctx = context.clone();
@@ -165,7 +168,7 @@ impl ToolLoop {
                 });
             }
             drop(sender);
-            let mut remaining = end - base;
+            let mut remaining = calls.len();
             while remaining > 0 {
                 let received = match chunk.remaining_time() {
                     Some(remaining) => receiver.recv_timeout(remaining),
@@ -186,11 +189,10 @@ impl ToolLoop {
                         } else {
                             format!("tool timed out after {timeout}ms; cancellation requested")
                         };
-                        for index in base..end {
+                        for (index, call) in calls.iter().enumerate() {
                             if ordered[index].is_none() {
                                 starts[index].close();
-                                ordered[index] =
-                                    Some(ToolResult::err(&calls[index], error.clone()));
+                                ordered[index] = Some(ToolResult::err(call, error.clone()));
                             }
                         }
                         break;
@@ -265,8 +267,8 @@ impl ToolLoop {
                     .cancellation
                     .with_timeout(Duration::from_millis(context.config.tool_timeout_millis));
             }
-            // Recheck the deadline and queue after approval. Hold the guard through `execute`
-            // so a timed-out tool is still tracked until its body exits.
+            // Recheck the deadline and the interrupt queue after approval. Hold the guard
+            // through `execute` so a timed-out tool is still tracked until its body exits.
             let _admission = match foreground.inbox.admit_tool(
                 &foreground.session_id,
                 &foreground.agent_id,
@@ -278,12 +280,17 @@ impl ToolLoop {
             if !start.begin() {
                 return Self::skipped(call, ToolBlocked::TimedOut);
             }
-            // The shared budget is taken last: approval and admission may wait a long time,
-            // and neither may hold a slot that another agent needs to make progress.
-            let _slot = match Self::slot(&foreground, tool.as_ref(), name) {
-                Ok(slot) => slot,
+            // The outbox is entered last: approval and admission may wait a long time, and
+            // neither may hold capacity another agent needs to make progress.
+            let _permit = match Self::admit(&foreground, tool.as_ref(), name) {
+                Ok(permit) => permit,
                 Err(error) => return ToolResult::err(call, error),
             };
+            // A call that sat in the queue must not start after an interrupt landed. The
+            // admission guard is still held, so this is the last point before side effects.
+            if let Some(reason) = Self::blocked(&foreground) {
+                return Self::skipped(call, reason);
+            }
             return match tool.execute(&foreground, call) {
                 Ok(result) => result,
                 Err(error) => ToolResult::err(call, error),
@@ -350,19 +357,27 @@ impl ToolLoop {
                         task_call.function.name
                     ));
                 }
-                // Background bodies share the same budget as foreground ones. The slot is
+                // Background bodies share the same budget as foreground ones. The permit is
                 // held only while the body runs, never while the task waits in a queue.
-                let slot_cancellation = CancellationToken::linked(
+                let body_cancellation = CancellationToken::linked(
                     &task_context.cancellation,
                     &handle.cancellation_token(),
                 );
-                let _slot = if tool_for_task.uses_tool_slot() {
-                    match task_context.runtime.acquire_tool_slot(&slot_cancellation) {
-                        Ok(slot) => Some(slot),
-                        Err(wait) => return Err(wait.message(&task_call.function.name)),
-                    }
+                let request = OutboxRequest::tool(task_call.function.name.as_str()).with_owner(
+                    task_context.session_id.as_str(),
+                    task_context.agent_id.as_str(),
+                );
+                let _permit = if tool_for_task.outbox_policy() == OutboxPolicy::Bypass {
+                    Some(task_context.runtime.outbox().bypass(request))
                 } else {
-                    None
+                    match task_context
+                        .runtime
+                        .outbox()
+                        .submit(request, &body_cancellation)
+                    {
+                        Ok(permit) => Some(permit),
+                        Err(error) => return Err(error.message(&task_call.function.name)),
+                    }
                 };
                 tool_for_task.execute_background(&task_context, &task_call, handle)
             },
@@ -386,21 +401,27 @@ impl ToolLoop {
         ToolResult::background(call, dispatch.uid, content)
     }
 
-    /// Take a shared execution slot for one tool body, unless the tool coordinates other
-    /// agents instead of doing work.
-    fn slot(
+    /// Add one approved call to the outbox and wait for its turn.
+    ///
+    /// The tool lane runs the body immediately when a permit is free and queues it in
+    /// ticket order otherwise. Coordination and privileged tools bypass the lane
+    /// entirely, because the work they wait on must not be blocked by their own permit.
+    fn admit(
         context: &ToolContext,
         tool: &dyn Tool,
         name: &str,
-    ) -> Result<Option<crate::tool_slots::ToolSlot>, String> {
-        if !tool.uses_tool_slot() {
-            return Ok(None);
+    ) -> Result<Option<OutboxPermit>, String> {
+        let request = OutboxRequest::tool(name)
+            .with_owner(context.session_id.as_str(), context.agent_id.as_str());
+        match tool.outbox_policy() {
+            OutboxPolicy::Bypass => Ok(Some(context.runtime.outbox().bypass(request))),
+            OutboxPolicy::Queue => context
+                .runtime
+                .outbox()
+                .submit(request, &context.cancellation)
+                .map(Some)
+                .map_err(|error| error.message(name)),
         }
-        context
-            .runtime
-            .acquire_tool_slot(&context.cancellation)
-            .map(Some)
-            .map_err(|wait| wait.message(name))
     }
 
     fn blocked(context: &ToolContext) -> Option<ToolBlocked> {
@@ -610,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_body_waits_for_the_shared_budget_across_agents() {
+    fn a_tool_body_waits_for_the_outbox_across_agents() {
         let tools = ToolRegistry::new();
         let echo = DelayedEcho::new();
         let executions = echo.executions.clone();
@@ -622,9 +643,13 @@ mod tests {
         };
         let runtime = runtime(config, tools);
 
-        // Another agent — the root, or a sibling child — owns the only slot.
+        // Another agent — the root, or a sibling child — owns the only permit.
         let held = runtime
-            .acquire_tool_slot(&CancellationToken::default())
+            .outbox()
+            .submit(
+                OutboxRequest::tool("held"),
+                &CancellationToken::default(),
+            )
             .expect("the budget starts free");
         assert_eq!(runtime.available_tool_slots(), 0);
 
@@ -643,8 +668,8 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert!(results[0].error, "{:?}", results[0]);
         assert!(
-            results[0].content.contains("shared tool execution slot"),
-            "the body must never start without a slot: {}",
+            results[0].content.contains("outbox"),
+            "the body must never start without a permit: {}",
             results[0].content
         );
         assert_eq!(executions.load(Ordering::Acquire), 0);
@@ -654,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn a_foreground_tool_releases_its_slot_even_when_it_returns_an_error() {
+    fn a_foreground_tool_releases_its_permit_even_when_it_returns_an_error() {
         struct Failing;
         impl Tool for Failing {
             fn schema(&self) -> ToolSchema {
@@ -682,7 +707,7 @@ mod tests {
         assert_eq!(
             runtime.available_tool_slots(),
             1,
-            "a failed body must not leak its shared slot"
+            "a failed body must not leak its outbox permit"
         );
     }
 

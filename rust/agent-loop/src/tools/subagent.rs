@@ -20,6 +20,7 @@
 //! decision the parent itself must make.
 
 use crate::model::ToolCall;
+use crate::outbox::OutboxPolicy;
 use crate::subagent::DispatchRequest;
 use crate::task::TaskKind;
 use crate::tool::{Tool, ToolContext, ToolExecutionMode, ToolResult, ToolSchema};
@@ -259,10 +260,11 @@ impl Tool for DispatchSubAgentTool {
         Ok(ToolExecutionMode::Foreground)
     }
 
-    /// A foreground dispatch waits for the child when `background=false`. Holding a shared
-    /// tool slot through that wait would deadlock at `max_tool_parallelism = 1`.
-    fn uses_tool_slot(&self) -> bool {
-        false
+    /// A foreground dispatch waits for the child when `background=false`. Holding a tool
+    /// permit through that wait would deadlock at `max_tool_parallelism = 1`; the child's
+    /// own run is what the sub-agent lane accounts for, not this dispatch call.
+    fn outbox_policy(&self) -> OutboxPolicy {
+        OutboxPolicy::Bypass
     }
 
     fn task_kind(&self) -> TaskKind {

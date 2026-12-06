@@ -6,6 +6,7 @@ use super::{
     ApprovalStatus, Approver, ControlAction, ControlRequest, ControlResult, MessageDelivery,
     SubAgentStatus,
 };
+use crate::outbox::OutboxAdmission;
 use crate::{AgentRuntime, FeedbackAction, FeedbackDelivery, FeedbackSpec};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -189,7 +190,7 @@ impl Supervisor {
         self.changed.notify_all();
         drop(state);
         if !active {
-            if let Err(error) = self.start(runtime, uid) {
+            if let Err(error) = self.start(runtime, uid, OutboxAdmission::Try) {
                 // A rejected continuation must not leave a duplicate instruction
                 // waiting for the caller to retry it.
                 runtime
@@ -212,7 +213,7 @@ impl Supervisor {
     }
 
     /// Cancellation is recursive on this child's lineage, but never on siblings.
-    /// State becomes Canceled immediately; a still-running tool retains its slot
+    /// State becomes Canceled immediately; a still-running tool retains its permit
     /// until it exits cooperatively. No reroll starts on top of live side effects.
     pub(super) fn cancel_tree(
         &self,
@@ -367,7 +368,7 @@ impl Supervisor {
         );
         state.order.push(new_uid.clone());
         drop(state);
-        if let Err(error) = self.start(runtime, &new_uid) {
+        if let Err(error) = self.start(runtime, &new_uid, OutboxAdmission::Try) {
             let mut state = self
                 .state
                 .lock()

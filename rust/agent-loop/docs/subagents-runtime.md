@@ -42,7 +42,7 @@ round finishes.
 
 The external status vocabulary is exactly:
 
-- `In pending`: admitted, running, or awaiting tool approval;
+- `In pending`: admitted, queued in the outbox, running, or awaiting tool approval;
 - `Completed`: the latest execution finished normally;
 - `Failure`: model error, step limit, deadline, approval timeout, or admission error;
 - `Canceled`: explicitly canceled, or stopped by inherited cancellation.
@@ -124,7 +124,7 @@ instead of overlapping a new run with its live side effects.
 
 Tool cancellation is cooperative. Managed child tools execute inline on bounded
 child worker threads so pending approvals cannot exhaust the parent's tool pool.
-A custom tool that ignores its token can keep its worker and admission slot until
+A custom tool that ignores its token can keep its worker and outbox permit until
 it really returns. No thread-kill or rollback guarantee is provided. Side effects
 that a custom tool itself detaches beyond its return are outside the runtime's
 worker-lifetime guarantee.
@@ -147,11 +147,15 @@ with durable/indefinitely long sessions must supply a separately designed archiv
 or restart policy; no terminal UID is silently reused or reclaimed here.
 
 `max_tool_parallelism` is one budget for the whole runtime, not one per agent: the
-root loop, every managed child, and every background tool body draw from it, so
-raising `max_subagent_parallelism` does not multiply tool concurrency.
-`dispatch_sub_agent`, `control_sub_agent`, and `wait_task` opt out through
-`Tool::uses_tool_slot`, because a parent that holds a slot while waiting for a
-child would deadlock that child at `max_tool_parallelism = 1`. A tool body takes
-its slot after approval and after the foreground/background decision, so an
-approval wait never parks a slot; the wait itself honours the call's deadline and
-cancellation, and a nested tool batch reuses the slot its thread already holds.
+root loop, every managed child, and every background tool body draw from the same
+outbox lane, so raising `max_subagent_parallelism` does not multiply tool
+concurrency. `max_subagent_parallelism` is a separate lane held for the whole
+round, so a dispatch beyond it waits instead of failing.
+
+`dispatch_sub_agent`, `control_sub_agent`, and `wait_task` bypass the lane through
+`Tool::outbox_policy`, because a parent that holds a permit while waiting for a
+child would deadlock that child at `max_tool_parallelism = 1`. A tool body enters
+the outbox after approval and after the foreground/background decision, so an
+approval wait never parks capacity; a queued wait honours the call's deadline and
+cancellation, and a nested tool batch reuses the permit its thread already holds.
+See `docs/outbox.md`.

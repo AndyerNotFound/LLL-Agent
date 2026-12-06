@@ -5,7 +5,7 @@ use crate::protocol::{
     self, Request, Response, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_TASK_BYTES,
 };
 use lll_agent_loop::subagent::{ApprovalRequest, ControlResult, SubAgentSnapshot};
-use lll_agent_loop::{AgentRuntime, CancellationToken};
+use lll_agent_loop::{AgentRuntime, CancellationToken, OutboxSnapshot};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -312,6 +312,7 @@ fn execute(shared: &Shared, request: Request) -> Response {
             foreground_timeout_millis: frames::FOREGROUND_TIMEOUT.as_millis() as u64,
             tools: shared.runtime.tools().names(),
             pending_user_approvals: shared.runtime.pending_user_approvals(SESSION),
+            outbox: shared.runtime.outbox_snapshot(),
         }),
         Request::Shutdown => success(serde_json::json!({"state":"stopping"})),
     }
@@ -330,6 +331,7 @@ struct Status {
     foreground_timeout_millis: u64,
     tools: Vec<String>,
     pending_user_approvals: Vec<ApprovalRequest>,
+    outbox: OutboxSnapshot,
 }
 
 fn redact_snapshot(snapshot: &mut SubAgentSnapshot) {
