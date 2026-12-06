@@ -29,3 +29,24 @@ The CLI writes reply text to stdout, diagnostics to stderr, and returns a nonzer
 | `network.limits.total_timeout_millis` | 180000 | Whole request budget, including admission and retries |
 
 Buffer sizes are application-level values in bytes. When strict transport is on, plaintext HTTP destinations must be explicitly trusted with `network.trusted_http_hosts` or `network.trusted_http_cidrs`. The CLI enables strict transport by default. `network.default_proxy` and `network.modules.model` select the route, trust anchors and retry policy. Once the streaming response is handed to the consumer, subsequent read errors terminate that exchange.
+
+## Provider routing
+
+`lll-agent --providers providers.json "prompt"` builds the generic agent from a
+provider document instead of `--config`. The document may be JSON or YAML and
+contains `default_route`, `providers`, `routes`, and `network`; it is validated
+before any socket is opened. Credentials may come from an environment variable,
+a file, an inline value, or an explicit `none` for a trusted local endpoint.
+
+The pipeline is the same one the library exposes:
+
+```text
+user input -> provider routing -> host-owned network -> harness -> tools -> inbox
+```
+
+Routes select ordered, round-robin, or weighted candidates. The router owns
+failover, credential rejection, cooldown and attempt accounting; the transport
+module for each provider key runs with retries disabled so a POST is never
+replayed behind the router's back. Foreground text, rendered tool results and
+the run outcome are harvested as takes in the inbox; the CLI paints text as it
+arrives but does not feed takes back into the model.

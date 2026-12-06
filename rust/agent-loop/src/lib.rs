@@ -1,5 +1,11 @@
 //! Rust Agent Loop core. Model clients and tools are traits so hosts can supply platform adapters.
 //!
+//! [`agent::GenericAgent`] wires the five stages a host normally configures
+//! separately: user input -> [`providers`] routing -> [`network`] transport ->
+//! [`harness`] classification -> [`tool_loop`] execution -> [`inbox`] takes.
+//! The stages remain usable on their own; the generic agent only owns the
+//! composition.
+//!
 //! Routing model:
 //!
 //! * `Foreground` tools run inside the current step and their output is returned directly

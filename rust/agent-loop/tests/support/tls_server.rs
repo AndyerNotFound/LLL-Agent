@@ -329,6 +329,13 @@ fn server_config(identity: ServerIdentity) -> Arc<ServerConfig> {
 
 /// Serve one connection: bounded TLS handshake, one bounded request, one response.
 fn serve(socket: TcpStream, config: &Arc<ServerConfig>) -> Connection {
+    // macOS can let an accepted socket inherit the listener's non-blocking flag.
+    // `read_request` would then see `WouldBlock` before the ClientHello arrives and
+    // record a rejection even though the client is healthy. Timeouts below only
+    // bound a blocking socket, so restore blocking mode first.
+    if socket.set_nonblocking(false).is_err() {
+        return Connection::Rejected;
+    }
     // Errors here only mean the default blocking behaviour stays; the socket is
     // still bounded by the request deadline the client applies.
     let _ = socket.set_read_timeout(Some(SOCKET_TIMEOUT));
