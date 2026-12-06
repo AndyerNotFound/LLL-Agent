@@ -1461,7 +1461,10 @@ mod tests {
         use rmcp::transport::common::client_side_sse::SseRetryPolicy;
         let policy = BoundedReconnect;
         assert_eq!(policy.retry(0), Some(RECONNECT_BASE_DELAY));
-        assert_eq!(policy.retry(1), Some(RECONNECT_BASE_DELAY.saturating_mul(2)));
+        assert_eq!(
+            policy.retry(1),
+            Some(RECONNECT_BASE_DELAY.saturating_mul(2))
+        );
         // The policy must stop itself: the SDK resets its own attempt counter on every
         // successful reconnect, so a bounded `max_times` would never be reached.
         assert_eq!(policy.retry(MAX_RECONNECT_RETRIES), None);
