@@ -20,6 +20,7 @@ impl AgentLoop {
             );
         }
     }
+
     pub(super) fn world_is_observable(&self) -> bool {
         !self.is_aborted()
             && self.runtime.active_background_count() == 0

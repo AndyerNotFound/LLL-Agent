@@ -18,13 +18,13 @@
 //! fully described by [`ToolCall`]. The codec therefore writes no
 //! `provider_metadata` and never serializes metadata into a request body.
 
+use super::sse::Frame;
 use super::{
     failure, function_specs, normalized_arguments, provider_error, refused,
     require_replayable_metadata, usage_from, FunctionSpec, RequestOptions, StreamState,
     ToolAccumulator,
 };
 use crate::model::{FunctionCall, Message, ModelEvent, ModelFailure, Reply, Role, ToolCall, Usage};
-use super::sse::Frame;
 use crate::providers::protocol::Protocol;
 use serde_json::{json, Map, Value};
 

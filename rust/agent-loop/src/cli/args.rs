@@ -142,8 +142,7 @@ mod tests {
 
     #[test]
     fn providers_select_the_generic_agent_and_cannot_mix_with_config() {
-        let Command::Run(args) =
-            parse_args(&["--providers", "providers.yaml", "hello"]).unwrap()
+        let Command::Run(args) = parse_args(&["--providers", "providers.yaml", "hello"]).unwrap()
         else {
             panic!("expected a run command");
         };

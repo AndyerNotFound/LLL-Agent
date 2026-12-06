@@ -1,18 +1,31 @@
+mod sse;
+
 use crate::config::AgentConfig;
 use crate::model::{
-    FunctionCall, Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall,
-    Usage,
+    FunctionCall, Message, ModelClient, ModelCompletion, ModelContext, ModelFailure,
+    ModelFailureKind, Reply, Role, ToolCall, Usage,
 };
-use reqwest::blocking::Client;
-use serde_json::{json, Value};
+use crate::network::{
+    header, Method, NetworkClient, NetworkError, NetworkErrorKind, NetworkRequest, NetworkResponse,
+    NetworkStreamResponse, StatusCode,
+};
+use crate::tool::CancellationToken;
+use serde::Serialize;
+use serde_json::Value;
+use std::borrow::Cow;
 use std::time::Duration;
 
 pub struct OpenAiCompatibleClient {
     endpoint: String,
     api_key: Option<String>,
     model: Option<String>,
-    client: Client,
+    timeout: Duration,
+    module_id: String,
+    server_idempotency: bool,
+    streaming_request: bool,
+    streaming_response: bool,
 }
+
 impl OpenAiCompatibleClient {
     pub fn new(
         base_url: &str,
@@ -20,78 +33,335 @@ impl OpenAiCompatibleClient {
         model: Option<String>,
         timeout: Duration,
     ) -> Result<Self, String> {
-        let base = base_url.trim_end_matches('/');
-        let endpoint = if base.ends_with("/chat/completions") {
+        if timeout.is_zero() {
+            return Err("model timeout must be nonzero".into());
+        }
+        let mut url = NetworkRequest::new(Method::POST, base_url)
+            .map_err(|e| e.to_string())?
+            .url;
+        let base = url.path().trim_end_matches('/');
+        let path = if base.ends_with("/chat/completions") {
             base.to_string()
         } else {
             format!("{base}/chat/completions")
         };
-        let client = Client::builder()
-            .connect_timeout(timeout.min(Duration::from_secs(20)))
-            .timeout(timeout)
-            .build()
-            .map_err(|error| format!("failed to configure HTTP client: {error}"))?;
+        url.set_path(&path);
         Ok(Self {
-            endpoint,
+            endpoint: url.into(),
             api_key,
             model,
-            client,
+            timeout,
+            module_id: "model".into(),
+            server_idempotency: false,
+            streaming_request: false,
+            streaming_response: false,
         })
     }
+
+    /// Select a host-registered agent-class policy (including its own proxy).
+    pub fn with_module(mut self, module_id: impl Into<String>) -> Self {
+        self.module_id = module_id.into();
+        self
+    }
+
+    /// Opt in only when this provider documents server-side Idempotency-Key
+    /// deduplication. Each logical completion gets a fresh random key, retained
+    /// across its network retries. OpenAI compatibility alone is not sufficient.
+    pub fn with_server_idempotency(mut self, supported: bool) -> Self {
+        self.server_idempotency = supported;
+        self
+    }
+
+    /// Encode the JSON request body incrementally using HTTP chunked framing.
+    pub fn with_streaming_request(mut self, enabled: bool) -> Self {
+        self.streaming_request = enabled;
+        self
+    }
+
+    /// Request a streamed OpenAI-compatible Chat Completions response.
+    pub fn with_streaming_response(mut self, enabled: bool) -> Self {
+        self.streaming_response = enabled;
+        self
+    }
+
+    fn perform(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+        sink: &mut DeltaSink<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        let module = context
+            .network
+            .ok_or_else(|| {
+                ModelFailure::new(ModelFailureKind::Fatal, "model network context is missing")
+            })?
+            .agent_module(&self.module_id)
+            .map_err(model_network_failure)?;
+        let model = self.model.as_deref().unwrap_or(&config.model);
+        // This adapter speaks only the plain OpenAI Chat wire format: it cannot
+        // replay another protocol's opaque state, and it must not forward it as
+        // an unknown JSON field either. Optional metadata is dropped; required
+        // metadata fails closed instead of silently invalidating the next turn.
+        let messages = sanitize_messages(messages)?;
+        let body = ChatRequest {
+            model: Cow::Borrowed(model),
+            messages: Cow::Owned(messages),
+            stream: self.streaming_response,
+            tools: (!tools.is_empty()).then_some(Cow::Borrowed(tools)),
+            tool_choice: (!tools.is_empty()).then_some("auto"),
+        };
+        let mut request = NetworkRequest::new(Method::POST, &self.endpoint)
+            .and_then(|request| {
+                if self.streaming_request {
+                    request.json_stream(body.into_owned())
+                } else {
+                    request.json(&body)
+                }
+            })
+            .map_err(model_network_failure)?;
+        if self.streaming_response {
+            request = request
+                .header("accept", "text/event-stream, application/json")
+                .map_err(model_network_failure)?;
+        }
+        request.timeout = Some(self.timeout);
+        if let Some(key) = &self.api_key {
+            request = request
+                .header("authorization", &format!("Bearer {key}"))
+                .map_err(model_network_failure)?;
+        }
+        if self.server_idempotency {
+            // This is a uniqueness token, not an authentication secret.
+            request = request
+                .with_idempotency_key(&format!("lll-model-{:032x}", fastrand::u128(..)))
+                .map_err(model_network_failure)?;
+        }
+        if self.streaming_response {
+            let response = module
+                .open_stream(request, context.cancellation)
+                .map_err(model_network_failure)?;
+            return read_streaming_reply(response, sink);
+        }
+        let response = module
+            .execute(request, context.cancellation)
+            .map_err(model_network_failure)?;
+        read_buffered_reply(response, sink)
+    }
 }
+
+#[derive(Serialize)]
+struct ChatRequest<'a> {
+    model: Cow<'a, str>,
+    messages: Cow<'a, [Message]>,
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Cow<'a, [Value]>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<&'static str>,
+}
+
+impl ChatRequest<'_> {
+    fn into_owned(self) -> ChatRequest<'static> {
+        ChatRequest {
+            model: Cow::Owned(self.model.into_owned()),
+            messages: Cow::Owned(self.messages.into_owned()),
+            stream: self.stream,
+            tools: self.tools.map(|tools| Cow::Owned(tools.into_owned())),
+            tool_choice: self.tool_choice,
+        }
+    }
+}
+
+type DeltaSink<'a> = dyn FnMut(&str) -> std::io::Result<()> + 'a;
+
 impl ModelClient for OpenAiCompatibleClient {
+    fn manages_network_retries(&self) -> bool {
+        true
+    }
+
+    fn complete_with_context(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        self.perform(messages, tools, config, context, &mut |_| Ok(()))
+    }
+
+    fn complete_with_deltas(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        config: &AgentConfig,
+        context: &ModelContext<'_>,
+        on_delta: &mut DeltaSink<'_>,
+    ) -> Result<ModelCompletion, ModelFailure> {
+        self.perform(messages, tools, config, context, on_delta)
+    }
+
     fn complete(
         &self,
         messages: &[Message],
         tools: &[Value],
         config: &AgentConfig,
     ) -> Result<Reply, ModelFailure> {
-        let model = self.model.as_deref().unwrap_or(&config.model);
-        let mut body = json!({"model": model, "messages": messages, "stream": false});
-        if !tools.is_empty() {
-            body["tools"] = json!(tools);
-            body["tool_choice"] = json!("auto");
-        }
-        let mut request = self.client.post(&self.endpoint).json(&body);
-        if let Some(key) = &self.api_key {
-            request = request.bearer_auth(key);
-        }
-        let response = request.send().map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("HTTP request failed: {error}"),
-            )
-        })?;
-        let status = response.status();
-        let text = response.text().map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("failed to read response body: {error}"),
-            )
-        })?;
-        if !status.is_success() {
-            let kind = if status.as_u16() == 401 || status.as_u16() == 403 || status.as_u16() == 404
-            {
-                ModelFailureKind::Fatal
-            } else if status.as_u16() == 429 {
-                ModelFailureKind::RateLimit
-            } else if looks_like_context_overflow(&text) {
-                ModelFailureKind::ContextOverflow
-            } else {
-                ModelFailureKind::Transient
-            };
-            return Err(ModelFailure::new(
-                kind,
-                format!("HTTP {}: {}", status.as_u16(), abbreviate(&text, 500)),
-            ));
-        }
-        parse_reply(&text).map_err(|error| {
-            ModelFailure::new(
-                ModelFailureKind::Transient,
-                format!("invalid model response: {error}"),
-            )
-        })
+        let network = NetworkClient::new(config.network.clone()).map_err(model_network_failure)?;
+        self.complete_with_context(
+            messages,
+            tools,
+            config,
+            &ModelContext {
+                network: Some(&network),
+                cancellation: &CancellationToken::default(),
+            },
+        )
+        .map(|completion| completion.reply)
     }
+}
+
+fn read_streaming_reply(
+    mut response: NetworkStreamResponse,
+    sink: &mut DeltaSink<'_>,
+) -> Result<ModelCompletion, ModelFailure> {
+    if !response.status.is_success() || has_json_content_type(&response) {
+        return read_buffered_reply(response.collect().map_err(model_network_failure)?, sink);
+    }
+    let retries = response.attempts.saturating_sub(1);
+    let mut decoder = sse::Decoder::default();
+    let mut started = false;
+    while let Some(chunk) = response.next_chunk().map_err(model_network_failure)? {
+        if !started {
+            let first = chunk.iter().find(|byte| !byte.is_ascii_whitespace());
+            if first == Some(&b'{') {
+                // Some compatible servers return JSON without a Content-Type.
+                // Consume the same response so the POST is still sent once.
+                let mut response = response.collect().map_err(model_network_failure)?;
+                let mut body = chunk.to_vec();
+                body.append(&mut response.body);
+                response.body = body;
+                return read_buffered_reply(response, sink);
+            }
+            started = first.is_some();
+        }
+        if decoder
+            .push(&chunk, sink)
+            .map_err(|error| stream_failure(error, retries))?
+        {
+            break;
+        }
+    }
+    let reply = decoder
+        .finish(sink)
+        .map_err(|error| stream_failure(error, retries))?;
+    Ok(ModelCompletion { reply, retries })
+}
+
+fn has_json_content_type(response: &NetworkStreamResponse) -> bool {
+    response
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| {
+            let mime = value.trim().to_ascii_lowercase();
+            mime == "application/json" || mime.ends_with("+json")
+        })
+}
+
+fn read_buffered_reply(
+    response: NetworkResponse,
+    sink: &mut DeltaSink<'_>,
+) -> Result<ModelCompletion, ModelFailure> {
+    let retries = response.attempts.saturating_sub(1);
+    if !response.status.is_success() {
+        return Err(http_failure(response.status, &response.body, retries));
+    }
+    let text = response.text().map_err(model_network_failure)?;
+    let reply = parse_reply(text).map_err(|_| {
+        ModelFailure::new(ModelFailureKind::Fatal, "invalid model response").with_retries(retries)
+    })?;
+    if let Some(text) = reply
+        .message
+        .content
+        .as_deref()
+        .filter(|text| !text.is_empty())
+    {
+        sink(text).map_err(|_| ModelFailure::delta_sink().with_retries(retries))?;
+    }
+    Ok(ModelCompletion { reply, retries })
+}
+
+fn http_failure(status: StatusCode, body: &[u8], retries: usize) -> ModelFailure {
+    let kind = if status == StatusCode::BAD_REQUEST
+        && looks_like_context_overflow(&String::from_utf8_lossy(body))
+    {
+        ModelFailureKind::ContextOverflow
+    } else if status == StatusCode::TOO_MANY_REQUESTS {
+        ModelFailureKind::RateLimit
+    } else if status.is_client_error() {
+        ModelFailureKind::Fatal
+    } else {
+        ModelFailureKind::Transient
+    };
+    ModelFailure::new(
+        kind,
+        format!("model HTTP request returned {}", status.as_u16()),
+    )
+    .with_retries(retries)
+}
+
+fn stream_failure(error: sse::StreamError, retries: usize) -> ModelFailure {
+    let kind = match error {
+        sse::StreamError::ContextOverflow => ModelFailureKind::ContextOverflow,
+        sse::StreamError::Interrupted => ModelFailureKind::Transient,
+        _ => ModelFailureKind::Fatal,
+    };
+    ModelFailure::new(kind, error.message()).with_retries(retries)
+}
+
+fn model_network_failure(error: NetworkError) -> ModelFailure {
+    let kind = match error.kind {
+        NetworkErrorKind::Connect
+        | NetworkErrorKind::Timeout
+        | NetworkErrorKind::Connection
+        | NetworkErrorKind::ResponseBody
+        | NetworkErrorKind::Proxy => ModelFailureKind::Transient,
+        _ => ModelFailureKind::Fatal,
+    };
+    ModelFailure::new(kind, error.to_string()).with_retries(error.attempts.saturating_sub(1))
+}
+
+/// Strip provider replay data that this wire format cannot carry.
+///
+/// A namespace marked `required` means dropping it would make the next provider
+/// request invalid, so the adapter refuses rather than sending a broken turn.
+fn sanitize_messages(messages: &[Message]) -> Result<Vec<Message>, ModelFailure> {
+    messages
+        .iter()
+        .map(|message| {
+            let required = message
+                .provider_metadata
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|namespaces| {
+                    namespaces
+                        .values()
+                        .any(|value| value.get("required").and_then(Value::as_bool) == Some(true))
+                });
+            if required {
+                return Err(ModelFailure::new(
+                    ModelFailureKind::Fatal,
+                    "message carries provider metadata that this adapter cannot replay",
+                ));
+            }
+            let mut message = message.clone();
+            message.provider_metadata = None;
+            Ok(message)
+        })
+        .collect()
 }
 
 pub fn parse_reply(text: &str) -> Result<Reply, String> {
@@ -154,118 +424,41 @@ pub fn parse_reply(text: &str) -> Result<Reply, String> {
             tool_calls: calls,
             tool_call_id: None,
             name: None,
+            provider_metadata: None,
         },
         usage,
     })
 }
 
 pub fn parse_sse(text: &str) -> Result<Reply, String> {
-    let mut content = String::new();
-    let mut tool_calls: std::collections::BTreeMap<usize, (String, String, String)> =
-        std::collections::BTreeMap::new();
-    let mut usage = Usage::default();
-    let mut saw_data = false;
-    for line in text.lines() {
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() {
-            continue;
-        }
-        saw_data = true;
-        if data == "[DONE]" {
-            break;
-        }
-        let chunk: Value = match serde_json::from_str(data) {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        if let Some(value) = chunk.get("usage") {
-            usage.prompt_tokens = value
-                .get("prompt_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(usage.prompt_tokens as u64) as usize;
-            usage.completion_tokens = value
-                .get("completion_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(usage.completion_tokens as u64)
-                as usize;
-        }
-        let Some(delta) = chunk.pointer("/choices/0/delta") else {
-            continue;
-        };
-        if let Some(text) = delta.get("content").and_then(Value::as_str) {
-            content.push_str(text);
-        }
-        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-            for call in calls {
-                let index = call
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(tool_calls.len() as u64) as usize;
-                let entry = tool_calls
-                    .entry(index)
-                    .or_insert_with(|| (format!("call_{index}"), String::new(), String::new()));
-                if let Some(id) = call.get("id").and_then(Value::as_str) {
-                    entry.0 = id.to_string();
-                }
-                if let Some(name) = call.pointer("/function/name").and_then(Value::as_str) {
-                    entry.1.push_str(name);
-                }
-                if let Some(args) = call.pointer("/function/arguments") {
-                    if let Some(args) = args.as_str() {
-                        entry.2.push_str(args);
-                    } else {
-                        entry.2.push_str(&args.to_string());
-                    }
-                }
-            }
-        }
-    }
-    if !saw_data {
+    if text.trim_start().starts_with('{') {
         return parse_reply(text);
     }
-    let calls = tool_calls
-        .into_iter()
-        .map(|(_, (id, name, arguments))| ToolCall {
-            id,
-            kind: "function".into(),
-            function: FunctionCall {
-                name: if name.is_empty() {
-                    "unknown".into()
-                } else {
-                    name
-                },
-                arguments,
-            },
-        })
-        .collect();
-    Ok(Reply {
-        message: Message {
-            role: Role::Assistant,
-            content: Some(content),
-            tool_calls: calls,
-            tool_call_id: None,
-            name: None,
-        },
-        usage,
-    })
+    let mut decoder = sse::Decoder::default();
+    let mut sink = |_: &str| Ok(());
+    decoder
+        .push(text.as_bytes(), &mut sink)
+        .map_err(|error| error.message().to_owned())?;
+    decoder
+        .finish(&mut sink)
+        .map_err(|error| error.message().to_owned())
 }
+
+fn provider_context_overflow(error: &Value) -> bool {
+    let error = error.get("error").unwrap_or(error);
+    ["code", "type", "message"].into_iter().any(|field| {
+        error
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(looks_like_context_overflow)
+    }) || error.as_str().is_some_and(looks_like_context_overflow)
+}
+
 fn looks_like_context_overflow(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     text.contains("context_length")
         || text.contains("too many tokens")
         || text.contains("maximum context")
-}
-fn abbreviate(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let body: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{body}…")
-    } else {
-        body
-    }
 }
 
 #[cfg(test)]

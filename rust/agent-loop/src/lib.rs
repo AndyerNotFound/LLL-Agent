@@ -11,26 +11,51 @@
 //!
 //! Both background shapes deliver their terminal result as one ordinary inbox message,
 //! so a finished task is indistinguishable from any other queued message.
+//!
+//! [`feedback`] lets the host schedule external observations or release them through
+//! custom rules. The addressed loop receives them through the priority inbox.
 
+pub mod agent;
 pub mod agent_loop;
 pub mod config;
 pub mod context_compactor;
+pub mod feedback;
+pub mod harness;
 pub mod inbox;
 pub mod model;
+pub mod network;
 pub mod openai;
+pub mod optimization;
+pub mod providers;
 pub mod task;
 pub mod task_key;
 pub mod tool;
 pub mod tool_loop;
 pub mod tools;
 
+pub use agent::{GenericAgent, GenericAgentBuilder, PIPELINE};
 pub use agent_loop::{
-    AgentLoop, AgentRuntime, RunResult, RunStatus, TaskDispatch, TaskHandle, TaskSpec,
+    AgentLoop, AgentRuntime, RunResult, RunStatus, RunStreamEvent, TaskDispatch, TaskHandle,
+    TaskSpec,
 };
 pub use config::AgentConfig;
-pub use inbox::{Inbox, InboxMessage, TaskSnapshot, TaskStatusUpdate};
+pub use feedback::{
+    Feedback, FeedbackAction, FeedbackDelivery, FeedbackError, FeedbackEvent, FeedbackId,
+    FeedbackSignal, FeedbackSpec, VirtualTick,
+};
+pub use harness::{Harness, HarnessReply};
+pub use inbox::{Inbox, InboxMessage, Take, TakeKind, TakeOutcome, TaskSnapshot, TaskStatusUpdate};
 pub use model::{
-    Message, ModelClient, ModelFailure, ModelFailureKind, Reply, Role, ToolCall, Usage,
+    Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply,
+    Role, ToolCall, Usage,
+};
+pub use network::{
+    ModuleClient, NetworkClient, NetworkConfig, NetworkError, NetworkIoConfig, NetworkRequest,
+    NetworkResponse, NetworkStreamResponse, StrictSecurityMode,
+};
+pub use providers::{
+    KeyConfig, ProviderConfig, ProviderError, ProviderRouter, ProvidersConfig, RouteConfig,
+    RouteTarget, SecretSource, SelectionStrategy,
 };
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};

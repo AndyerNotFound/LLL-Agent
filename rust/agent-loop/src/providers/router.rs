@@ -482,9 +482,8 @@ impl ProviderRouter {
             401 => {
                 self.reject_key(candidate)
                     .map_err(|error| error.with_retries(retries))?;
-                *last_failure = Some(
-                    fatal("upstream rejected a credential (HTTP 401)").with_retries(retries),
-                );
+                *last_failure =
+                    Some(fatal("upstream rejected a credential (HTTP 401)").with_retries(retries));
             }
             429 => {
                 self.cool_key(candidate, route, headers)
@@ -617,7 +616,8 @@ fn has_json_content_type(headers: &HeaderMap) -> bool {
         .is_some_and(|mime| mime == "application/json" || mime.ends_with("+json"))
 }
 
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {    let text = headers.get("retry-after")?.to_str().ok()?.trim();
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let text = headers.get("retry-after")?.to_str().ok()?.trim();
     if let Ok(seconds) = text.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }

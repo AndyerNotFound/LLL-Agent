@@ -419,9 +419,7 @@ impl AgentLoop {
                 RunStatus::Aborted => crate::inbox::TakeOutcome::Aborted,
                 RunStatus::Error => crate::inbox::TakeOutcome::Error,
             };
-            let text = error
-                .clone()
-                .unwrap_or_else(|| progress.last_text.clone());
+            let text = error.clone().unwrap_or_else(|| progress.last_text.clone());
             self.runtime.inbox().publish_run_end(
                 &self.session_id,
                 &self.agent_id,
