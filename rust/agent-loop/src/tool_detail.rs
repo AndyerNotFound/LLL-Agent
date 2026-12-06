@@ -251,13 +251,13 @@ mod tests {
 
     #[test]
     fn take_arguments_follow_the_same_policy() {
-        let call = call(r#"{"content":"x"}"#);
+        let small = call(r#"{"content":"x"}"#);
         assert_eq!(
-            take_arguments(&call, ToolDetail::Full),
+            take_arguments(&small, ToolDetail::Full),
             r#"{"content":"x"}"#
         );
         assert_eq!(
-            take_arguments(&call, ToolDetail::ErrorsOnly),
+            take_arguments(&small, ToolDetail::ErrorsOnly),
             r#"{"content":"x"}"#
         );
         let long = call(&format!(r#"{{"content":"{}"}}"#, "x".repeat(2048)));

@@ -53,8 +53,8 @@ pub struct ProviderConfig {
     /// Return complete tool arguments and successful tool output to the model and host.
     /// Existing provider documents omit this field and keep the historical full-detail behavior.
     #[serde(
-        default = "returns_tool_call_details",
-        skip_serializing_if = "returns_tool_call_details"
+        default = "tool_call_details_enabled",
+        skip_serializing_if = "tool_call_details_omitted"
     )]
     pub return_tool_call_details: bool,
     #[serde(default)]
@@ -197,8 +197,11 @@ pub struct RouteTarget {
 fn enabled() -> bool {
     true
 }
-fn returns_tool_call_details() -> bool {
+fn tool_call_details_enabled() -> bool {
     true
+}
+fn tool_call_details_omitted(enabled: &bool) -> bool {
+    *enabled
 }
 fn weight() -> u32 {
     1
