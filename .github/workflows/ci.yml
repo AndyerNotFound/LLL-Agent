@@ -96,6 +96,28 @@ jobs:
         working-directory: rust/agent-loop
         run: cargo check --locked --all-targets
 
+  rust-macos-tls:
+    name: Rust TLS and provider routing (macOS)
+    runs-on: macos-latest
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/agent-loop -> target
+      # The imported-anchor tests failed on macOS under the previous blocking
+      # transport. Keep them running here so a platform regression cannot hide
+      # behind an Ubuntu-only matrix.
+      - name: Run TLS and provider routing tests
+        working-directory: rust/agent-loop
+        run: cargo test --locked --test network_tls --test provider_routing --test provider_metadata
+
   android-unit-test:
     if: ${{ !inputs.rust_only }}
     name: Android unit + Compose UI tests (Robolectric)

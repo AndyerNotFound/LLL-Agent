@@ -395,12 +395,20 @@ impl ProviderRouter {
                     if has_json_content_type(&stream.headers) {
                         // Some compatible servers ignore `stream: true` and answer
                         // with one JSON document. Parse it instead of feeding the
-                        // body to the SSE decoder.
+                        // body to the SSE decoder, and paint its text once because
+                        // the caller asked for deltas.
                         let buffered = stream.collect().map_err(|error| {
                             network_failure(&error).with_retries(attempts.saturating_sub(1))
                         })?;
                         let reply = codecs::parse_response(provider.protocol, &buffered.body)
                             .map_err(|error| error.with_retries(retries))?;
+                        if let Some(callback) = sink.as_mut() {
+                            if let Some(text) = reply.message.content.as_deref() {
+                                if !text.is_empty() && callback(text).is_err() {
+                                    return Err(ModelFailure::delta_sink());
+                                }
+                            }
+                        }
                         return Ok(ModelCompletion { reply, retries });
                     }
                     let mut decoder = StreamDecoder::new(provider.protocol);
