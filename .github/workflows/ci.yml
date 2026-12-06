@@ -10,6 +10,10 @@ on:
         description: Skip Android jobs for Rust-only changes
         type: boolean
         default: false
+      refresh_dependencies:
+        description: Resolve the pinned Rust manifest and return a lockfile artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
       # Bootstrap only. Once the artifact has been checked in, every check uses
       # the same dependency graph rather than silently resolving a new one.
       - name: Bootstrap lockfile when absent
-        if: hashFiles('rust/agent-loop/Cargo.lock') == ''
+        if: hashFiles('rust/agent-loop/Cargo.lock') == '' || inputs.refresh_dependencies
         working-directory: rust/agent-loop
         run: cargo generate-lockfile
       - name: Type check all targets
