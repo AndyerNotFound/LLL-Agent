@@ -236,8 +236,8 @@ fn user_header_allowed(name: &str) -> bool {
         .any(|reserved| name.eq_ignore_ascii_case(reserved));
     // Every `mcp-*` name is protocol state: session ids, negotiated versions and
     // schema-derived arguments must not be forgeable from a tool configuration.
-    reserved
-        || name
+    !reserved
+        && !name
             .get(..4)
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp-"))
 }
@@ -794,7 +794,7 @@ impl EventLimit {
         } else if !self.line_is_comment {
             // The parser joins multiple data fields with a newline.
             self.retained = self.retained.saturating_add(self.line).saturating_add(1);
-            if !self.within_limit() {
+            if self.retained > self.max_bytes {
                 return false;
             }
         }

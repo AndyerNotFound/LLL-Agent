@@ -502,20 +502,24 @@ impl AgentRuntime {
         if record.is_done() {
             return Ok(());
         }
-        if let Some(token) = self
+        let token = self
             .inner
             .task_cancellations
             .lock()
             .map_err(|_| "task cancellation lock poisoned")?
             .get(uid)
-        {
-            token.cancel();
-        }
+            .cloned();
+        // Publish the terminal state before waking the cooperative worker. If
+        // the token is signalled first, its immediate Err("cancelled") can race
+        // this update and permanently publish Failed instead of Cancelled.
         let _ = self.inner.tasks.update(uid, |task| {
             if !task.is_done() {
                 task.cancel(reason);
             }
         });
+        if let Some(token) = token {
+            token.cancel();
+        }
         if let Some(task) = self.inner.tasks.get(uid) {
             TaskHandle {
                 uid: uid.to_owned(),
