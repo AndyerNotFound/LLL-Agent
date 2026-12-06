@@ -12,6 +12,7 @@ use crate::outbox::{
     Outbox, OutboxAdmission, OutboxLane, OutboxLimits, OutboxRequest, WorkerAdmission,
 };
 use crate::task::{TaskKind, TaskMode, TaskState, TaskStore};
+use crate::task_list::TaskListStore;
 use crate::tool::{ApprovalHandler, AutoApprove, CancellationToken, ToolContext, ToolRegistry};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -107,6 +108,10 @@ struct RuntimeInner {
     /// Ordered admission shared by the root loop and every managed child. The tool lane
     /// bounds bodies and the sub-agent lane bounds dispatched rounds.
     outbox: Outbox,
+    task_lists: TaskListStore,
+    /// Maps a root address to its opaque conversation slot. Sub-agents use their stable
+    /// agent UID directly, so a reroll naturally gets a fresh task list.
+    conversation_slots: Mutex<HashMap<(String, String), String>>,
 }
 
 impl AgentRuntime {
@@ -128,6 +133,28 @@ impl AgentRuntime {
         tasks: TaskStore,
         inbox: Inbox,
         approval: Arc<dyn ApprovalHandler>,
+    ) -> Self {
+        Self::with_components_and_task_lists(
+            config,
+            model,
+            tools,
+            tasks,
+            inbox,
+            approval,
+            TaskListStore::memory(),
+        )
+    }
+
+    /// Build a runtime with an explicit task-list store. Hosts that want persistence use
+    /// [`TaskListStore::open`]; library embeddings keep the default in-memory store.
+    pub fn with_components_and_task_lists(
+        config: AgentConfig,
+        model: Arc<dyn ModelClient>,
+        tools: ToolRegistry,
+        tasks: TaskStore,
+        inbox: Inbox,
+        approval: Arc<dyn ApprovalHandler>,
+        task_lists: TaskListStore,
     ) -> Self {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
@@ -157,8 +184,48 @@ impl AgentRuntime {
                 background_pool: threadpool::ThreadPool::new(background_workers),
                 tool_pool: threadpool::ThreadPool::new(tool_workers),
                 outbox,
+                task_lists,
+                conversation_slots: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    pub fn task_lists(&self) -> &TaskListStore {
+        &self.inner.task_lists
+    }
+
+    /// Bind a root conversation address to its persistent task-list slot. Sub-agent
+    /// addresses never need this call: their stable agent UID is the slot.
+    pub fn register_conversation(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        slot: &str,
+    ) -> Result<(), String> {
+        if slot.trim().is_empty() || slot.len() > 256 || slot.chars().any(char::is_control) {
+            return Err("conversation must be nonempty and at most 256 bytes".into());
+        }
+        self.inner
+            .conversation_slots
+            .lock()
+            .map_err(|_| "conversation registry is unavailable".to_string())?
+            .insert((session_id.into(), agent_id.into()), slot.into());
+        Ok(())
+    }
+
+    /// Resolve the task-list slot for an address. A root registered by the builder wins;
+    /// every other address (notably a sub-agent UID) is its own slot.
+    pub fn task_list_slot(&self, session_id: &str, agent_id: &str) -> String {
+        self.inner
+            .conversation_slots
+            .lock()
+            .ok()
+            .and_then(|slots| {
+                slots
+                    .get(&(session_id.into(), agent_id.into()))
+                    .cloned()
+            })
+            .unwrap_or_else(|| agent_id.to_owned())
     }
 
     pub fn config(&self) -> &AgentConfig {
@@ -806,6 +873,15 @@ pub(crate) struct LoopCheckpoint {
     compaction: Option<crate::compaction::Compaction>,
 }
 
+/// One low-priority task-list note included at the tail of a prompt.
+#[derive(Clone, Debug)]
+pub(crate) struct TaskNote {
+    pub(crate) content: String,
+    pub(crate) generation: u64,
+    pub(crate) revision: u64,
+    pub(crate) kind: crate::task_list::TaskListNoteKind,
+}
+
 impl LoopCheckpoint {
     pub(crate) fn replace_system_prompt(&mut self, prompt: &str) {
         if self.has_system_prompt && !self.messages.is_empty() {
@@ -841,6 +917,10 @@ pub struct AgentLoop {
     /// A compaction the run has reserved a place for and will perform after the tool
     /// batch it was queued behind.
     pending_compaction: Option<turn::PendingCompaction>,
+    task_slot: String,
+    task_notes: VecDeque<TaskNote>,
+    task_list_steps: u32,
+    task_list_seen: Option<(u64, u64)>,
 }
 
 impl AgentLoop {
@@ -876,6 +956,7 @@ impl AgentLoop {
             depth,
             &cancellation,
         );
+        let task_slot = runtime.task_list_slot(&session_id, &agent_id);
         let optimizer = preset.config.self_optimization.then(Optimizer::default);
         Self {
             runtime,
@@ -894,6 +975,10 @@ impl AgentLoop {
             optimizer,
             compaction: None,
             pending_compaction: None,
+            task_slot,
+            task_notes: VecDeque::new(),
+            task_list_steps: 0,
+            task_list_seen: None,
         }
     }
 
@@ -1004,6 +1089,11 @@ impl AgentLoop {
 
     pub fn agent_id(&self) -> &str {
         &self.agent_id
+    }
+
+    /// Opaque task-list slot for this loop's conversation.
+    pub fn task_slot(&self) -> &str {
+        &self.task_slot
     }
 
     pub fn cancellation_token(&self) -> CancellationToken {

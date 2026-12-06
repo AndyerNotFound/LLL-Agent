@@ -8,6 +8,7 @@
 
 use crate::inbox::{Inbox, TaskStatusUpdate};
 use crate::model::{Message, Reply, ToolCall, Usage};
+use crate::task_list::TaskListNotice;
 use crate::tool::{ToolContext, ToolResult};
 use crate::tool_loop::{ToolExecution, ToolLoop};
 
@@ -71,6 +72,18 @@ impl Harness {
             .iter()
             .map(|result| Message::tool(&result.call_id, &result.name, result.render()))
             .collect()
+    }
+
+    /// Consume only low-priority task-list notes addressed to this agent.
+    ///
+    /// These stay separate from [`Self::collect_inbox`] so the prompt builder can place
+    /// them after tool results and drop them first under context pressure.
+    pub fn collect_task_notes(
+        inbox: &Inbox,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Vec<TaskListNotice> {
+        inbox.drain_task_notes_for(session_id, agent_id)
     }
 
     /// Consume only status updates and terminal messages addressed to this agent.

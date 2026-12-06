@@ -1,4 +1,5 @@
 mod subagent;
+mod task;
 #[cfg(test)]
 mod tests;
 
@@ -7,12 +8,15 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use lll_agent_loop::subagent::{ControlRequest, DispatchRequest};
+use lll_agent_loop::task_list::TaskStatus;
 
 pub(super) const HELP: &str = "\
-Usage: lll-agent --config PATH [--buffered-request] [PROMPT]
-       lll-agent --providers PATH [PROMPT]
-       lll-agent daemon --config PATH|--providers PATH [--socket PATH]
+Usage: lll-agent --config PATH [--buffered-request] [--state-dir PATH] [--conversation ID] [PROMPT]
+       lll-agent --providers PATH [--state-dir PATH] [--conversation ID] [PROMPT]
+       lll-agent daemon --config PATH|--providers PATH [--socket PATH] [--state-dir PATH] [--conversation ID]
        lll-agent daemon status|shutdown [--socket PATH]
+       lll-agent task list|add|status|remove|remind [OPTIONS]
+       lll-agent conversation reroll [OPTIONS]
        lll-agent subagent dispatch [--socket PATH] [OPTIONS] [PROMPT]
        lll-agent subagent query [--socket PATH] [--uid UID]
        lll-agent subagent control [--socket PATH] --action ACTION [OPTIONS]
@@ -21,10 +25,10 @@ Usage: lll-agent --config PATH [--buffered-request] [PROMPT]
 
 The daemon stays in the foreground. Clients never start a daemon automatically.
 Both endpoint modes register calc, echo, dispatch_sub_agent, query_sub_agent,
-and control_sub_agent. --mcp-config additionally registers query_task and the
-configured MCP tools; without it query_task stays unregistered. Missing prompts
-are read from piped stdin. Use -- before a positional prompt beginning with a
-hyphen.
+control_sub_agent, and update_task_list. --mcp-config additionally registers
+query_task and the configured MCP tools; without it query_task stays unregistered.
+Missing prompts are read from piped stdin. Use -- before a positional prompt
+beginning with a hyphen.
 
 Endpoint options:
   --config PATH           One OpenAI-compatible endpoint in JSON.
@@ -32,6 +36,19 @@ Endpoint options:
   --buffered-request      Content-Length upload (only with --config).
   --mcp-config PATH       Optional MCP servers document in JSON. Applies to
                           --config and --providers, one-shot and daemon.
+  --state-dir PATH        Task-list state root (default: $LLL_AGENT_STATE_DIR,
+                          $XDG_STATE_HOME/lll-agent, or ~/.local/state/lll-agent).
+  --conversation ID       Resume a task-list conversation. One-shot runs use a
+                          fresh id by default; the daemon root defaults to cli/main.
+
+Task options (daemon IPC is used when a daemon is reachable):
+  task list [--conversation ID] [--json] [--local] [--socket PATH]
+  task add --content TEXT [--id ID] [--status STATE] [--conversation ID]
+  task status ID waiting|in_progress|completed|cancelled [--conversation ID]
+  task remove ID [--conversation ID]
+  task remind N|off [--conversation ID]
+  conversation reroll [--conversation ID] [--json] [--local] [--socket PATH]
+  Task state defaults to the most recent task list when --conversation is absent.
 
 Dispatch options:
   --task TEXT             Task instead of a positional prompt or piped stdin.
@@ -65,6 +82,8 @@ pub(super) enum Command {
     Run(RunArgs),
     Daemon(DaemonArgs),
     Client(ClientArgs),
+    Task(TaskArgs),
+    Conversation(ConversationArgs),
 }
 
 pub(super) struct AgentSource {
@@ -73,6 +92,11 @@ pub(super) struct AgentSource {
     /// Independent of the endpoint source: it selects MCP servers, not a model.
     pub(super) mcp_config: Option<PathBuf>,
     pub(super) buffered_request: bool,
+    /// Root task-list persistence root. Defaults to the platform state directory.
+    pub(super) state_dir: Option<PathBuf>,
+    /// Opaque task-list conversation slot for this root run. The caller fills a
+    /// default (a fresh one-shot slot, or `cli/main` for the daemon).
+    pub(super) conversation: Option<String>,
 }
 
 pub(super) struct RunArgs {
@@ -103,6 +127,42 @@ pub(super) enum ClientOperation {
     Shutdown,
 }
 
+pub(super) struct TaskArgs {
+    pub(super) socket: Option<PathBuf>,
+    pub(super) state_dir: Option<PathBuf>,
+    pub(super) conversation: Option<String>,
+    pub(super) json: bool,
+    pub(super) local: bool,
+    pub(super) action: TaskCliAction,
+}
+
+pub(super) enum TaskCliAction {
+    List,
+    Add {
+        id: Option<String>,
+        content: String,
+        status: TaskStatus,
+    },
+    SetStatus {
+        id: String,
+        status: TaskStatus,
+    },
+    Remove {
+        id: String,
+    },
+    SetReminder {
+        every: u32,
+    },
+}
+
+pub(super) struct ConversationArgs {
+    pub(super) socket: Option<PathBuf>,
+    pub(super) state_dir: Option<PathBuf>,
+    pub(super) conversation: Option<String>,
+    pub(super) json: bool,
+    pub(super) local: bool,
+}
+
 pub(super) type Arguments = std::iter::Peekable<std::vec::IntoIter<OsString>>;
 
 pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, &'static str> {
@@ -128,6 +188,14 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
             args.next();
             return subagent::parse(args);
         }
+        Some("task") => {
+            args.next();
+            return task::parse_task(args);
+        }
+        Some("conversation") => {
+            args.next();
+            return task::parse_conversation(args);
+        }
         Some("daemon") => {
             args.next();
             if matches!(
@@ -148,6 +216,8 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     let mut providers = None;
     let mut mcp_config = None;
     let mut buffered_request = false;
+    let mut state_dir = None;
+    let mut conversation = None;
     let mut socket = None;
     let mut prompt = None;
     let mut positional_only = false;
@@ -180,6 +250,16 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
                     buffered_request = true;
                     continue;
                 }
+                Some("--state-dir") => {
+                    unique(&mut seen, "state-dir")?;
+                    state_dir = Some(path_value(&mut args)?);
+                    continue;
+                }
+                Some("--conversation") => {
+                    unique(&mut seen, "conversation")?;
+                    conversation = Some(conversation_value(&mut args)?);
+                    continue;
+                }
                 Some("--socket") if daemon => {
                     unique(&mut seen, "socket")?;
                     socket = Some(path_value(&mut args)?);
@@ -210,6 +290,8 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
         providers,
         mcp_config,
         buffered_request,
+        state_dir,
+        conversation,
     };
     if daemon {
         Ok(Command::Daemon(DaemonArgs { source, socket }))
@@ -240,6 +322,14 @@ fn text_value(args: &mut Arguments) -> Result<String, &'static str> {
     value(args)?
         .into_string()
         .map_err(|_| "option value must be UTF-8")
+}
+
+fn conversation_value(args: &mut Arguments) -> Result<String, &'static str> {
+    let value = text_value(args)?;
+    if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
+        return Err("conversation must be nonempty and at most 256 bytes");
+    }
+    Ok(value)
 }
 
 fn path_value(args: &mut Arguments) -> Result<PathBuf, &'static str> {

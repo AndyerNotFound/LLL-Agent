@@ -3,6 +3,7 @@ mod daemon;
 mod factory;
 mod protocol;
 mod settings;
+mod task;
 
 use args::{Command, RunArgs};
 use lll_agent_loop::agent::GenericAgent;
@@ -29,6 +30,8 @@ fn main() -> ExitCode {
         Command::Run(args) => run(args, &mut output),
         Command::Daemon(args) => daemon::run(args),
         Command::Client(args) => daemon::client(args, &mut output),
+        Command::Task(args) => task::run(args, &mut output),
+        Command::Conversation(args) => task::run_conversation(args, &mut output),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,7 +48,10 @@ fn print_default_config(output: &mut impl Write) -> Result<(), String> {
     output.write_all(b"\n").map_err(output_error)
 }
 
-fn run(args: RunArgs, output: &mut impl Write) -> Result<(), String> {
+fn run(mut args: RunArgs, output: &mut impl Write) -> Result<(), String> {
+    if args.source.conversation.is_none() {
+        args.source.conversation = Some(format!("run-{:016x}", fastrand::u64(..)));
+    }
     let mut ready = factory::build(&args.source)?;
     let prompt = read_prompt(args.prompt, ready.max_prompt_bytes)?;
     let result = run_agent(&mut ready.agent, &prompt, output);

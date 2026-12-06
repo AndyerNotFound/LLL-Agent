@@ -27,7 +27,8 @@ use crate::inbox::{Inbox, Take};
 use crate::mcp::McpConfig;
 use crate::model::ModelClient;
 use crate::providers::{ProviderRouter, ProvidersConfig};
-use crate::tool::{Tool, ToolRegistry};
+use crate::task_list::TaskListStore;
+use crate::tool::{AutoApprove, Tool, ToolRegistry};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -61,6 +62,9 @@ pub struct GenericAgentBuilder {
     agent_id: String,
     base_dir: PathBuf,
     route: Option<String>,
+    task_lists: Option<TaskListStore>,
+    task_list_state_dir: Option<PathBuf>,
+    conversation_id: Option<String>,
 }
 
 impl GenericAgent {
@@ -77,6 +81,9 @@ impl GenericAgent {
             agent_id: "main".into(),
             base_dir: PathBuf::from("."),
             route: None,
+            task_lists: None,
+            task_list_state_dir: None,
+            conversation_id: None,
         }
     }
 
@@ -196,6 +203,27 @@ impl GenericAgentBuilder {
         self
     }
 
+    /// Install an explicit task-list store. Mutually exclusive with
+    /// [`Self::task_list_state_dir`].
+    pub fn task_lists(mut self, store: TaskListStore) -> Self {
+        self.task_lists = Some(store);
+        self
+    }
+
+    /// Persist this agent's task lists under `path`. The store is opened during
+    /// [`Self::build`], so an unsafe or unreadable directory fails assembly.
+    pub fn task_list_state_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.task_list_state_dir = Some(path.into());
+        self
+    }
+
+    /// Opaque conversation slot for the root agent's task list. Sub-agents use their
+    /// stable agent UID automatically.
+    pub fn conversation(mut self, id: impl Into<String>) -> Self {
+        self.conversation_id = Some(id.into());
+        self
+    }
+
     pub fn build(mut self) -> Result<GenericAgent, String> {
         if self.session_id.trim().is_empty() {
             return Err("session id must be nonempty".into());
@@ -235,17 +263,39 @@ impl GenericAgentBuilder {
         if !self.mcp.servers.is_empty() {
             self.mcp.prepare_network(&mut self.config.network)?;
         }
-        let runtime = match self.approval_handler {
-            Some(approval) => AgentRuntime::with_components(
-                self.config,
-                model,
-                self.tools,
-                crate::task::TaskStore::new(),
-                Inbox::new(),
-                approval,
-            ),
-            None => AgentRuntime::new(self.config, model, self.tools),
+        let task_lists = match (self.task_lists.take(), self.task_list_state_dir.take()) {
+            (Some(store), None) => store,
+            (None, Some(path)) => TaskListStore::open(path)
+                .map_err(|_| "could not open the task list state".to_string())?,
+            (None, None) => TaskListStore::memory(),
+            (Some(_), Some(_)) => {
+                return Err("task list store and state dir are mutually exclusive".into())
+            }
         };
+        let conversation = self
+            .conversation_id
+            .take()
+            .unwrap_or_else(|| self.agent_id.clone());
+        if conversation.trim().is_empty()
+            || conversation.len() > 256
+            || conversation.chars().any(char::is_control)
+        {
+            return Err("conversation must be nonempty and at most 256 bytes".into());
+        }
+        let approval: Arc<dyn crate::tool::ApprovalHandler> = self
+            .approval_handler
+            .take()
+            .unwrap_or_else(|| Arc::new(AutoApprove));
+        let runtime = AgentRuntime::with_components_and_task_lists(
+            self.config,
+            model,
+            self.tools,
+            crate::task::TaskStore::new(),
+            Inbox::new(),
+            approval,
+            task_lists,
+        );
+        runtime.register_conversation(&self.session_id, &self.agent_id, &conversation)?;
         let mcp_lifetime = crate::mcp::install(&runtime, self.mcp)?;
         let mut agent = runtime.new_loop(self.session_id, self.agent_id, 0, true);
         if let Some(prompt) = self.system_prompt {

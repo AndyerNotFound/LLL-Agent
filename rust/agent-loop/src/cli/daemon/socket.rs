@@ -289,6 +289,17 @@ impl Drop for Lease {
     }
 }
 
+/// Like [`connect`], but a missing socket means "no daemon" instead of an error.
+/// An existing but unsafe or refusing endpoint is still an error: falling back to a
+/// local store after a partial IPC attempt could split one conversation across writers.
+pub(super) fn connect_optional(path: PathBuf, uid: u32) -> Result<Option<UnixStream>, String> {
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("daemon socket is unavailable; start it explicitly".into()),
+        Ok(_) => connect(path, uid).map(Some),
+    }
+}
+
 pub(super) fn connect(path: PathBuf, uid: u32) -> Result<UnixStream, String> {
     let parent = path.parent().ok_or("socket path has no parent")?;
     let parent_identity = private_directory(parent, uid)?;

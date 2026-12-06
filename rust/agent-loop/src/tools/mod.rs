@@ -15,6 +15,7 @@ mod control_subagent;
 mod query_subagent;
 mod query_task;
 mod subagent;
+mod task_list;
 mod wait_task;
 
 pub use background::BackgroundTaskTool;
@@ -23,6 +24,7 @@ pub use control_subagent::ControlSubAgentTool;
 pub use query_subagent::QuerySubAgentTool;
 pub use query_task::QueryTaskTool;
 pub use subagent::DispatchSubAgentTool;
+pub use task_list::UpdateTaskListTool;
 pub use wait_task::WaitTaskTool;
 
 /// The name hosts register this tool under (`SubAgentTool`), kept as a second export of

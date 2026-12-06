@@ -8,6 +8,7 @@ pub(super) struct Prompt {
     ordinary_count: usize,
     feedback_start: usize,
     feedback_count: usize,
+    task_note_count: usize,
     system_count: usize,
     budgeted: bool,
     compacted_history: bool,
@@ -31,11 +32,13 @@ impl Prompt {
         let history = &agent.messages[retained_start..];
         let mut start = history.len();
         let mut ordinary_count = 0;
+        let mut task_note_count = 0;
         let budgeted = !feedback.is_empty() || agent.deferred_input;
         if !budgeted {
             // Keep the existing provider-overflow behavior for ordinary turns.
             start = 0;
             ordinary_count = agent.pending.len();
+            task_note_count = agent.task_notes.len();
         } else {
             // When processing feedback, keep the last tool exchange first if it fits.
             if !feedback.is_empty()
@@ -58,6 +61,16 @@ impl Prompt {
                     ordinary_count = 1;
                     budget = 0;
                 }
+                // Task-list notes are the lowest-priority context: they are reserved after
+                // the tool exchange and ordinary user traffic, and are the first thing the
+                // prompt drops when those do not fit.
+                for note in &agent.task_notes {
+                    let message = Message::system(note.content.as_str());
+                    if !reserve(&mut budget, ContextCompactor::message_tokens(&message)) {
+                        break;
+                    }
+                    task_note_count += 1;
+                }
             }
             while take_history(history, &mut start, &mut budget) {}
         }
@@ -68,11 +81,19 @@ impl Prompt {
         let feedback_start = messages.len();
         messages.extend_from_slice(feedback);
         messages.extend(agent.pending.iter().take(ordinary_count).cloned());
+        messages.extend(
+            agent
+                .task_notes
+                .iter()
+                .take(task_note_count)
+                .map(|note| Message::system(note.content.as_str())),
+        );
         Self {
             messages,
             ordinary_count,
             feedback_start,
             feedback_count: feedback.len(),
+            task_note_count,
             system_count,
             budgeted,
             compacted_history: false,
@@ -91,6 +112,7 @@ impl Prompt {
             // makes this retry cheaper than the request the provider just rejected.
             let keep = self.system_count + agent.prefix_messages().len();
             self.ordinary_count = 0;
+            self.task_note_count = 0;
             self.omitted_history |= keep < self.feedback_start;
             // Drop the queued ordinary messages too: `commit` re-reads them from
             // `pending`, so leaving them here would duplicate them in the transcript.
@@ -102,6 +124,11 @@ impl Prompt {
             return;
         }
         if !self.budgeted {
+            if self.task_note_count != 0 {
+                let keep = self.messages.len().saturating_sub(self.task_note_count);
+                self.messages.truncate(keep);
+                self.task_note_count = 0;
+            }
             let protected = if agent.optimizer.is_some() {
                 self.ordinary_count
             } else {
@@ -121,6 +148,7 @@ impl Prompt {
             } else {
                 0
             };
+            self.task_note_count = 0;
             self.messages
                 .truncate(self.feedback_start + self.feedback_count + self.ordinary_count);
             self.omitted_history |= self.system_count < self.feedback_start;
@@ -141,14 +169,25 @@ impl Prompt {
     pub(super) fn commit(self, agent: &mut AgentLoop, feedback: Vec<Message>, accepted: bool) {
         if self.compacted_history && (accepted || agent.optimizer.is_none()) {
             // A retry can use a compacted prompt, but only a committed replacement
-            // can refresh the optimized schema snapshot.
-            agent.apply_compaction(self.messages);
+            // can refresh the optimized schema snapshot. Task notes are prompt-only
+            // context and must never leak into the transcript.
+            let mut messages = self.messages;
+            if self.task_note_count != 0 {
+                let keep = messages.len().saturating_sub(self.task_note_count);
+                messages.truncate(keep);
+            }
+            agent.apply_compaction(messages);
             drop(agent.pending.drain(..self.ordinary_count));
         } else {
             agent.messages.extend(feedback);
             agent
                 .messages
                 .extend(agent.pending.drain(..self.ordinary_count));
+        }
+        if accepted {
+            for _ in 0..self.task_note_count.min(agent.task_notes.len()) {
+                agent.task_notes.pop_front();
+            }
         }
         if !accepted && (self.ordinary_count != 0 || self.feedback_count != 0) {
             if let Some(optimizer) = &mut agent.optimizer {

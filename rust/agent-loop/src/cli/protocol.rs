@@ -2,6 +2,7 @@
 use lll_agent_loop::subagent::{
     ApprovalDecision, ControlAction, ControlRequest, DispatchRequest, MessageDelivery,
 };
+use lll_agent_loop::task_list::TaskRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, Write};
@@ -23,6 +24,13 @@ pub(super) enum Request {
     Control {
         #[serde(with = "ControlWire")]
         request: ControlRequest,
+    },
+    Task {
+        conversation: Option<String>,
+        request: TaskRequest,
+    },
+    ConversationReroll {
+        conversation: Option<String>,
     },
     Status,
     Shutdown,
@@ -156,8 +164,22 @@ pub(super) fn validate_control(request: &ControlRequest) -> Result<(), &'static 
     Ok(())
 }
 
-/// Encode without allowing a large snapshot to grow an unbounded output buffer.
-pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+pub(super) fn validate_task(
+    request: &TaskRequest,
+    conversation: Option<&str>,
+) -> Result<(), &'static str> {
+    if let Some(value) = conversation {
+        if value.trim().is_empty()
+            || value.len() > 256
+            || value.chars().any(char::is_control)
+        {
+            return Err("conversation must be nonempty and at most 256 bytes");
+        }
+    }
+    request.validate().map_err(|_| "invalid task request")
+}
+
+/// Encode without allowing a large snapshot to grow an unbounded output buffer.pub(super) fn encode(value: &impl Serialize, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
     struct Bounded {
         bytes: Vec<u8>,
         limit: usize,

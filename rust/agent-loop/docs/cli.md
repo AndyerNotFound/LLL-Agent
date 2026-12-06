@@ -13,6 +13,26 @@ By default the CLI serializes the request JSON as it uploads it using HTTP/1.1 c
 
 The CLI writes reply text to stdout, diagnostics to stderr, and returns a nonzero code if the run fails. If an SSE stream fails after printing text, the text already written remains visible. The agent commits a completed assistant turn before dispatching its tool calls. The CLI includes the `calc` and `echo` tools.
 
+## Task lists
+
+Both endpoint modes register `update_task_list`. A task list is stored per conversation,
+either in memory for library embeddings or under the CLI state directory. The model can
+use deterministic completion criteria over tool results; a user can change statuses from
+the CLI, and a stale model update is rejected with the current revision.
+
+```sh
+lll-agent task list
+lll-agent task add --content 'Write the report'
+lll-agent task status task-1 completed
+lll-agent task remind off
+lll-agent conversation reroll
+```
+
+One-shot runs start a new conversation slot unless `--conversation ID` is supplied. The
+daemon root uses `cli/main`; `lll-agent task` talks to a running daemon and falls back to
+the on-disk store only when no socket exists. See `task-list.md` for the states, criterion
+syntax, reminder cadence and persistence rules.
+
 ## Network settings
 
 | JSON setting | Default | What it controls |

@@ -1,5 +1,6 @@
 use super::*;
 use lll_agent_loop::subagent::{ApprovalDecision, ControlAction, MessageDelivery};
+use lll_agent_loop::task_list::TaskStatus;
 
 fn command(args: &[&str]) -> Result<Command, &'static str> {
     parse(args.iter().map(|arg| OsString::from(*arg)))
@@ -344,4 +345,111 @@ fn help_after_endpoint_options_keeps_the_legacy_parse_contract() {
         panic!("literal prompt expected");
     };
     assert_eq!(args.prompt.as_deref(), Some("--help"));
+}
+
+#[test]
+fn root_runs_accept_state_dir_and_conversation() {
+    let Command::Run(args) = command(&[
+        "--config",
+        "agent.json",
+        "--state-dir",
+        "/tmp/tasks",
+        "--conversation",
+        "chat-1",
+        "hello",
+    ])
+    .unwrap() else {
+        panic!("run expected");
+    };
+    assert_eq!(args.source.state_dir, Some(PathBuf::from("/tmp/tasks")));
+    assert_eq!(args.source.conversation.as_deref(), Some("chat-1"));
+    assert_eq!(args.prompt.as_deref(), Some("hello"));
+
+    for duplicate in [
+        vec!["--config", "a", "--state-dir", "x", "--state-dir", "y"],
+        vec!["--config", "a", "--conversation", "x", "--conversation", "y"],
+    ] {
+        assert!(command(&duplicate).is_err());
+    }
+    assert!(command(&["--config", "a", "--conversation", " "]).is_err());
+}
+
+#[test]
+fn task_commands_parse_the_four_states_and_reminder_switch() {
+    let Command::Task(args) = command(&["task", "list", "--conversation", "chat-1", "--json"])
+        .unwrap()
+    else {
+        panic!("task list expected");
+    };
+    assert!(matches!(args.action, TaskCliAction::List));
+    assert_eq!(args.conversation.as_deref(), Some("chat-1"));
+    assert!(args.json);
+
+    let Command::Task(args) = command(&[
+        "task",
+        "add",
+        "--content",
+        "write the report",
+        "--id",
+        "report",
+        "--status",
+        "in_progress",
+    ])
+    .unwrap() else {
+        panic!("task add expected");
+    };
+    let TaskCliAction::Add {
+        id,
+        content,
+        status,
+    } = args.action
+    else {
+        panic!("add action expected");
+    };
+    assert_eq!(id.as_deref(), Some("report"));
+    assert_eq!(content, "write the report");
+    assert_eq!(status, TaskStatus::InProgress);
+
+    let Command::Task(args) = command(&["task", "status", "report", "completed"]).unwrap()
+    else {
+        panic!("task status expected");
+    };
+    assert!(matches!(
+        args.action,
+        TaskCliAction::SetStatus {
+            status: TaskStatus::Completed,
+            ..
+        }
+    ));
+    assert!(command(&["task", "status", "report", "done"]).is_err());
+
+    let Command::Task(args) = command(&["task", "remove", "report"]).unwrap() else {
+        panic!("task remove expected");
+    };
+    assert!(matches!(args.action, TaskCliAction::Remove { .. }));
+
+    for (value, expected) in [("off", 0), ("0", 0), ("4", 4)] {
+        let Command::Task(args) = command(&["task", "remind", value]).unwrap() else {
+            panic!("task remind expected");
+        };
+        assert!(matches!(
+            args.action,
+            TaskCliAction::SetReminder { every } if every == expected
+        ));
+    }
+    assert!(command(&["task", "remind", "1001"]).is_err());
+    assert!(command(&["task", "unknown"]).is_err());
+}
+
+#[test]
+fn conversation_reroll_is_a_standalone_command() {
+    let Command::Conversation(args) =
+        command(&["conversation", "reroll", "--conversation", "chat-1", "--json"]).unwrap()
+    else {
+        panic!("conversation reroll expected");
+    };
+    assert_eq!(args.conversation.as_deref(), Some("chat-1"));
+    assert!(args.json);
+    assert!(command(&["conversation", "reroll", "extra"]).is_err());
+    assert!(command(&["conversation", "reset"]).is_err());
 }

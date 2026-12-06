@@ -5,6 +5,7 @@ use crate::protocol::{
     self, Request, Response, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_TASK_BYTES,
 };
 use lll_agent_loop::subagent::{ApprovalRequest, ControlResult, SubAgentSnapshot};
+use lll_agent_loop::task_list::{TaskAction, TaskListError};
 use lll_agent_loop::{AgentRuntime, CancellationToken, OutboxSnapshot};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ struct Shared {
     clients: Mutex<HashMap<usize, UnixStream>>,
     dispatches: AtomicUsize,
     max_prompt_bytes: usize,
+    root_conversation: String,
 }
 
 impl Shared {
@@ -60,7 +62,10 @@ impl Drop for DispatchPermit<'_> {
     }
 }
 
-pub(super) fn run(args: DaemonArgs) -> Result<(), String> {
+pub(super) fn run(mut args: DaemonArgs) -> Result<(), String> {
+    if args.source.conversation.is_none() {
+        args.source.conversation = Some(crate::factory::CONVERSATION.to_string());
+    }
     // Build exactly the same root as one-shot CLI mode, before publishing a socket.
     let ready = factory::build(&args.source)?;
     let uid = socket::effective_uid()?;
@@ -74,6 +79,7 @@ pub(super) fn run(args: DaemonArgs) -> Result<(), String> {
         clients: Mutex::new(HashMap::new()),
         dispatches: AtomicUsize::new(0),
         max_prompt_bytes: ready.max_prompt_bytes,
+        root_conversation: ready.conversation.clone(),
     });
     let root = supervisor::start(ready.agent, shared.stop.clone(), shared.root.clone())?;
     let mut workers = Vec::new();
@@ -305,6 +311,7 @@ fn execute(shared: &Shared, request: Request) -> Response {
             pid: std::process::id(),
             session: SESSION,
             root_uid: ROOT,
+            conversation: shared.root_conversation.clone(),
             active_subagents: shared.runtime.active_subagent_count(),
             root_running: shared.root.running.load(Ordering::Acquire),
             root_last_run_failed: shared.root.failed.load(Ordering::Acquire),
@@ -314,6 +321,57 @@ fn execute(shared: &Shared, request: Request) -> Response {
             pending_user_approvals: shared.runtime.pending_user_approvals(SESSION),
             outbox: shared.runtime.outbox_snapshot(),
         }),
+        Request::Task {
+            conversation,
+            request,
+        } => {
+            if let Err(error) = protocol::validate_task(&request, conversation.as_deref()) {
+                return Response::failure(error);
+            }
+            let slot = conversation.as_deref().unwrap_or(&shared.root_conversation);
+            let store = shared.runtime.task_lists();
+            let result = match request.action {
+                TaskAction::List => store.view(slot),
+                TaskAction::Add => store.add(
+                    slot,
+                    request.id,
+                    request.content.unwrap_or_default(),
+                    request
+                        .status
+                        .unwrap_or(lll_agent_loop::task_list::TaskStatus::Waiting),
+                ),
+                TaskAction::SetStatus => store.set_status(
+                    slot,
+                    request.id.as_deref().unwrap_or_default(),
+                    request
+                        .status
+                        .unwrap_or(lll_agent_loop::task_list::TaskStatus::Waiting),
+                ),
+                TaskAction::Remove => {
+                    store.remove(slot, request.id.as_deref().unwrap_or_default())
+                }
+                TaskAction::SetReminder => {
+                    store.set_reminder(slot, request.every_rounds.unwrap_or(0))
+                }
+            };
+            match result {
+                Ok(view) => success(view),
+                Err(error) => Response::failure(task_error(&error)),
+            }
+        }
+        Request::ConversationReroll { conversation } => {
+            let slot = conversation.as_deref().unwrap_or(&shared.root_conversation);
+            if slot.trim().is_empty() || slot.len() > 256 || slot.chars().any(char::is_control) {
+                return Response::failure("conversation must be nonempty and at most 256 bytes");
+            }
+            match shared.runtime.task_lists().advance_generation(slot) {
+                Ok(generation) => success(serde_json::json!({
+                    "conversation": slot,
+                    "generation": generation,
+                })),
+                Err(_) => Response::failure("could not reroll the task list"),
+            }
+        }
         Request::Shutdown => success(serde_json::json!({"state":"stopping"})),
     }
 }
@@ -324,6 +382,7 @@ struct Status {
     pid: u32,
     session: &'static str,
     root_uid: &'static str,
+    conversation: String,
     active_subagents: usize,
     root_running: bool,
     root_last_run_failed: bool,
@@ -332,6 +391,15 @@ struct Status {
     tools: Vec<String>,
     pending_user_approvals: Vec<ApprovalRequest>,
     outbox: OutboxSnapshot,
+}
+
+fn task_error(error: &TaskListError) -> &'static str {
+    match error {
+        TaskListError::Conflict(_) => "task list changed; retry with the current revision",
+        TaskListError::NotFound(_) => "task not found",
+        TaskListError::Invalid(_) => "invalid task request",
+        TaskListError::State => "task list state is unavailable",
+    }
 }
 
 fn redact_snapshot(snapshot: &mut SubAgentSnapshot) {
@@ -383,25 +451,12 @@ pub(super) fn client(args: ClientArgs, output: &mut impl Write) -> Result<(), St
     };
     let foreground = matches!(&request, Request::Dispatch { request } if !request.background);
     let control = matches!(&request, Request::Control { .. });
-    let bytes = protocol::encode(&request, MAX_REQUEST_BYTES - 1)?;
-    let uid = socket::effective_uid()?;
-    let path = socket::resolve(args.socket, uid)?;
-    let mut stream = socket::connect(path, uid)?;
-    frames::write_frame(&mut stream, &bytes).map_err(|_| "could not send the daemon request")?;
     let timeout = if foreground {
         frames::CLIENT_TIMEOUT
     } else {
         Duration::from_secs(15)
     };
-    let bytes = frames::read_frame(&mut stream, MAX_RESPONSE_BYTES, timeout)
-        .map_err(|_| "daemon response is unavailable, timed out, or exceeds the frame limit")?;
-    let response: Response =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid daemon response")?;
-    if (response.ok && (response.result.is_none() || response.error.is_some()))
-        || (!response.ok && (response.result.is_some() || response.error.is_none()))
-    {
-        return Err("invalid daemon response envelope".into());
-    }
+    let response = exchange(args.socket, &request, timeout)?;
     let bytes = protocol::encode(&response, MAX_RESPONSE_BYTES - 1)?;
     output
         .write_all(&bytes)
@@ -423,6 +478,51 @@ pub(super) fn client(args: ClientArgs, output: &mut impl Write) -> Result<(), St
         return Err("daemon operation did not succeed; see the JSON response".into());
     }
     Ok(())
+}
+
+/// Send one request to an already-running daemon. `None` is returned only when the
+/// socket does not exist; an existing but invalid or refusing endpoint is an error.
+pub(super) fn exchange_optional(
+    socket_path: Option<PathBuf>,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Option<Response>, String> {
+    let uid = socket::effective_uid()?;
+    let path = socket::resolve(socket_path, uid)?;
+    let Some(stream) = socket::connect_optional(path, uid)? else {
+        return Ok(None);
+    };
+    exchange_stream(stream, request, timeout).map(Some)
+}
+
+pub(super) fn exchange(
+    socket_path: Option<PathBuf>,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Response, String> {
+    let uid = socket::effective_uid()?;
+    let path = socket::resolve(socket_path, uid)?;
+    let stream = socket::connect(path, uid)?;
+    exchange_stream(stream, request, timeout)
+}
+
+fn exchange_stream(
+    mut stream: std::os::unix::net::UnixStream,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Response, String> {
+    let bytes = protocol::encode(request, MAX_REQUEST_BYTES - 1)?;
+    frames::write_frame(&mut stream, &bytes).map_err(|_| "could not send the daemon request")?;
+    let bytes = frames::read_frame(&mut stream, MAX_RESPONSE_BYTES, timeout)
+        .map_err(|_| "daemon response is unavailable, timed out, or exceeds the frame limit")?;
+    let response: Response =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid daemon response")?;
+    if (response.ok && (response.result.is_none() || response.error.is_some()))
+        || (!response.ok && (response.result.is_some() || response.error.is_none()))
+    {
+        return Err("invalid daemon response envelope".into());
+    }
+    Ok(response)
 }
 
 #[cfg(test)]

@@ -7,19 +7,21 @@ use lll_agent_loop::openai::OpenAiCompatibleClient;
 use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{
     CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
-    WaitTaskTool,
+    UpdateTaskListTool, WaitTaskTool,
 };
-use lll_agent_loop::{AgentConfig, ToolRegistry};
+use lll_agent_loop::{task_list, AgentConfig, ToolRegistry};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 pub(super) const SESSION: &str = "cli";
 pub(super) const ROOT: &str = "main";
+pub(super) const CONVERSATION: &str = "cli/main";
 
 pub(super) struct ReadyAgent {
     pub(super) agent: GenericAgent,
     pub(super) max_prompt_bytes: usize,
+    pub(super) conversation: String,
 }
 
 /// Endpoint tools for both endpoint modes.
@@ -35,6 +37,7 @@ fn cli_tools(mcp: bool) -> ToolRegistry {
     tools.register(QuerySubAgentTool);
     tools.register(ControlSubAgentTool);
     tools.register(WaitTaskTool);
+    tools.register(UpdateTaskListTool);
     if mcp {
         tools.register(QueryTaskTool);
     }
@@ -63,6 +66,14 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
     let mcp_config = load_mcp(source)?;
     let tools = cli_tools(mcp_config.is_some());
     let mcp = mcp_config.unwrap_or_default();
+    let state_dir = match source.state_dir.clone() {
+        Some(path) => path,
+        None => task_list::default_state_dir()?,
+    };
+    let conversation = source
+        .conversation
+        .clone()
+        .ok_or("conversation is not set for this run")?;
     if let Some(path) = source.providers.as_deref() {
         if source.buffered_request {
             return Err("--buffered-request only applies to --config".into());
@@ -82,11 +93,14 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
             .session(SESSION)
             .agent(ROOT)
             .mcp(mcp)
+            .task_list_state_dir(state_dir)
+            .conversation(conversation.clone())
             .build()
             .map_err(|_| "could not initialize the provider agent")?;
         return Ok(ReadyAgent {
             agent,
             max_prompt_bytes,
+            conversation,
         });
     }
     let path = source
@@ -121,11 +135,14 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         .session(SESSION)
         .agent(ROOT)
         .mcp(mcp)
+        .task_list_state_dir(state_dir)
+        .conversation(conversation.clone())
         .build()
         .map_err(|_| "could not initialize the endpoint agent")?;
     Ok(ReadyAgent {
         agent,
         max_prompt_bytes,
+        conversation,
     })
 }
 
@@ -141,6 +158,8 @@ mod tests {
             providers: None,
             mcp_config,
             buffered_request: false,
+            state_dir: None,
+            conversation: None,
         }
     }
 
@@ -156,6 +175,7 @@ mod tests {
             "dispatch_sub_agent",
             "query_sub_agent",
             "control_sub_agent",
+            "update_task_list",
         ] {
             assert!(has(name), "missing {name}");
         }

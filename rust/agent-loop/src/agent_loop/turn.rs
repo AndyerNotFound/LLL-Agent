@@ -4,7 +4,7 @@ mod tools;
 
 pub(crate) use self::compaction::PendingCompaction;
 
-use super::{AgentLoop, RunResult, RunStatus};
+use super::{AgentLoop, RunResult, RunStatus, TaskNote};
 use crate::compaction::CompactionReport;
 use crate::context_compactor::ContextCompactor;
 use crate::feedback::FeedbackSignal;
@@ -12,6 +12,7 @@ use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
 use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
 use crate::optimization;
+use crate::task_list::{TaskListNotice, TaskListNoteKind};
 use crate::tool::{CancellationToken, ToolContext};
 use prompt::Prompt;
 use std::io;
@@ -110,6 +111,9 @@ impl AgentLoop {
                 return self.aborted(progress);
             }
             self.collect_task_traffic();
+            self.collect_task_notes();
+            self.refresh_task_reminder();
+            self.collect_task_notes();
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
             }
@@ -366,6 +370,110 @@ impl AgentLoop {
             &self.session_id,
             &self.agent_id,
         ));
+    }
+
+    /// Generate one scheduled reminder when the interval is due. The store is the source
+    /// of truth; a user change from the CLI resets the clock through the revision.
+    fn refresh_task_reminder(&mut self) {
+        let store = self.runtime.task_lists();
+        let Ok(clock) = store.clock(&self.task_slot) else {
+            return;
+        };
+        if self.task_list_seen != Some((clock.generation, clock.revision)) {
+            self.task_list_seen = Some((clock.generation, clock.revision));
+            self.task_list_steps = 0;
+            // A reminder describes one exact revision. Keep completion notices: they are
+            // events, not a snapshot of the list that may have changed under them.
+            self.task_notes.retain(|note| {
+                note.generation == clock.generation
+                    && (note.kind == TaskListNoteKind::AutoCompleted
+                        || note.revision == clock.revision)
+            });
+        }
+        if clock.reminder_every_rounds == 0 {
+            return;
+        }
+        if self
+            .task_notes
+            .iter()
+            .any(|note| note.kind == TaskListNoteKind::Reminder)
+        {
+            return;
+        }
+        self.task_list_steps = self.task_list_steps.saturating_add(1);
+        if self.task_list_steps < clock.reminder_every_rounds {
+            return;
+        }
+        self.task_list_steps = 0;
+        let Ok(Some(reminder)) = store.reminder(&self.task_slot) else {
+            return;
+        };
+        self.runtime.inbox().publish_task_note(TaskListNotice {
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+            slot: self.task_slot.clone(),
+            generation: reminder.generation,
+            revision: reminder.revision,
+            kind: TaskListNoteKind::Reminder,
+            content: reminder.content,
+        });
+    }
+
+    /// Drain low-priority task-list notes into the loop's own queue. They are not
+    /// ordinary pending messages: the prompt places them after tool results and drops
+    /// them first when the context budget is tight.
+    fn collect_task_notes(&mut self) {
+        let notices = Harness::collect_task_notes(
+            self.runtime.inbox(),
+            &self.session_id,
+            &self.agent_id,
+        );
+        if notices.is_empty() {
+            return;
+        }
+        let Ok(clock) = self.runtime.task_lists().clock(&self.task_slot) else {
+            return;
+        };
+        for notice in notices {
+            if notice.slot != self.task_slot || notice.generation != clock.generation {
+                continue;
+            }
+            if notice.kind == TaskListNoteKind::Reminder && notice.revision != clock.revision {
+                continue;
+            }
+            if self.task_notes.iter().any(|note| {
+                note.generation == notice.generation
+                    && note.revision == notice.revision
+                    && note.content == notice.content
+            }) {
+                continue;
+            }
+            self.task_notes.push_back(TaskNote {
+                content: notice.content,
+                generation: notice.generation,
+                revision: notice.revision,
+                kind: notice.kind,
+            });
+        }
+        while self.task_notes.len() > 16 {
+            self.task_notes.pop_front();
+        }
+    }
+
+    fn publish_auto_completion(&self, batch: &crate::task_list::AutoCompletedBatch) {
+        let mut content = String::from("[task list] auto-completed by criterion:");
+        for task in &batch.tasks {
+            content.push_str(&format!("\n- [{}] {}", task.id, task.content));
+        }
+        self.runtime.inbox().publish_task_note(TaskListNotice {
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+            slot: self.task_slot.clone(),
+            generation: batch.generation,
+            revision: batch.revision,
+            kind: TaskListNoteKind::AutoCompleted,
+            content,
+        });
     }
 
     fn call_model(

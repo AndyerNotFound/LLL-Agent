@@ -1,6 +1,7 @@
 use super::AgentLoop;
 use crate::harness::Harness;
 use crate::model::ToolCall;
+use crate::task_list::{ToolObservation, TASK_LIST_TOOL};
 use crate::tool::{ToolContext, ToolResult};
 use crate::tool_loop::ToolLoop;
 
@@ -66,6 +67,26 @@ impl AgentLoop {
             .iter()
             .map(|outcome| outcome.result.clone())
             .collect();
+        // Automatic task criteria observe real tool executions only. Skipped calls and
+        // the task-list tool itself must never satisfy a criterion.
+        let observations: Vec<ToolObservation> = outcomes
+            .iter()
+            .filter(|outcome| outcome.started && outcome.result.name != TASK_LIST_TOOL)
+            .map(|outcome| ToolObservation {
+                tool: outcome.result.name.clone(),
+                ok: !outcome.result.error,
+                content: outcome.result.content.clone(),
+            })
+            .collect();
+        if !observations.is_empty() {
+            if let Ok(Some(batch)) = self
+                .runtime
+                .task_lists()
+                .observe_tool_results(&self.task_slot, &observations)
+            {
+                self.publish_auto_completion(&batch);
+            }
+        }
         self.publish_tool_takes(&results);
         self.messages.extend(Harness::tool_messages(&results));
         if self.optimizer.is_some() {

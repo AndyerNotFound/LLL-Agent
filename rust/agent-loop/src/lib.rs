@@ -39,6 +39,7 @@ pub mod providers;
 pub mod subagent;
 pub mod task;
 pub mod task_key;
+pub mod task_list;
 pub mod tool;
 pub mod tool_loop;
 pub mod tools;
@@ -78,6 +79,12 @@ pub use providers::{
 };
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};
+pub use task_list::{
+    default_state_dir, Criterion, CompletionMode, CompletionSpec, ConditionStatus, TaskAction,
+    TaskCounts, TaskDraft, TaskListClock, TaskListError, TaskListNotice, TaskListNoteKind,
+    TaskListStore, TaskListView, TaskReminder, TaskRequest, TaskStatus, TaskView, ToolCondition,
+    ToolObservation,
+};
 pub use tool::{
     ApprovalHandler, CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolRegistry,
     ToolResult, ToolSchema,

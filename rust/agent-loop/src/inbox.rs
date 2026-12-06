@@ -7,6 +7,7 @@ pub(crate) use self::feedback::{
 use crate::feedback::{FeedbackEvent, FeedbackId};
 use crate::model::Usage;
 use crate::task::{TaskKind, TaskMode, TaskRecord, TaskState};
+use crate::task_list::{TaskListNotice, TaskListNoteKind};
 use crate::tool::CancellationToken;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -156,6 +157,10 @@ pub struct Take {
 /// a host that stops draining cannot grow a long-lived runtime without bound.
 const TAKE_LIMIT_PER_AGENT: usize = 256;
 
+/// Upper bound on queued low-priority task-list notes per inbox. Reminders replace
+/// each other, and completion notices coalesce, so this is only a safety net.
+const TASK_NOTE_LIMIT: usize = 8;
+
 /// Parent-owned mailbox with separate feedback and background task channels:
 ///
 /// * `priority` — released observations, reserved before ordinary model inputs.
@@ -179,6 +184,7 @@ struct InboxState {
     status_per_task: HashMap<String, usize>,
     terminal: VecDeque<InboxMessage>,
     terminal_uids: HashMap<String, ()>,
+    task_notes: VecDeque<TaskListNotice>,
     takes: VecDeque<Take>,
     next_take: u64,
 }
@@ -402,6 +408,86 @@ impl Inbox {
         }
         state.terminal = pending;
         delivered
+    }
+
+    /// Queue a low-priority task-list reminder or automatic-completion notice.
+    ///
+    /// A reminder replaces an older undelivered reminder for the same conversation
+    /// generation; only the newest schedule matters. Automatic-completion notices are
+    /// coalesced so a batch of completions does not produce a burst of system messages.
+    pub fn publish_task_note(&self, notice: TaskListNotice) -> bool {
+        let mut state = self.inner.lock().expect("inbox poisoned");
+        match notice.kind {
+            TaskListNoteKind::Reminder => {
+                state.task_notes.retain(|queued| {
+                    !(queued.session_id == notice.session_id
+                        && queued.agent_id == notice.agent_id
+                        && queued.slot == notice.slot
+                        && queued.generation == notice.generation
+                        && queued.kind == TaskListNoteKind::Reminder)
+                });
+                state.task_notes.push_back(notice);
+            }
+            TaskListNoteKind::AutoCompleted => {
+                if let Some(existing) = state.task_notes.iter_mut().rev().find(|queued| {
+                    queued.session_id == notice.session_id
+                        && queued.agent_id == notice.agent_id
+                        && queued.slot == notice.slot
+                        && queued.generation == notice.generation
+                        && queued.kind == TaskListNoteKind::AutoCompleted
+                }) {
+                    existing.content.push('\n');
+                    existing.content.push_str(&notice.content);
+                    existing.revision = notice.revision;
+                } else {
+                    state.task_notes.push_back(notice);
+                }
+            }
+        }
+        while state.task_notes.len() > TASK_NOTE_LIMIT {
+            state.task_notes.pop_front();
+        }
+        true
+    }
+
+    /// Consume only task-list notes addressed to one parent agent.
+    pub fn drain_task_notes_for(
+        &self,
+        session_id: &str,
+        parent_agent_id: &str,
+    ) -> Vec<TaskListNotice> {
+        let mut state = self.inner.lock().expect("inbox poisoned");
+        let mut delivered = Vec::new();
+        let mut pending = VecDeque::new();
+        while let Some(note) = state.task_notes.pop_front() {
+            if note.session_id == session_id && note.agent_id == parent_agent_id {
+                delivered.push(note);
+            } else {
+                pending.push_back(note);
+            }
+        }
+        state.task_notes = pending;
+        delivered
+    }
+
+    /// Non-consuming view for hosts and tests.
+    pub fn pending_task_notes_for(
+        &self,
+        session_id: &str,
+        parent_agent_id: &str,
+    ) -> Vec<TaskListNotice> {
+        self.inner
+            .lock()
+            .expect("inbox poisoned")
+            .task_notes
+            .iter()
+            .filter(|note| note.session_id == session_id && note.agent_id == parent_agent_id)
+            .cloned()
+            .collect()
+    }
+
+    pub fn pending_task_note_count(&self) -> usize {
+        self.inner.lock().expect("inbox poisoned").task_notes.len()
     }
 
     /// Consume the pushed status updates addressed to one parent agent.
@@ -876,5 +962,66 @@ mod tests {
             takes[TAKE_LIMIT_PER_AGENT - 1].text,
             format!("t{}", TAKE_LIMIT_PER_AGENT + 1)
         );
+    }
+
+    fn task_note(kind: TaskListNoteKind, generation: u64, text: &str) -> TaskListNotice {
+        TaskListNotice {
+            session_id: "s".into(),
+            agent_id: "parent".into(),
+            slot: "cli/main".into(),
+            generation,
+            revision: 1,
+            kind,
+            content: text.into(),
+        }
+    }
+
+    #[test]
+    fn task_notes_are_scoped_replaced_and_coalesced() {
+        let inbox = Inbox::new();
+        inbox.publish_task_note(task_note(
+            TaskListNoteKind::Reminder,
+            0,
+            "first reminder",
+        ));
+        inbox.publish_task_note(task_note(
+            TaskListNoteKind::Reminder,
+            0,
+            "newest reminder",
+        ));
+        inbox.publish_task_note(task_note(
+            TaskListNoteKind::AutoCompleted,
+            0,
+            "completed a",
+        ));
+        inbox.publish_task_note(task_note(
+            TaskListNoteKind::AutoCompleted,
+            0,
+            "completed b",
+        ));
+        assert_eq!(inbox.pending_task_note_count(), 2);
+        assert!(inbox
+            .drain_task_notes_for("s", "someone-else")
+            .is_empty());
+        let notes = inbox.drain_task_notes_for("s", "parent");
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].kind, TaskListNoteKind::Reminder);
+        assert_eq!(notes[0].content, "newest reminder");
+        assert_eq!(notes[1].kind, TaskListNoteKind::AutoCompleted);
+        assert_eq!(notes[1].content, "completed a\ncompleted b");
+        assert_eq!(inbox.pending_task_note_count(), 0);
+    }
+
+    #[test]
+    fn task_notes_never_count_as_ordinary_task_mail() {
+        let inbox = Inbox::new();
+        inbox.publish_task_note(task_note(
+            TaskListNoteKind::Reminder,
+            0,
+            "reminder",
+        ));
+        assert_eq!(inbox.pending_message_count(), 0);
+        assert!(inbox.drain_messages_for("s", "parent").is_empty());
+        assert_eq!(inbox.pending_task_notes_for("s", "parent").len(), 1);
     }
 }
