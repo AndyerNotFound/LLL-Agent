@@ -316,7 +316,12 @@ fn paths_may_be_non_utf8_but_text_must_be_utf8() {
         panic!("daemon expected");
     };
     assert_eq!(args.source.config, Some(PathBuf::from(path.clone())));
-    let mcp_argv = vec!["--config".into(), "--mcp-config".into(), path.clone()];
+    let mcp_argv = vec![
+        "--config".into(),
+        "agent.json".into(),
+        "--mcp-config".into(),
+        path.clone(),
+    ];
     let Command::Run(args) = parse(mcp_argv).unwrap() else {
         panic!("run expected");
     };
