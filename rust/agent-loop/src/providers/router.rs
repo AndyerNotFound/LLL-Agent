@@ -411,9 +411,6 @@ impl ProviderRouter {
                                         decode_failure = Some(error);
                                         break;
                                     }
-                                    if sink_failed {
-                                        break;
-                                    }
                                 }
                                 Ok(None) => break,
                                 Err(error) => {

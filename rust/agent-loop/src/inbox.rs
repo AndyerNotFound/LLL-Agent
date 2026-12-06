@@ -554,7 +554,7 @@ impl Inbox {
             >= TAKE_LIMIT_PER_AGENT
         {
             if let Some(index) = state.takes.iter().position(same_address) {
-                state.takes.remove(index);
+                let _ = state.takes.remove(index);
             }
         }
         state.takes.push_back(Take { uid, ..take });

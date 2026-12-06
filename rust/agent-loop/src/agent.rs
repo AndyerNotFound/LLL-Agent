@@ -142,7 +142,7 @@ impl GenericAgentBuilder {
         self
     }
 
-    pub fn register<T: Tool + 'static>(mut self, tool: T) -> Self {
+    pub fn register<T: Tool + 'static>(self, tool: T) -> Self {
         self.tools.register(tool);
         self
     }
@@ -227,8 +227,8 @@ mod tests {
     use crate::agent_loop::RunStatus;
     use crate::inbox::{TakeKind, TakeOutcome};
     use crate::model::{
-        FunctionCall, Message, ModelCompletion, ModelContext, ModelFailure, Reply, ToolCall,
-        Usage,
+        FunctionCall, Message, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind,
+        Reply, ToolCall, Usage,
     };
     use crate::tools::EchoTool;
     use serde_json::{json, Value};
@@ -248,7 +248,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .ok_or_else(|| ModelFailure::new(ModelFailure::Fatal, "no scripted reply"))
+                .ok_or_else(|| ModelFailure::new(ModelFailureKind::Fatal, "no scripted reply"))
         }
 
         fn complete_with_context(
