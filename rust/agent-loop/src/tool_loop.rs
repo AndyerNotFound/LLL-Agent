@@ -646,10 +646,7 @@ mod tests {
         // Another agent — the root, or a sibling child — owns the only permit.
         let held = runtime
             .outbox()
-            .submit(
-                OutboxRequest::tool("held"),
-                &CancellationToken::default(),
-            )
+            .submit(OutboxRequest::tool("held"), &CancellationToken::default())
             .expect("the budget starts free");
         assert_eq!(runtime.available_tool_slots(), 0);
 
@@ -657,10 +654,7 @@ mod tests {
         context.agent_id = "sibling".into();
         let token = context.cancellation.clone();
         let batch = thread::spawn(move || {
-            ToolLoop::execute_batch(
-                &context,
-                &[call("a", "delayed_echo", json!({"text": "x"}))],
-            )
+            ToolLoop::execute_batch(&context, &[call("a", "delayed_echo", json!({"text": "x"}))])
         });
         thread::sleep(Duration::from_millis(40));
         token.cancel();

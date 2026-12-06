@@ -484,8 +484,8 @@ impl AgentRuntime {
                 {
                     Some(Ok(permit)) => permit,
                     Some(Err(error)) => {
-                        let _ = tasks
-                            .update(&worker_uid, |task| task.fail(error.message(&lane_name)));
+                        let _ =
+                            tasks.update(&worker_uid, |task| task.fail(error.message(&lane_name)));
                         task_handle.publish_current();
                         break 'run;
                     }
@@ -1534,7 +1534,9 @@ mod tests {
         let runtime = AgentRuntime::new(config, model, subagent_tool());
         let _root = runtime.new_loop("session", "root", 0, true);
         let _child = runtime.new_loop("session", "child", 1, true);
-        let context = runtime.subagent_context("session", "child").expect("registered");
+        let context = runtime
+            .subagent_context("session", "child")
+            .expect("registered");
         assert_eq!(
             context.depth, 1,
             "the caller is one level below the max_agent_depth 3 ceiling"

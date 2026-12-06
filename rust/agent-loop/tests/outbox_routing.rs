@@ -34,12 +34,7 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 struct NoModel;
 
 impl ModelClient for NoModel {
-    fn complete(
-        &self,
-        _: &[Message],
-        _: &[Value],
-        _: &AgentConfig,
-    ) -> Result<Reply, ModelFailure> {
+    fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
         Err(ModelFailure::new(
             ModelFailureKind::Fatal,
             "the outbox test never calls the model",
@@ -159,14 +154,14 @@ fn an_approved_call_waits_in_the_outbox_before_its_body_runs() {
         runtime.outbox(),
         OutboxRequest::tool("other").with_owner("session", "other"),
     );
-    started.recv_timeout(WAIT).expect("the permit holder started");
+    started
+        .recv_timeout(WAIT)
+        .expect("the permit holder started");
 
     let batch = {
         let runtime = runtime.clone();
         let context = context(&runtime, "main");
-        thread::spawn(move || {
-            ToolLoop::execute_batch(&context, &[call("a", "probe")])
-        })
+        thread::spawn(move || ToolLoop::execute_batch(&context, &[call("a", "probe")]))
     };
     wait_until(|| runtime.outbox_snapshot().tool_queued == 1);
     let snapshot = runtime.outbox_snapshot();
@@ -207,7 +202,9 @@ fn a_privileged_tool_bypasses_a_saturated_lane() {
         runtime.outbox(),
         OutboxRequest::tool("held").with_owner("session", "other"),
     );
-    started.recv_timeout(WAIT).expect("the permit holder started");
+    started
+        .recv_timeout(WAIT)
+        .expect("the permit holder started");
 
     let context = context(&runtime, "main");
     let result = ToolLoop::execute_one(&context, &call("k", "kill"));
@@ -216,8 +213,7 @@ fn a_privileged_tool_bypasses_a_saturated_lane() {
     let snapshot = runtime.outbox_snapshot();
     assert_eq!(snapshot.stats.bypassed, 1);
     assert_eq!(
-        snapshot.tool_running,
-        1,
+        snapshot.tool_running, 1,
         "a bypass must not consume lane capacity"
     );
 
@@ -275,6 +271,7 @@ fn a_second_subagent_queues_instead_of_failing() {
         runtime.tasks().get(&second.uid).map(|task| task.state),
         Some(TaskState::Queued)
     );
+    wait_until(|| runtime.outbox_snapshot().subagent_queued == 1);
     let snapshot = runtime.outbox_snapshot();
     assert_eq!(snapshot.subagent_running, 1);
     assert_eq!(snapshot.subagent_queued, 1);

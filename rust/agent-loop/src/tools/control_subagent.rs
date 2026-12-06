@@ -108,7 +108,8 @@ impl Tool for ControlSubAgentTool {
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        let request: ControlRequest = strict_request(call, CONTROL_TOOL, CONTROL_FIELDS)?;        if request
+        let request: ControlRequest = strict_request(call, CONTROL_TOOL, CONTROL_FIELDS)?;
+        if request
             .uid
             .as_deref()
             .is_some_and(|uid| uid.trim().is_empty())

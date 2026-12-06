@@ -986,11 +986,7 @@ mod tests {
         let waiter = {
             let outbox = outbox.clone();
             let token = token.clone();
-            std::thread::spawn(move || {
-                outbox
-                    .submit(OutboxRequest::tool("waiting"), &token)
-                    .err()
-            })
+            std::thread::spawn(move || outbox.submit(OutboxRequest::tool("waiting"), &token).err())
         };
         wait_until(|| outbox.snapshot().tool_queued == 1);
         token.cancel();

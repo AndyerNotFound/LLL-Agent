@@ -179,7 +179,10 @@ impl Tool for WaitTaskTool {
                     timed_out: true,
                     ..outcome
                 };
-                return Ok(ToolResult::ok(call, to_content_json(WAIT_TOOL, &timed_out)?));
+                return Ok(ToolResult::ok(
+                    call,
+                    to_content_json(WAIT_TOOL, &timed_out)?,
+                ));
             }
             // Wake early enough to notice cancellation on the next pass.
             thread::sleep(remaining.min(POLL_INTERVAL));
@@ -202,7 +205,8 @@ impl WaitTaskTool {
         }
     }
 
-    fn observe_task(        &self,
+    fn observe_task(
+        &self,
         context: &ToolContext,
         task_uid: &str,
         expected_uid: Option<&str>,
@@ -211,8 +215,7 @@ impl WaitTaskTool {
             .tasks
             .get(task_uid)
             .filter(|task| {
-                task.session_id == context.session_id
-                    && task.parent_agent_id == context.agent_id
+                task.session_id == context.session_id && task.parent_agent_id == context.agent_id
             })
             .ok_or_else(|| {
                 format!("{WAIT_TOOL}: task not found or not accessible to this parent agent")
@@ -240,9 +243,11 @@ impl WaitTaskTool {
             completed: task.state == TaskState::Completed,
             timed_out: false,
             awaiting_approval: false,
-            round: context
-                .runtime
-                .subagent_round_number(&context.session_id, &context.agent_id, task_uid),
+            round: context.runtime.subagent_round_number(
+                &context.session_id,
+                &context.agent_id,
+                task_uid,
+            ),
             result: task.result.clone(),
             error: task.error.clone(),
             terminal: task.state.is_terminal(),
