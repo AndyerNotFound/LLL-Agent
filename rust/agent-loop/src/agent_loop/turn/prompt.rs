@@ -22,7 +22,11 @@ impl Prompt {
         more_feedback: bool,
     ) -> Self {
         let system_count = usize::from(agent.has_system_prompt);
-        let (system, history) = agent.messages.split_at(system_count);
+        let (system, _) = agent.messages.split_at(system_count);
+        // The installed prefix stands in for everything the transcript still holds
+        // before `tail_start`; only the retained tail is walkable by the budget.
+        let retained_start = agent.retained_start();
+        let history = &agent.messages[retained_start..];
         let mut start = history.len();
         let mut ordinary_count = 0;
         let budgeted = !feedback.is_empty() || agent.deferred_input;
@@ -57,6 +61,7 @@ impl Prompt {
         }
 
         let mut messages = system.to_vec();
+        messages.extend(agent.prefix_messages().iter().cloned());
         messages.extend_from_slice(&history[start..]);
         let feedback_start = messages.len();
         messages.extend_from_slice(feedback);
@@ -69,12 +74,31 @@ impl Prompt {
             system_count,
             budgeted,
             compacted_history: false,
+            // Compaction is a durable replacement, not a per-step omission: it is
+            // reported to the optimizer once, when it is installed, so a run does not
+            // look like it received a new instruction on every later step.
             omitted_history: start != 0,
         }
     }
 
     /// Leave reserved observations intact when the provider has a smaller effective window.
     pub(super) fn shrink(&mut self, agent: &AgentLoop) {
+        if agent.compaction.is_some() {
+            // The prefix already stands in for the oldest history, so the only room left
+            // is the retained tail. Dropping the tail keeps the summary, which is what
+            // makes this retry cheaper than the request the provider just rejected.
+            let keep = self.system_count + agent.prefix_messages().len();
+            self.ordinary_count = 0;
+            self.omitted_history |= keep < self.feedback_start;
+            // Drop the queued ordinary messages too: `commit` re-reads them from
+            // `pending`, so leaving them here would duplicate them in the transcript.
+            self.messages
+                .truncate(self.feedback_start + self.feedback_count);
+            self.messages.drain(keep..self.feedback_start);
+            self.feedback_start = keep;
+            self.budgeted = true;
+            return;
+        }
         if !self.budgeted {
             let protected = if agent.optimizer.is_some() {
                 self.ordinary_count

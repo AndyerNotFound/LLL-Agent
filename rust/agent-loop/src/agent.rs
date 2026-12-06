@@ -297,7 +297,7 @@ mod tests {
             _: &ModelContext<'_>,
         ) -> Result<ModelCompletion, ModelFailure> {
             self.complete(messages, tools, config)
-                .map(|reply| ModelCompletion { reply, retries: 0 })
+                .map(|reply| ModelCompletion::new(reply, 0))
         }
     }
 

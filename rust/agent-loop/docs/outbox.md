@@ -13,12 +13,18 @@ and a denied call never enters a queue.
 
 ## Lanes
 
-Two lanes are independent of each other:
+Three lanes are independent of each other:
 
 | lane | bounded by | counted |
 | --- | --- | --- |
 | `tool` | `max_tool_parallelism`, plus optional `tool_parallel_limits[name]` | tool bodies |
 | `subagent` | `max_subagent_parallelism` | dispatched sub-agent rounds |
+| `compaction` | `max_compaction_parallelism` (default 1) | one context summarization |
+
+The compaction lane exists so a summarization never consumes a tool permit: with
+`max_tool_parallelism = 1`, sharing the tool lane would deadlock the very batch the
+compaction was queued behind. Capacity one is the useful value, because a second pass
+over the same transcript only duplicates the first.
 
 `tool_parallel_limits` is a `BTreeMap<String, usize>` on `AgentConfig`. A tool that is
 absent from the map is bounded only by the lane; a value of `0` means the same. A
@@ -37,6 +43,18 @@ tool behind it. Capacity is reserved before the waiter wakes, so a grant cannot 
 between the scheduler and the parked thread.
 
 An idle lane admits immediately: no queue entry, no ticket wait.
+
+## Reservations
+
+`Outbox::reserve` takes a ticket without running anything or consuming capacity. The
+ticket keeps its `(priority, ticket)` position, so a request submitted later cannot
+overtake it, but the scheduler skips it until `OutboxReservation::claim` is called.
+
+This is what lets a decision be made at one point and executed at another. Context
+compaction uses it: the decision is made when a model reply reports a prompt size above
+its model's threshold, and the summarization must wait until the tool batch that reply
+asked for has finished. A reservation that is dropped or withdrawn leaves the queue, so
+a decision that is never acted on cannot strand the lane.
 
 ## Bypass
 
@@ -93,6 +111,7 @@ the inline nested tool batches.
 ## Observability
 
 `AgentRuntime::outbox_snapshot()` (and the daemon `status` reply, under `outbox`) reports
-per-lane limits, running counts, queued counts, the queue in grant order, and counters:
+per-lane limits, running counts, queued counts — `tool_*`, `subagent_*` and
+`compaction_*` — the queue in grant order, and counters:
 `admitted`, `queued`, `bypassed`, `completed`, `cancelled`, `timed_out`, `peak_queue`,
 `longest_wait_millis`.

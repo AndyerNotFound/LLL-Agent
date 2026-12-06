@@ -16,6 +16,9 @@ pub struct AgentConfig {
     /// Sub-agent lane capacity. A dispatch beyond it waits in the outbox rather than
     /// returning an admission error; the round starts as soon as a permit is free.
     pub max_subagent_parallelism: usize,
+    /// Compaction lane capacity. One is the useful value: a second pass over the same
+    /// transcript would only duplicate the first, so a further request waits.
+    pub max_compaction_parallelism: usize,
     pub max_background_tasks: usize,
     pub background_worker_threads: usize,
     /// Permit children to select a route explicitly registered by the model adapter.
@@ -35,6 +38,9 @@ pub struct AgentConfig {
     pub task_status_queue_limit: usize,
     pub context_token_limit: usize,
     pub keep_recent_messages: usize,
+    /// Per-model compaction rules from the provider document. Empty leaves automatic
+    /// compaction off; the legacy `context_token_limit` path keeps working.
+    pub compaction: crate::compaction::CompactionConfig,
     /// Enable session-local tool review and host-verified trajectory analysis.
     pub self_optimization: bool,
     /// Maximum number of checkpoints for one goal, including the terminal checkpoint.
@@ -54,6 +60,7 @@ impl Default for AgentConfig {
             max_tool_parallelism: 4,
             tool_parallel_limits: BTreeMap::new(),
             max_subagent_parallelism: 2,
+            max_compaction_parallelism: 1,
             max_background_tasks: 64,
             background_worker_threads: 4,
             subagent_model_selection: false,
@@ -65,6 +72,7 @@ impl Default for AgentConfig {
             task_status_queue_limit: 16,
             context_token_limit: 24_000,
             keep_recent_messages: 8,
+            compaction: crate::compaction::CompactionConfig::default(),
             self_optimization: false,
             max_world_states: 256,
             tool_timeout_millis: 60_000,

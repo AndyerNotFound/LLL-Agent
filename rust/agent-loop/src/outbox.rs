@@ -12,6 +12,9 @@
 //!   [`crate::AgentConfig::tool_parallel_limits`]).
 //! * [`OutboxLane::SubAgent`] bounds dispatched sub-agent rounds, so
 //!   `max_subagent_parallelism` limits *runs*, not merely dispatch records.
+//! * [`OutboxLane::Compaction`] bounds context compaction. Its capacity is one, so a
+//!   second compaction request waits instead of summarizing the same transcript twice,
+//!   and it never takes capacity that a tool body needs.
 //!
 //! Properties that matter here:
 //!
@@ -51,7 +54,7 @@ use std::time::{Duration, Instant};
 const WAIT_POLL: Duration = Duration::from_millis(20);
 
 /// Number of lanes; also the width of the per-thread nesting counter.
-const LANES: usize = 2;
+const LANES: usize = 3;
 
 thread_local! {
     /// Permits currently held by this thread, per lane. Used only to decide whether a
@@ -93,15 +96,18 @@ pub enum OutboxLane {
     Tool,
     /// Dispatched sub-agent rounds, held for the whole run.
     SubAgent,
+    /// One context compaction, held for the whole summarization request.
+    Compaction,
 }
 
 impl OutboxLane {
-    pub const ALL: [Self; LANES] = [Self::Tool, Self::SubAgent];
+    pub const ALL: [Self; LANES] = [Self::Tool, Self::SubAgent, Self::Compaction];
 
     const fn index(self) -> usize {
         match self {
             Self::Tool => 0,
             Self::SubAgent => 1,
+            Self::Compaction => 2,
         }
     }
 
@@ -109,6 +115,7 @@ impl OutboxLane {
         match self {
             Self::Tool => "tool",
             Self::SubAgent => "subagent",
+            Self::Compaction => "compaction",
         }
     }
 }
@@ -163,6 +170,10 @@ impl OutboxRequest {
         Self::new(OutboxLane::SubAgent, name)
     }
 
+    pub fn compaction(name: impl Into<String>) -> Self {
+        Self::new(OutboxLane::Compaction, name)
+    }
+
     pub fn with_owner(
         mut self,
         session_id: impl Into<String>,
@@ -184,6 +195,9 @@ impl OutboxRequest {
 pub struct OutboxLimits {
     pub tool: usize,
     pub subagent: usize,
+    /// Compaction capacity. One is the useful value: a second pass over the same
+    /// transcript would only duplicate the first.
+    pub compaction: usize,
     pub per_tool: BTreeMap<String, usize>,
 }
 
@@ -192,6 +206,7 @@ impl Default for OutboxLimits {
         Self {
             tool: 4,
             subagent: 2,
+            compaction: 1,
             per_tool: BTreeMap::new(),
         }
     }
@@ -326,6 +341,35 @@ impl Admission {
     const WAITING: u8 = 0;
     const GRANTED: u8 = 1;
     const ABANDONED: u8 = 2;
+    /// A reserved ticket that its owner has not claimed yet. The scheduler skips it, so
+    /// it holds its place in the queue without running or consuming capacity.
+    const DEFERRED: u8 = 3;
+
+    /// Turn a reservation into an ordinary waiter. False when it was already abandoned.
+    fn claim(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::DEFERRED,
+                Self::WAITING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn deferred(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::DEFERRED
+    }
+
+    /// Publish a fresh ticket as reserved, before it enters the queue.
+    fn defer(&self) {
+        let _ = self.0.compare_exchange(
+            Self::WAITING,
+            Self::DEFERRED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
 
     fn grant(&self) -> bool {
         self.0
@@ -342,6 +386,7 @@ impl Admission {
         self.0.load(Ordering::Acquire) == Self::GRANTED
     }
 
+    /// Retire a ticket that has not been granted, whether it was waiting or reserved.
     fn abandon(&self) -> bool {
         self.0
             .compare_exchange(
@@ -350,6 +395,14 @@ impl Admission {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
+            .or_else(|_| {
+                self.0.compare_exchange(
+                    Self::DEFERRED,
+                    Self::ABANDONED,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+            })
             .is_ok()
     }
 }
@@ -388,6 +441,9 @@ pub struct OutboxSnapshot {
     pub subagent_limit: usize,
     pub subagent_running: usize,
     pub subagent_queued: usize,
+    pub compaction_limit: usize,
+    pub compaction_running: usize,
+    pub compaction_queued: usize,
     pub queue: Vec<OutboxQueueEntry>,
     pub stats: OutboxStats,
 }
@@ -401,6 +457,7 @@ impl Outbox {
                 limits: OutboxLimits {
                     tool: limits.tool.max(1),
                     subagent: limits.subagent.max(1),
+                    compaction: limits.compaction.max(1),
                     per_tool: limits.per_tool,
                 },
                 state: Mutex::new(State::default()),
@@ -420,6 +477,7 @@ impl Outbox {
         match lane {
             OutboxLane::Tool => self.inner.limits.tool,
             OutboxLane::SubAgent => self.inner.limits.subagent,
+            OutboxLane::Compaction => self.inner.limits.compaction,
         }
     }
 
@@ -517,6 +575,64 @@ impl Outbox {
             self.inner.wake.notify_all();
             (ticket, admission, since)
         };
+        self.wait(request, ticket, admission, since, cancellation)
+    }
+
+    /// Take a place in the queue without running or consuming capacity.
+    ///
+    /// The reservation holds a ticket in `(priority, ticket)` order but the scheduler
+    /// skips it until [`OutboxReservation::claim`] is called, so nothing runs on its
+    /// behalf while its owner decides. Work submitted afterwards may still be admitted:
+    /// a reservation that is never claimed must not close its lane.
+    ///
+    /// Compaction uses this. The decision to compact is made when a reply reports a
+    /// prompt size over its model's threshold; the summarization itself must wait for the
+    /// foreground tool batch that reply asked for to finish.
+    pub fn reserve(&self, request: OutboxRequest) -> OutboxReservation {
+        let since = Instant::now();
+        let (ticket, admission) = {
+            let mut state = self.lock();
+            let ticket = state.next_ticket;
+            state.next_ticket = ticket.saturating_add(1);
+            let admission = Arc::new(Admission::default());
+            // Publish the reservation before it enters the queue, so the scheduler can
+            // never grant it between the insert and the state change.
+            admission.defer();
+            let entry = Queued {
+                ticket,
+                request: request.clone(),
+                admission: admission.clone(),
+                since,
+            };
+            let order = (Reverse(request.priority), ticket);
+            let position = state
+                .queue
+                .iter()
+                .position(|queued| queued.request.lane == request.lane && queued.order() > order)
+                .unwrap_or(state.queue.len());
+            state.queue.insert(position, entry);
+            state.stats.queued = state.stats.queued.saturating_add(1);
+            state.stats.peak_queue = state.stats.peak_queue.max(state.queue.len());
+            (ticket, admission)
+        };
+        OutboxReservation {
+            outbox: self.clone(),
+            request,
+            ticket,
+            admission,
+            since,
+        }
+    }
+
+    /// Park until this ticket is granted, is cancelled, or its deadline expires.
+    fn wait(
+        &self,
+        request: OutboxRequest,
+        ticket: u64,
+        admission: Arc<Admission>,
+        since: Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<OutboxPermit, OutboxError> {
         loop {
             if admission.granted() {
                 let waited = since.elapsed();
@@ -591,7 +707,12 @@ impl Outbox {
     fn dispatch(&self, state: &mut State) {
         let mut index = 0;
         while index < state.queue.len() {
-            if !self.fits(state, &state.queue[index].request) {
+            // A reserved ticket never runs and never consumes capacity before its owner
+            // claims it. Other requests may still be admitted while it waits, so a
+            // reservation that is never claimed cannot close its lane.
+            if state.queue[index].admission.deferred()
+                || !self.fits(state, &state.queue[index].request)
+            {
                 index += 1;
                 continue;
             }
@@ -678,6 +799,13 @@ impl Outbox {
                 .copied()
                 .unwrap_or(0),
             subagent_queued: count(OutboxLane::SubAgent),
+            compaction_limit: self.inner.limits.compaction,
+            compaction_running: state
+                .running
+                .get(&OutboxLane::Compaction)
+                .copied()
+                .unwrap_or(0),
+            compaction_queued: count(OutboxLane::Compaction),
             queue: state
                 .queue
                 .iter()
@@ -701,6 +829,94 @@ fn rejection(cancellation: &CancellationToken) -> OutboxError {
         OutboxError::TimedOut
     } else {
         OutboxError::Cancelled
+    }
+}
+
+/// A queued place that has not claimed its turn yet.
+///
+/// A reservation holds a `(priority, ticket)` position but is skipped by the scheduler
+/// until [`OutboxReservation::claim`] is called. Dropping an unclaimed reservation
+/// withdraws it, so a decision that is never acted on cannot strand the lane.
+pub struct OutboxReservation {
+    outbox: Outbox,
+    request: OutboxRequest,
+    ticket: u64,
+    admission: Arc<Admission>,
+    since: Instant,
+    claimed: bool,
+}
+
+impl OutboxReservation {
+    /// Admission order this reservation holds.
+    pub fn ticket(&self) -> u64 {
+        self.ticket
+    }
+
+    /// How long the reservation has been waiting.
+    pub fn waited(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// Join the queue for real and block until the permit is granted.
+    ///
+    /// Claiming is one-way: afterwards the reservation behaves exactly like a request
+    /// submitted at its original ticket.
+    pub fn claim(mut self, cancellation: &CancellationToken) -> Result<OutboxPermit, OutboxError> {
+        self.claimed = true;
+        if !self.admission.claim() {
+            // Already withdrawn: nothing to claim, and nothing left in the queue.
+            return Err(rejection(cancellation));
+        }
+        {
+            let mut state = self.outbox.lock();
+            self.outbox.dispatch(&mut state);
+            drop(state);
+            self.outbox.inner.wake.notify_all();
+        }
+        self.outbox.wait(
+            self.request.clone(),
+            self.ticket,
+            self.admission.clone(),
+            self.since,
+            cancellation,
+        )
+    }
+
+    /// Withdraw the reservation. Returns false when it had already been claimed.
+    pub fn withdraw(mut self) -> bool {
+        if self.claimed {
+            return false;
+        }
+        let withdrawn = self.admission.abandon();
+        self.claimed = true;
+        self.remove_from_queue();
+        withdrawn
+    }
+
+    fn remove_from_queue(&self) {
+        let mut state = self.outbox.lock();
+        if let Some(position) = state
+            .queue
+            .iter()
+            .position(|queued| queued.ticket == self.ticket)
+        {
+            state.queue.remove(position);
+        }
+        drop(state);
+        self.outbox.inner.wake.notify_all();
+    }
+}
+
+impl Drop for OutboxReservation {
+    fn drop(&mut self) {
+        // A claimed reservation has left the queue through `dispatch` and releases its
+        // capacity through the permit it returned. Anything else still occupies a slot,
+        // so it is removed here: a decision that is never acted on must not strand it.
+        if self.claimed {
+            return;
+        }
+        self.admission.abandon();
+        self.remove_from_queue();
     }
 }
 
@@ -812,6 +1028,7 @@ mod tests {
         Outbox::with_limits(OutboxLimits {
             tool: 1,
             subagent: 1,
+            compaction: 1,
             per_tool: BTreeMap::new(),
         })
     }
@@ -921,6 +1138,7 @@ mod tests {
         let outbox = Outbox::with_limits(OutboxLimits {
             tool: 4,
             subagent: 1,
+            compaction: 1,
             per_tool,
         });
         let (holder, gate) = hold_elsewhere(&outbox, OutboxRequest::tool("heavy"));
@@ -1067,6 +1285,113 @@ mod tests {
     }
 
     #[test]
+    fn a_reservation_holds_its_place_without_running() {
+        let outbox = single_tool();
+        let held = admit(&outbox, "held");
+        let reservation = outbox.reserve(OutboxRequest::tool("later"));
+        let snapshot = outbox.snapshot();
+        assert_eq!(snapshot.tool_queued, 1);
+        assert_eq!(snapshot.tool_running, 1);
+        assert_eq!(snapshot.stats.admitted, 1, "a reservation runs nothing");
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let overtaker = {
+            let outbox = outbox.clone();
+            let order = order.clone();
+            std::thread::spawn(move || {
+                let _permit = outbox
+                    .submit(OutboxRequest::tool("overtaker"), &CancellationToken::default())
+                    .expect("queued admission");
+                order.lock().expect("order").push("overtaker");
+            })
+        };
+        wait_until(|| outbox.snapshot().tool_queued == 2);
+        // The reserved ticket holds the earlier ticket, so the queue lists it first.
+        assert_eq!(
+            outbox
+                .snapshot()
+                .queue
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>(),
+            ["later", "overtaker"]
+        );
+
+        drop(held);
+        // The lane is free, but the reserved ticket is skipped: the later request is
+        // admitted instead of waiting for a decision that has not been made yet.
+        overtaker.join().expect("overtaker thread");
+        assert_eq!(order.lock().expect("order").as_slice(), ["overtaker"]);
+        assert_eq!(outbox.snapshot().queue[0].name, "later");
+        assert_eq!(outbox.snapshot().stats.admitted, 2);
+
+        let permit = reservation
+            .claim(&CancellationToken::default())
+            .expect("a claimed reservation runs");
+        assert_eq!(outbox.snapshot().stats.admitted, 3);
+        drop(permit);
+        assert_eq!(outbox.available(OutboxLane::Tool), 1);
+    }
+
+    #[test]
+    fn withdrawing_a_reservation_frees_the_queue() {
+        let outbox = single_tool();
+        let held = admit(&outbox, "held");
+        let reservation = outbox.reserve(OutboxRequest::tool("dropped"));
+        assert_eq!(outbox.snapshot().tool_queued, 1);
+        assert!(reservation.withdraw());
+        assert_eq!(outbox.snapshot().tool_queued, 0);
+        drop(held);
+        assert_eq!(outbox.available(OutboxLane::Tool), 1);
+        assert_eq!(outbox.snapshot().stats.admitted, 1);
+    }
+
+    #[test]
+    fn a_dropped_reservation_never_strands_the_lane() {
+        let outbox = single_tool();
+        {
+            let _reservation = outbox.reserve(OutboxRequest::tool("forgotten"));
+        }
+        assert_eq!(outbox.snapshot().tool_queued, 0);
+        let permit = admit(&outbox, "next");
+        assert_eq!(outbox.snapshot().tool_running, 1);
+        drop(permit);
+    }
+
+    #[test]
+    fn the_compaction_lane_is_independent_of_tools_and_agents() {
+        let outbox = single_tool();
+        let tool = admit(&outbox, "echo");
+        let child = outbox
+            .submit(
+                OutboxRequest::subagent("sub-1"),
+                &CancellationToken::default(),
+            )
+            .expect("an idle sub-agent lane must admit");
+        // The tool lane is full, yet compaction has its own capacity.
+        let compaction = outbox
+            .submit(
+                OutboxRequest::compaction("session:agent"),
+                &CancellationToken::default(),
+            )
+            .expect("compaction must not wait behind a tool body");
+        let snapshot = outbox.snapshot();
+        assert_eq!(snapshot.compaction_limit, 1);
+        assert_eq!(snapshot.compaction_running, 1);
+        assert_eq!(snapshot.tool_running, 1);
+        assert_eq!(snapshot.subagent_running, 1);
+        // A second compaction queues: one pass over a transcript is enough.
+        let waiting = queued_request(&outbox, OutboxRequest::compaction("other"));
+        wait_until(|| outbox.snapshot().compaction_queued == 1);
+        assert_eq!(outbox.snapshot().queue[0].lane, "compaction");
+        drop(compaction);
+        waiting.join().expect("waiter thread");
+        drop(child);
+        drop(tool);
+        assert_eq!(outbox.available(OutboxLane::Compaction), 1);
+    }
+
+    #[test]
     fn lanes_are_bounded_and_ordered_independently() {
         let outbox = single_tool();
         let tool = admit(&outbox, "echo");
@@ -1166,6 +1491,7 @@ mod tests {
         let outbox = Outbox::with_limits(OutboxLimits {
             tool: 2,
             subagent: 1,
+            compaction: 1,
             per_tool: BTreeMap::new(),
         });
         let running = Arc::new(AtomicUsize::new(0));

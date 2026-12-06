@@ -217,6 +217,27 @@ pub struct ModelContext<'a> {
 pub struct ModelCompletion {
     pub reply: Reply,
     pub retries: usize,
+    /// Upstream model identifier that produced this reply, when the adapter knows it.
+    ///
+    /// Compaction resolves its per-model threshold from this name. An adapter that
+    /// speaks only one configured model may leave it `None`; the loop then falls back to
+    /// the route name in [`crate::AgentConfig::model`].
+    pub model: Option<String>,
+}
+
+impl ModelCompletion {
+    pub fn new(reply: Reply, retries: usize) -> Self {
+        Self {
+            reply,
+            retries,
+            model: None,
+        }
+    }
+
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
 }
 
 pub trait ModelClient: Send + Sync {
@@ -240,7 +261,7 @@ pub trait ModelClient: Send + Sync {
         _context: &ModelContext<'_>,
     ) -> Result<ModelCompletion, ModelFailure> {
         self.complete(messages, tools, config)
-            .map(|reply| ModelCompletion { reply, retries: 0 })
+            .map(|reply| ModelCompletion::new(reply, 0))
     }
 
     /// Streaming variant of [`ModelClient::complete_with_context`].

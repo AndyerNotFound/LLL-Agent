@@ -110,6 +110,7 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         network: settings.network,
         model: settings.model,
         self_optimization: settings.self_optimization,
+        compaction: settings.compaction,
         subagent_model_selection: false,
         subagent_tool_approval: true,
         ..AgentConfig::default()

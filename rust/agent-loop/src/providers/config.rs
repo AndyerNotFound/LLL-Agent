@@ -15,6 +15,9 @@ pub struct ProvidersConfig {
     pub providers: Vec<ProviderConfig>,
     pub routes: BTreeMap<String, RouteConfig>,
     pub network: NetworkConfig,
+    /// Per-model context compaction. Thresholds are keyed by upstream model name, or by
+    /// route name for a route whose candidates share one model.
+    pub compaction: crate::compaction::CompactionConfig,
 }
 
 impl Default for ProvidersConfig {
@@ -25,6 +28,7 @@ impl Default for ProvidersConfig {
             providers: Vec::new(),
             routes: BTreeMap::new(),
             network: NetworkConfig::default(),
+            compaction: crate::compaction::CompactionConfig::default(),
         }
     }
 }
@@ -351,7 +355,11 @@ impl ProvidersConfig {
         }
         self.network_config()?
             .validate()
-            .map_err(|_| bad("invalid provider network configuration"))
+            .map_err(|_| bad("invalid provider network configuration"))?;
+        self.compaction
+            .validate()
+            .map_err(|_| bad("invalid provider compaction configuration"))?;
+        Ok(())
     }
 
     pub(crate) fn network_config(&self) -> Result<NetworkConfig, ProviderError> {

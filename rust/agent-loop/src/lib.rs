@@ -23,6 +23,7 @@
 
 pub mod agent;
 pub mod agent_loop;
+pub mod compaction;
 pub mod config;
 pub mod context_compactor;
 pub mod feedback;
@@ -47,6 +48,10 @@ pub use agent_loop::{
     AgentLoop, AgentRuntime, RunResult, RunStatus, RunStreamEvent, TaskDispatch, TaskHandle,
     TaskSpec,
 };
+pub use compaction::{
+    CompactionConfig, CompactionPlanner, CompactionPolicy, CompactionReport, ModelCompactionRule,
+    RetainRule, COMPACTION_SUMMARY_NAME,
+};
 pub use config::AgentConfig;
 pub use feedback::{
     Feedback, FeedbackAction, FeedbackDelivery, FeedbackError, FeedbackEvent, FeedbackId,
@@ -64,7 +69,8 @@ pub use network::{
 };
 pub use outbox::{
     Outbox, OutboxAdmission, OutboxError, OutboxLane, OutboxLimits, OutboxPermit, OutboxPolicy,
-    OutboxPriority, OutboxQueueEntry, OutboxRequest, OutboxSnapshot, OutboxStats,
+    OutboxPriority, OutboxQueueEntry, OutboxRequest, OutboxReservation, OutboxSnapshot,
+    OutboxStats,
 };
 pub use providers::{
     KeyConfig, ProviderConfig, ProviderError, ProviderRouter, ProvidersConfig, RouteConfig,

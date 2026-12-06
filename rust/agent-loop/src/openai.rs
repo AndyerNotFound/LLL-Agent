@@ -256,7 +256,7 @@ fn read_streaming_reply(
     let reply = decoder
         .finish(sink)
         .map_err(|error| stream_failure(error, retries))?;
-    Ok(ModelCompletion { reply, retries })
+    Ok(ModelCompletion::new(reply, retries))
 }
 
 fn has_json_content_type(response: &NetworkStreamResponse) -> bool {
@@ -291,7 +291,7 @@ fn read_buffered_reply(
     {
         sink(text).map_err(|_| ModelFailure::delta_sink().with_retries(retries))?;
     }
-    Ok(ModelCompletion { reply, retries })
+    Ok(ModelCompletion::new(reply, retries))
 }
 
 fn http_failure(status: StatusCode, body: &[u8], retries: usize) -> ModelFailure {

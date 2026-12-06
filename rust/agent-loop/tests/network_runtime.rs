@@ -38,13 +38,13 @@ impl ModelClient for ManagedModel {
             .is_enabled());
         assert!(!context.cancellation.is_cancelled());
         if self.succeed {
-            Ok(ModelCompletion {
-                reply: Reply {
+            Ok(ModelCompletion::new(
+                Reply {
                     message: Message::assistant("done"),
                     usage: Usage::default(),
                 },
-                retries: 2,
-            })
+                2,
+            ))
         } else {
             Err(
                 ModelFailure::new(ModelFailureKind::Transient, "transport budget exhausted")

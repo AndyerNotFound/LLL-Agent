@@ -109,13 +109,13 @@ impl ModelClient for StreamingModel {
         } else {
             Message::assistant(text)
         };
-        Ok(ModelCompletion {
-            reply: Reply {
+        Ok(ModelCompletion::new(
+            Reply {
                 message,
                 usage: Default::default(),
             },
-            retries: 0,
-        })
+            0,
+        ))
     }
 }
 

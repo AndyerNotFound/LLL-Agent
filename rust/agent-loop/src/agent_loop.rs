@@ -134,6 +134,7 @@ impl AgentRuntime {
         let outbox = Outbox::with_limits(OutboxLimits {
             tool: tool_workers,
             subagent: config.max_subagent_parallelism,
+            compaction: config.max_compaction_parallelism,
             per_tool: config.tool_parallel_limits.clone(),
         });
         let feedback = Feedback::with_priority(inbox.priority.clone());
@@ -788,6 +789,8 @@ pub struct RunResult {
     pub retries: usize,
     pub usage: Usage,
     pub messages: Vec<Message>,
+    /// One entry per successful compaction during this run, in order.
+    pub compactions: Vec<crate::compaction::CompactionReport>,
 }
 
 /// Runtime-free checkpoint: idle children do not retain an Arc back into their
@@ -800,6 +803,7 @@ pub(crate) struct LoopCheckpoint {
     has_system_prompt: bool,
     observed_tokens: usize,
     turn_id: u64,
+    compaction: Option<crate::compaction::Compaction>,
 }
 
 impl LoopCheckpoint {
@@ -807,8 +811,11 @@ impl LoopCheckpoint {
         if self.has_system_prompt && !self.messages.is_empty() {
             self.messages[0] = Message::system(prompt);
         } else {
+            // Inserting shifts every later index, which would move `tail_start` past
+            // the region it describes, so an installed prefix is dropped instead.
             self.messages.insert(0, Message::system(prompt));
             self.has_system_prompt = true;
+            self.compaction = None;
         }
     }
 }
@@ -828,6 +835,12 @@ pub struct AgentLoop {
     turn_id: u64,
     cancellation: CancellationToken,
     optimizer: Option<Optimizer>,
+    /// Installed outgoing prefix. The local transcript stays complete; this only
+    /// replaces what the next request carries.
+    compaction: Option<crate::compaction::Compaction>,
+    /// A compaction the run has reserved a place for and will perform after the tool
+    /// batch it was queued behind.
+    pending_compaction: Option<turn::PendingCompaction>,
 }
 
 impl AgentLoop {
@@ -879,6 +892,8 @@ impl AgentLoop {
             turn_id: 0,
             cancellation,
             optimizer,
+            compaction: None,
+            pending_compaction: None,
         }
     }
 
@@ -890,6 +905,10 @@ impl AgentLoop {
         self.messages.retain(|message| message.role != Role::System);
         self.messages.insert(0, Message::system(prompt));
         self.has_system_prompt = true;
+        // The installed prefix is indexed against the old transcript; replaying it
+        // after the head moved would cut the wrong region, so it is dropped instead.
+        self.compaction = None;
+        self.discard_pending_compaction();
         if let Some(optimizer) = &mut self.optimizer {
             optimizer.mark_history_gap();
         }
@@ -915,6 +934,37 @@ impl AgentLoop {
         &self.messages
     }
 
+    /// Messages that stand in for the compacted prefix, if a compaction is installed.
+    ///
+    /// Empty when nothing has been compacted. These are sent ahead of the retained tail
+    /// and are never part of the local transcript.
+    pub fn prefix_messages(&self) -> &[Message] {
+        match &self.compaction {
+            Some(compaction) => compaction.prefix.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// Index into [`Self::messages`] where the outgoing view resumes.
+    ///
+    /// Without an installed compaction this is the system prompt length, so the whole
+    /// transcript is sent and the legacy behavior is unchanged.
+    pub fn retained_start(&self) -> usize {
+        let head = usize::from(self.has_system_prompt);
+        let start = self
+            .compaction
+            .as_ref()
+            .map_or(head, |compaction| compaction.tail_start.max(head));
+        // A prefix is indexed against the transcript it was built from. A host that
+        // rewrote the transcript in place would otherwise make this slice panic.
+        start.min(self.messages.len())
+    }
+
+    /// The installed compaction, including what it replaced and its report.
+    pub fn compaction(&self) -> Option<&crate::compaction::CompactionReport> {
+        self.compaction.as_ref().map(|compaction| &compaction.report)
+    }
+
     pub fn config(&self) -> &AgentConfig {
         &self.config
     }
@@ -927,16 +977,20 @@ impl AgentLoop {
             has_system_prompt: self.has_system_prompt,
             observed_tokens: self.observed_tokens,
             turn_id: self.turn_id,
+            compaction: self.compaction.clone(),
         }
     }
 
     pub(crate) fn restore_checkpoint(&mut self, checkpoint: LoopCheckpoint) {
+        // A reservation belongs to the transcript it was taken against.
+        self.discard_pending_compaction();
         self.messages = checkpoint.messages;
         self.pending = checkpoint.pending;
         self.deferred_input = checkpoint.deferred_input;
         self.has_system_prompt = checkpoint.has_system_prompt;
         self.observed_tokens = checkpoint.observed_tokens;
         self.turn_id = checkpoint.turn_id;
+        self.compaction = checkpoint.compaction;
         if let Some(optimizer) = &mut self.optimizer {
             optimizer.mark_history_gap();
         }
@@ -966,6 +1020,7 @@ impl AgentLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compaction::RetainRule;
     use crate::feedback::{FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec};
     use crate::model::{FunctionCall, ModelFailure, Reply, ToolCall};
     use crate::tool::ToolRegistry;
@@ -1662,6 +1717,384 @@ mod tests {
             .expect("automatic compaction must persist optimization memory");
         assert!(memory_at > 0);
         assert_eq!(agent.messages()[memory_at - 1].role, Role::System);
+    }
+
+    /// A model that reports provider usage, answers with a tool call while asked to,
+    /// and serves the compaction summary on the tool-free request.
+    struct CompactingModel {
+        prompts: Mutex<Vec<Vec<Message>>>,
+        steps: Mutex<usize>,
+        prompt_tokens: usize,
+        threshold_replies: usize,
+    }
+
+    impl CompactingModel {
+        fn new(prompt_tokens: usize, threshold_replies: usize) -> Self {
+            Self {
+                prompts: Mutex::new(Vec::new()),
+                steps: Mutex::new(0),
+                prompt_tokens,
+                threshold_replies,
+            }
+        }
+
+        fn prompts(&self) -> Vec<Vec<Message>> {
+            self.prompts.lock().unwrap().clone()
+        }
+    }
+
+    impl ModelClient for CompactingModel {
+        fn complete(
+            &self,
+            messages: &[Message],
+            tools: &[Value],
+            _: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            self.prompts.lock().unwrap().push(messages.to_vec());
+            // A tool-free request is the compaction summary.
+            if tools.is_empty() {
+                return Ok(Reply {
+                    message: Message::assistant("SUMMARY-OF-EARLIER-TURNS"),
+                    usage: Usage::default(),
+                });
+            }
+            let mut steps = self.steps.lock().unwrap();
+            *steps += 1;
+            let step = *steps;
+            let message = if step <= self.threshold_replies {
+                Message::assistant_calls(
+                    Some(format!("step {step}")),
+                    vec![tool_call(
+                        &format!("call-{step}"),
+                        "echo",
+                        serde_json::json!({"text": "payload"}),
+                    )],
+                )
+            } else {
+                Message::assistant("finished")
+            };
+            Ok(Reply {
+                message,
+                usage: Usage {
+                    prompt_tokens: self.prompt_tokens,
+                    completion_tokens: 1,
+                },
+            })
+        }
+    }
+
+    fn compaction_config(threshold: usize, retain: RetainRule) -> AgentConfig {
+        let mut config = AgentConfig {
+            max_steps: 8,
+            tool_timeout_millis: 0,
+            ..AgentConfig::default()
+        };
+        config.compaction = crate::compaction::CompactionConfig {
+            threshold_tokens: threshold,
+            retain,
+            ..crate::compaction::CompactionConfig::default()
+        };
+        config
+    }
+
+    #[test]
+    fn a_reply_over_its_threshold_compacts_after_the_tool_batch_and_the_run_continues() {
+        let model = Arc::new(CompactingModel::new(5_000, 2));
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 1 }),
+            model.clone(),
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        agent.set_system_prompt("system prompt");
+
+        let result = agent.run(Some("do the work"));
+
+        assert_eq!(result.status, RunStatus::Completed);
+        // Two replies carried tool calls and both crossed the threshold, so both were
+        // followed by a pass.
+        assert_eq!(result.compactions.len(), 2, "one pass per crossing reply");
+        let first = &result.compactions[0];
+        assert_eq!(first.prompt_tokens, 5_000);
+        assert_eq!(first.threshold_tokens, 1_000);
+        assert_eq!(first.retain, RetainRule::Messages { count: 1 });
+        assert_eq!(first.summarized_messages, 1, "only the user turn was replaced");
+        assert!(first.summary_tokens > 0);
+
+        // The second pass folds the previous summary in instead of stacking summaries:
+        // the region is the installed prefix plus the messages the first pass kept.
+        let second = &result.compactions[1];
+        assert_eq!(second.summarized_messages, 3);
+        assert_eq!(second.retained_messages, 2);
+
+        // The local transcript keeps every message it ever committed.
+        assert!(result
+            .messages
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("call-1")));
+
+        // The outgoing view carries the summary and only the retained tail, so the
+        // region the first pass replaced is never sent again.
+        let prompts = model.prompts();
+        let last = prompts.last().expect("a final request");
+        assert_eq!(last[0].text(), "system prompt");
+        assert_eq!(
+            last[1].name.as_deref(),
+            Some(crate::compaction::COMPACTION_SUMMARY_NAME)
+        );
+        assert!(
+            !last.iter().any(|message| message.text() == "do the work"),
+            "the compacted user turn must not be sent again"
+        );
+        assert!(
+            !last
+                .iter()
+                .any(|message| message.tool_call_id.as_deref() == Some("call-1")),
+            "the first tool exchange was summarized away"
+        );
+        assert!(last
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("call-2")));
+        // Exactly one summary message is in the view, never a chain of them.
+        assert_eq!(
+            last.iter()
+                .filter(|message| message.name.as_deref()
+                    == Some(crate::compaction::COMPACTION_SUMMARY_NAME))
+                .count(),
+            1
+        );
+        assert!(agent.compaction().is_some());
+        assert_eq!(runtime.outbox_snapshot().compaction_running, 0);
+        assert_eq!(runtime.outbox_snapshot().compaction_queued, 0);
+    }
+
+    #[test]
+    fn a_reply_under_its_threshold_never_compacts() {
+        let model = Arc::new(CompactingModel::new(10, 1));
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 2 }),
+            model.clone(),
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        agent.set_system_prompt("system prompt");
+
+        let result = agent.run(Some("do the work"));
+
+        assert_eq!(result.status, RunStatus::Completed);
+        assert!(result.compactions.is_empty());
+        assert!(model
+            .prompts()
+            .iter()
+            .all(|prompt| prompt
+                .iter()
+                .all(|message| !message.text().contains("SUMMARY-OF-EARLIER-TURNS"))));
+    }
+
+    #[test]
+    fn a_reply_without_tool_calls_never_compacts_even_over_the_threshold() {
+        let model = Arc::new(CompactingModel::new(9_000, 0));
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 2 }),
+            model.clone(),
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+
+        let result = agent.run(Some("just answer"));
+
+        assert_eq!(result.status, RunStatus::Completed);
+        assert!(result.compactions.is_empty());
+        assert_eq!(model.prompts().len(), 1, "no summary request was sent");
+    }
+
+    #[test]
+    fn a_failed_summary_leaves_the_transcript_and_the_run_intact() {
+        struct RefusingSummary {
+            steps: Mutex<usize>,
+        }
+        impl ModelClient for RefusingSummary {
+            fn complete(
+                &self,
+                _: &[Message],
+                tools: &[Value],
+                _: &AgentConfig,
+            ) -> Result<Reply, ModelFailure> {
+                if tools.is_empty() {
+                    return Err(ModelFailure::new(
+                        ModelFailureKind::RateLimit,
+                        "provider detail must stay out of the run result",
+                    ));
+                }
+                let mut steps = self.steps.lock().unwrap();
+                *steps += 1;
+                Ok(Reply {
+                    message: if *steps == 1 {
+                        Message::assistant_calls(
+                            None,
+                            vec![tool_call("call-1", "echo", serde_json::json!({"text": "x"}))],
+                        )
+                    } else {
+                        Message::assistant("continued anyway")
+                    },
+                    usage: Usage {
+                        prompt_tokens: 5_000,
+                        completion_tokens: 1,
+                    },
+                })
+            }
+        }
+        let model = Arc::new(RefusingSummary {
+            steps: Mutex::new(0),
+        });
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 1 }),
+            model,
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+
+        let result = agent.run(Some("work"));
+
+        assert_eq!(result.status, RunStatus::Completed);
+        assert_eq!(result.output, "continued anyway");
+        assert!(result.compactions.is_empty());
+        assert!(agent.compaction().is_none());
+        assert!(result
+            .messages
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("call-1")));
+    }
+
+    #[test]
+    fn compaction_is_queued_behind_the_tool_batch_it_was_decided_in() {
+        /// Records when the summary request starts relative to the tool body.
+        struct TraceModel {
+            log: Arc<Mutex<Vec<&'static str>>>,
+            steps: Mutex<usize>,
+        }
+        struct SlowEcho(Arc<Mutex<Vec<&'static str>>>);
+        impl crate::tool::Tool for SlowEcho {
+            fn schema(&self) -> crate::tool::ToolSchema {
+                crate::tool::ToolSchema {
+                    name: "slow".into(),
+                    description: "Record that its body ran".into(),
+                    parameters: serde_json::json!({"type": "object", "properties": {}}),
+                }
+            }
+            fn execute(
+                &self,
+                _: &crate::tool::ToolContext,
+                call: &crate::model::ToolCall,
+            ) -> Result<crate::tool::ToolResult, String> {
+                self.0.lock().unwrap().push("tool");
+                Ok(crate::tool::ToolResult::ok(call, "ok"))
+            }
+        }
+        impl ModelClient for TraceModel {
+            fn complete(
+                &self,
+                _: &[Message],
+                tools: &[Value],
+                _: &AgentConfig,
+            ) -> Result<Reply, ModelFailure> {
+                if tools.is_empty() {
+                    self.log.lock().unwrap().push("compaction");
+                    return Ok(Reply {
+                        message: Message::assistant("summary"),
+                        usage: Usage::default(),
+                    });
+                }
+                let mut steps = self.steps.lock().unwrap();
+                *steps += 1;
+                Ok(Reply {
+                    message: if *steps == 1 {
+                        Message::assistant_calls(
+                            None,
+                            vec![tool_call("call-1", "slow", serde_json::json!({}))],
+                        )
+                    } else {
+                        Message::assistant("done")
+                    },
+                    usage: Usage {
+                        prompt_tokens: 5_000,
+                        completion_tokens: 1,
+                    },
+                })
+            }
+        }
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let tools = ToolRegistry::new();
+        tools.register(SlowEcho(log.clone()));
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 1 }),
+            Arc::new(TraceModel {
+                log: log.clone(),
+                steps: Mutex::new(0),
+            }),
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+
+        assert_eq!(agent.run(Some("work")).status, RunStatus::Completed);
+
+        assert_eq!(
+            log.lock().unwrap().as_slice(),
+            ["tool", "compaction"],
+            "compaction must run after the tool body, never before it"
+        );
+    }
+
+    #[test]
+    fn a_run_that_stops_at_its_step_limit_leaves_the_compaction_lane_clean() {
+        let model = Arc::new(CompactingModel::new(5_000, 3));
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let mut config = compaction_config(1_000, RetainRule::Messages { count: 1 });
+        config.max_steps = 1;
+        let runtime = AgentRuntime::new(config, model, tools);
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+
+        let result = agent.run(Some("work"));
+
+        assert_eq!(result.status, RunStatus::MaxSteps);
+        // The step budget bounds model steps, not the summarization a finished batch
+        // already committed to, so the pass still runs before the loop exits.
+        assert_eq!(result.compactions.len(), 1);
+        let snapshot = runtime.outbox_snapshot();
+        assert_eq!(snapshot.compaction_queued, 0, "no reservation may be stranded");
+        assert_eq!(snapshot.compaction_running, 0);
+        assert_eq!(snapshot.stats.cancelled, 0);
+    }
+
+    #[test]
+    fn replacing_the_system_prompt_drops_the_installed_prefix() {
+        let model = Arc::new(CompactingModel::new(5_000, 1));
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let runtime = AgentRuntime::new(
+            compaction_config(1_000, RetainRule::Messages { count: 1 }),
+            model,
+            tools,
+        );
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        agent.set_system_prompt("first");
+        assert_eq!(agent.run(Some("work")).status, RunStatus::Completed);
+        assert!(agent.compaction().is_some());
+
+        agent.set_system_prompt("second");
+
+        assert!(agent.compaction().is_none());
+        assert!(agent.prefix_messages().is_empty());
+        assert_eq!(agent.retained_start(), 1);
     }
 
     #[test]

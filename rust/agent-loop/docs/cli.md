@@ -30,6 +30,28 @@ The CLI writes reply text to stdout, diagnostics to stderr, and returns a nonzer
 
 Buffer sizes are application-level values in bytes. When strict transport is on, plaintext HTTP destinations must be explicitly trusted with `network.trusted_http_hosts` or `network.trusted_http_cidrs`. The CLI enables strict transport by default. `network.default_proxy` and `network.modules.model` select the route, trust anchors and retry policy. Once the streaming response is handed to the consumer, subsequent read errors terminate that exchange.
 
+## Context compaction
+
+Automatic compaction is opt-in. It triggers when a reply reports `prompt_tokens` above
+the threshold configured for the model that answered, and that reply also carries tool
+calls. The summarization runs after the tool batch finishes and the run then continues.
+
+With `--providers`, put the thresholds in the provider document:
+
+```json
+{
+  "compaction": {
+    "threshold_tokens": 96000,
+    "retain": {"mode": "tokens", "count": 24000},
+    "models": {"claude-sonnet-4": {"threshold_tokens": 150000}}
+  }
+}
+```
+
+With `--config`, put the same `compaction` object in the endpoint file. A file without a
+threshold never compacts. See `compaction.md` for the resolution order, the retention
+rules, and what a request carries afterwards.
+
 ## Provider routing
 
 `lll-agent --providers providers.json "prompt"` builds the generic agent from a

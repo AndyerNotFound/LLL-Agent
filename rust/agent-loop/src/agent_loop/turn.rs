@@ -1,12 +1,18 @@
+mod compaction;
 mod prompt;
 mod tools;
 
+pub(crate) use self::compaction::PendingCompaction;
+
 use super::{AgentLoop, RunResult, RunStatus};
+use crate::compaction::CompactionReport;
 use crate::context_compactor::ContextCompactor;
 use crate::feedback::FeedbackSignal;
 use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
-use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
+use crate::model::{
+    Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage,
+};
 use crate::optimization;
 use crate::tool::{CancellationToken, ToolContext};
 use prompt::Prompt;
@@ -36,6 +42,7 @@ struct Progress {
     interrupts: usize,
     usage: Usage,
     last_text: String,
+    compactions: Vec<CompactionReport>,
 }
 
 #[derive(Default)]
@@ -108,9 +115,12 @@ impl AgentLoop {
             if let Err(error) = self.observe_context() {
                 return self.result(RunStatus::Error, Some(error.to_string()), progress);
             }
+            // The outgoing view carries the installed prefix in place of the messages
+            // it replaced, so that cost is reserved here as well.
             let budget = config
                 .context_token_limit
-                .saturating_sub(self.system_prompt_tokens());
+                .saturating_sub(self.system_prompt_tokens())
+                .saturating_sub(self.prefix_tokens());
             let attempt = match run.begin(&self.cancellation, budget) {
                 Ok(attempt) => attempt,
                 Err(AttemptBlocked::Aborted) => return self.aborted(progress),
@@ -175,8 +185,8 @@ impl AgentLoop {
             } else {
                 reply
             };
-            let reply = match reply {
-                Ok(reply) => reply,
+            let (reply, model_name) = match reply {
+                Ok(pair) => pair,
                 Err(error) => {
                     // Keep the ordinary transcript on failures as in an unprioritized turn.
                     if matches!(verdict, AttemptVerdict::Settled)
@@ -210,6 +220,17 @@ impl AgentLoop {
             let calls = routed.tool_calls;
             self.messages.push(routed.assistant_message);
             if !calls.is_empty() {
+                // Compaction is decided here, where the provider's own accounting for
+                // this reply is available, and performed after the batch below. A reply
+                // without tool calls ends the run, so there is nothing to continue.
+                if let Some(policy) = config
+                    .compaction
+                    .policy_for(Some(config.model.as_str()), model_name.as_deref())
+                {
+                    if routed.usage.prompt_tokens > policy.threshold_tokens {
+                        let _ = self.queue_compaction(policy, routed.usage.prompt_tokens);
+                    }
+                }
                 let context = ToolContext {
                     session_id: self.session_id.clone(),
                     agent_id: self.agent_id.clone(),
@@ -240,9 +261,13 @@ impl AgentLoop {
                 if !more_feedback && self.pending.is_empty() && run.close_if_quiet() {
                     return self.result(RunStatus::Completed, None, progress);
                 }
-            } else if self.observed_tokens > config.context_token_limit
+            } else if !config.compaction.is_enabled()
+                && self.observed_tokens > config.context_token_limit
                 && !(runtime.active_background_count() > 0 && self.foreground)
             {
+                // Legacy estimate-based compaction. It stays in force only for a host
+                // that configured no per-model threshold, so an existing embedding keeps
+                // its behavior and the new path owns every document that opts in.
                 if let Some(compacted) =
                     ContextCompactor::discard_history(&self.messages, config, 0)
                 {
@@ -250,6 +275,21 @@ impl AgentLoop {
                     if let Err(error) = self.observe_context() {
                         return self.result(RunStatus::Error, Some(error.to_string()), progress);
                     }
+                }
+            } else {
+                // The batch has finished, so the foreground work the compaction was
+                // queued behind no longer exists. Interrupt the run here, summarize,
+                // then continue from the next step.
+                match self.run_pending_compaction(config) {
+                    Ok(Some(report)) => {
+                        progress.compactions.push(report);
+                        if let Err(error) = self.observe_context() {
+                            return self.result(RunStatus::Error, Some(error.to_string()), progress);
+                        }
+                    }
+                    // No compaction was queued, or the summary failed. Either way the
+                    // transcript is intact, so the run continues on the full history.
+                    Ok(None) | Err(_) => {}
                 }
             }
         }
@@ -260,7 +300,12 @@ impl AgentLoop {
         }
     }
 
+    /// Replace the transcript with a locally summarized copy (the legacy path).
+    ///
+    /// An installed prefix indexes into the transcript this replaces, so it is dropped:
+    /// keeping it would point the outgoing view at messages that no longer exist.
     fn apply_compaction(&mut self, mut messages: Vec<Message>) {
+        self.compaction = None;
         if let Some(optimizer) = &mut self.optimizer {
             messages.retain(|message| !optimization::is_memory(message));
             if let Some(memory) = optimizer.refresh_after_discard() {
@@ -275,20 +320,35 @@ impl AgentLoop {
     }
 
     fn system_prompt_tokens(&self) -> usize {
-        if self.has_system_prompt {
-            ContextCompactor::message_tokens(&self.messages[0])
-        } else {
-            0
+        match self.messages.first() {
+            Some(message) if self.has_system_prompt && message.role == Role::System => {
+                ContextCompactor::message_tokens(message)
+            }
+            _ => 0,
         }
     }
 
+    /// Size of the installed prefix, which the next request carries instead of the
+    /// transcript region it replaced.
+    fn prefix_tokens(&self) -> usize {
+        ContextCompactor::estimate_tokens(self.prefix_messages())
+    }
+
     fn observe_context(&mut self) -> Result<(), crate::feedback::FeedbackError> {
-        let current = ContextCompactor::estimate_tokens(&self.messages).saturating_add(
-            self.pending
-                .iter()
-                .map(ContextCompactor::message_tokens)
-                .sum(),
-        );
+        // Report what a request would actually carry: the system prompt, the installed
+        // prefix, the retained tail and the queued messages.
+        let current = self
+            .system_prompt_tokens()
+            .saturating_add(self.prefix_tokens())
+            .saturating_add(ContextCompactor::estimate_tokens(
+                &self.messages[self.retained_start()..],
+            ))
+            .saturating_add(
+                self.pending
+                    .iter()
+                    .map(ContextCompactor::message_tokens)
+                    .sum(),
+            );
         let previous = std::mem::replace(&mut self.observed_tokens, current);
         if previous != current {
             self.runtime
@@ -319,7 +379,7 @@ impl AgentLoop {
         sink: &mut Option<&mut EventSink<'_>>,
         draft: &mut Draft,
         retries: &mut usize,
-    ) -> Result<Reply, ModelFailure> {
+    ) -> Result<(Reply, Option<String>), ModelFailure> {
         let runtime = &self.runtime;
         let model = runtime.model();
         let manages_retries = model.manages_network_retries();
@@ -384,7 +444,7 @@ impl AgentLoop {
             let error = match outcome {
                 Ok(completion) => {
                     *retries = retries.saturating_add(completion.retries);
-                    return Ok(completion.reply);
+                    return Ok((completion.reply, completion.model));
                 }
                 Err(error) => error,
             };
@@ -411,7 +471,7 @@ impl AgentLoop {
         }
     }
 
-    fn aborted(&self, progress: Progress) -> RunResult {
+    fn aborted(&mut self, progress: Progress) -> RunResult {
         let reason = if self.cancellation.is_timed_out() {
             "timed out"
         } else {
@@ -420,7 +480,15 @@ impl AgentLoop {
         self.result(RunStatus::Aborted, Some(reason.into()), progress)
     }
 
-    fn result(&self, status: RunStatus, error: Option<String>, progress: Progress) -> RunResult {
+    fn result(
+        &mut self,
+        status: RunStatus,
+        error: Option<String>,
+        progress: Progress,
+    ) -> RunResult {
+        // Every terminal path leaves the compaction lane clean: a reservation that this
+        // run will never claim must not keep its place in the queue.
+        self.discard_pending_compaction();
         if self.foreground {
             let outcome = match status {
                 RunStatus::Completed => crate::inbox::TakeOutcome::Completed,
@@ -451,6 +519,7 @@ impl AgentLoop {
             retries: progress.retries,
             usage: progress.usage,
             messages: self.messages.clone(),
+            compactions: progress.compactions,
         }
     }
 }

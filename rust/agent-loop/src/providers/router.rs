@@ -111,6 +111,9 @@ impl ProviderRouter {
     /// name (usually settings().default_route), not an upstream model name.
     pub fn apply_network(&self, config: &mut AgentConfig) -> Result<(), ProviderError> {
         config.network = self.settings.network_config()?;
+        // Compaction thresholds travel with the document that names the models, so a host
+        // never has to repeat them in AgentConfig.
+        config.compaction = self.settings.compaction.clone();
         Ok(())
     }
 
@@ -362,7 +365,9 @@ impl ProviderRouter {
                     if response.status.is_success() {
                         let reply = codecs::parse_response(provider.protocol, &response.body)
                             .map_err(|error| error.with_retries(retries))?;
-                        return Ok(ModelCompletion { reply, retries });
+                        return Ok(
+                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
+                        );
                     }
                     self.handle_status(
                         candidate,
@@ -409,7 +414,9 @@ impl ProviderRouter {
                                 }
                             }
                         }
-                        return Ok(ModelCompletion { reply, retries });
+                        return Ok(
+                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
+                        );
                     }
                     let mut decoder = StreamDecoder::new(provider.protocol);
                     let mut delivered_bytes = false;
@@ -456,7 +463,9 @@ impl ProviderRouter {
                             return Err(ModelFailure::delta_sink());
                         }
                         let reply = reply.map_err(|error| error.with_retries(retries))?;
-                        return Ok(ModelCompletion { reply, retries });
+                        return Ok(
+                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
+                        );
                     }
                 }
             }

@@ -74,13 +74,13 @@ impl ModelClient for BoundaryModel {
         } else {
             Message::assistant("fresh answer")
         };
-        Ok(ModelCompletion {
-            reply: Reply {
+        Ok(ModelCompletion::new(
+            Reply {
                 message,
                 usage: Default::default(),
             },
-            retries: 0,
-        })
+            0,
+        ))
     }
 }
 

@@ -1,4 +1,4 @@
-use lll_agent_loop::NetworkConfig;
+use lll_agent_loop::{CompactionConfig, NetworkConfig};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs::File;
@@ -18,6 +18,9 @@ pub(super) struct Settings {
     pub(super) stream_response: bool,
     pub(super) self_optimization: bool,
     pub(super) network: NetworkConfig,
+    /// Per-model compaction thresholds. Empty leaves automatic compaction off, which is
+    /// what a single-endpoint configuration has always done.
+    pub(super) compaction: CompactionConfig,
 }
 
 impl Default for Settings {
@@ -29,6 +32,7 @@ impl Default for Settings {
             stream_request: true,
             stream_response: true,
             self_optimization: false,
+            compaction: CompactionConfig::default(),
             network: NetworkConfig {
                 strict_security: true,
                 ..NetworkConfig::default()
@@ -78,6 +82,10 @@ impl Settings {
             return Err("model must be nonempty".into());
         }
         settings
+            .compaction
+            .validate()
+            .map_err(|_| "invalid compaction configuration".to_string())?;
+        settings
             .network
             .validate()
             .map_err(|error| error.to_string())?;
@@ -118,6 +126,23 @@ mod tests {
         assert!(settings.stream_response);
         let override_policy = Settings::parse(br#"{"network":{"strict_security":false}}"#).unwrap();
         assert!(!override_policy.network.strict_security);
+    }
+
+    #[test]
+    fn a_compaction_block_is_optional_and_validated() {
+        let settings = Settings::parse(br#"{"compaction":{"threshold_tokens":100}}"#).unwrap();
+        assert_eq!(settings.compaction.threshold_tokens, 100);
+        // A single-endpoint file with no block keeps compaction off.
+        let plain = Settings::parse(br#"{}"#).unwrap();
+        assert!(!plain.compaction.is_enabled());
+        // A zero retain count is rejected without echoing the document.
+        let error = Settings::parse(br#"{"compaction":{"retain":{"mode":"messages","count":0}}}"#)
+            .err()
+            .unwrap();
+        assert_eq!(error, "invalid compaction configuration");
+        assert!(
+            Settings::parse(br#"{"compaction":{"retain":{"mode":"pages","count":1}}}"#).is_err()
+        );
     }
 
     #[test]
