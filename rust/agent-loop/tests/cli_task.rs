@@ -228,13 +228,7 @@ fn a_running_daemon_owns_the_task_list_and_persists_it() {
 
     let updated = json(task(
         &sandbox,
-        &[
-            "status",
-            "--conversation",
-            "chat-main",
-            "ship",
-            "completed",
-        ],
+        &["status", "--conversation", "chat-main", "ship", "completed"],
     ));
     assert_eq!(updated["revision"], 2);
     assert_eq!(updated["counts"]["completed"], 1);
