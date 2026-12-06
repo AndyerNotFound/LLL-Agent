@@ -2,13 +2,12 @@
 #[path = "support/network_server.rs"]
 mod network_server;
 
+use lll_agent_loop::inbox::{TakeKind, TakeOutcome};
 use lll_agent_loop::model::{ModelClient, ModelContext};
 use lll_agent_loop::network::{NetworkClient, ProxyRoute};
-use lll_agent_loop::inbox::{TakeKind, TakeOutcome};
 use lll_agent_loop::providers::{ProviderRouter, ProvidersConfig};
 use lll_agent_loop::{
-    AgentConfig, AgentRuntime, CancellationToken, GenericAgent, Message, RunStatus,
-    ToolRegistry,
+    AgentConfig, AgentRuntime, CancellationToken, GenericAgent, Message, RunStatus, ToolRegistry,
 };
 use network_server::{closed_addr, MockServer, Reply};
 use serde_json::{json, Value};
