@@ -14,6 +14,7 @@ use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply,
 use crate::optimization;
 use crate::task_list::{TaskListNoteKind, TaskListNotice};
 use crate::tool::{CancellationToken, ToolContext};
+use crate::tool_detail::ToolDetail;
 use prompt::Prompt;
 use std::io;
 use std::thread;
@@ -187,7 +188,7 @@ impl AgentLoop {
             } else {
                 reply
             };
-            let (reply, model_name) = match reply {
+            let (reply, model_name, tool_detail) = match reply {
                 Ok(pair) => pair,
                 Err(error) => {
                     // Keep the ordinary transcript on failures as in an unprioritized turn.
@@ -244,7 +245,7 @@ impl AgentLoop {
                     runtime: runtime.clone(),
                     cancellation: self.cancellation.child(),
                 };
-                self.run_tool_batch(&context, &calls);
+                self.run_tool_batch(&context, &calls, tool_detail);
             }
             if runtime.is_managed_subagent(&self.session_id, &self.agent_id) {
                 runtime.subagent_supervisor().checkpoint(
@@ -480,7 +481,7 @@ impl AgentLoop {
         sink: &mut Option<&mut EventSink<'_>>,
         draft: &mut Draft,
         retries: &mut usize,
-    ) -> Result<(Reply, Option<String>), ModelFailure> {
+    ) -> Result<(Reply, Option<String>, ToolDetail), ModelFailure> {
         let runtime = &self.runtime;
         let model = runtime.model();
         let manages_retries = model.manages_network_retries();
@@ -545,7 +546,7 @@ impl AgentLoop {
             let error = match outcome {
                 Ok(completion) => {
                     *retries = retries.saturating_add(completion.retries);
-                    return Ok((completion.reply, completion.model));
+                    return Ok((completion.reply, completion.model, completion.tool_detail));
                 }
                 Err(error) => error,
             };

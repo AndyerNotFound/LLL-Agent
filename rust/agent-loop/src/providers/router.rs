@@ -314,6 +314,11 @@ impl ProviderRouter {
             let credential = self.credentials[candidate.provider][candidate.key]
                 .as_ref()
                 .ok_or_else(|| fatal("selected credential is unavailable"))?;
+            // Reduction happens per attempt, for the provider that is actually about
+            // to receive the body. Failover to a stricter provider therefore cannot
+            // inherit details already offered to a more permissive one.
+            let detail = provider.tool_detail();
+            let request_messages = crate::tool_detail::sanitize_messages(messages, detail);
             let request = codecs::build_request(
                 &RequestOptions {
                     protocol: provider.protocol,
@@ -328,7 +333,7 @@ impl ProviderRouter {
                     headers: &provider.headers,
                     stream: streaming,
                 },
-                messages,
+                &request_messages,
                 tools,
             )
             .map_err(|error| error.with_retries(attempts.saturating_sub(1)))?;
@@ -365,9 +370,9 @@ impl ProviderRouter {
                     if response.status.is_success() {
                         let reply = codecs::parse_response(provider.protocol, &response.body)
                             .map_err(|error| error.with_retries(retries))?;
-                        return Ok(
-                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
-                        );
+                        return Ok(ModelCompletion::new(reply, retries)
+                            .with_model(target.model.as_str())
+                            .with_tool_detail(detail));
                     }
                     self.handle_status(
                         candidate,
@@ -414,9 +419,9 @@ impl ProviderRouter {
                                 }
                             }
                         }
-                        return Ok(
-                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
-                        );
+                        return Ok(ModelCompletion::new(reply, retries)
+                            .with_model(target.model.as_str())
+                            .with_tool_detail(detail));
                     }
                     let mut decoder = StreamDecoder::new(provider.protocol);
                     let mut delivered_bytes = false;
@@ -463,9 +468,9 @@ impl ProviderRouter {
                             return Err(ModelFailure::delta_sink());
                         }
                         let reply = reply.map_err(|error| error.with_retries(retries))?;
-                        return Ok(
-                            ModelCompletion::new(reply, retries).with_model(target.model.as_str())
-                        );
+                        return Ok(ModelCompletion::new(reply, retries)
+                            .with_model(target.model.as_str())
+                            .with_tool_detail(detail));
                     }
                 }
             }

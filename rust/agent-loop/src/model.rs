@@ -1,3 +1,4 @@
+use crate::tool_detail::ToolDetail;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -223,6 +224,12 @@ pub struct ModelCompletion {
     /// speaks only one configured model may leave it `None`; the loop then falls back to
     /// the route name in [`crate::AgentConfig::model`].
     pub model: Option<String>,
+    /// Detail policy of the provider that served this reply.
+    ///
+    /// The loop applies it to the live tool take and records the tool results with its
+    /// usual complete transcript; the router separately reduces the next outgoing
+    /// request for whichever provider ends up serving it.
+    pub tool_detail: ToolDetail,
 }
 
 impl ModelCompletion {
@@ -231,11 +238,17 @@ impl ModelCompletion {
             reply,
             retries,
             model: None,
+            tool_detail: ToolDetail::Full,
         }
     }
 
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
+        self
+    }
+
+    pub fn with_tool_detail(mut self, tool_detail: ToolDetail) -> Self {
+        self.tool_detail = tool_detail;
         self
     }
 }

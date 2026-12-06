@@ -50,6 +50,13 @@ impl fmt::Debug for ProvidersConfig {
 pub struct ProviderConfig {
     pub id: String,
     pub protocol: Protocol,
+    /// Return complete tool arguments and successful tool output to the model and host.
+    /// Existing provider documents omit this field and keep the historical full-detail behavior.
+    #[serde(
+        default = "returns_tool_call_details",
+        skip_serializing_if = "returns_tool_call_details"
+    )]
+    pub return_tool_call_details: bool,
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
@@ -65,10 +72,26 @@ pub struct ProviderConfig {
     pub keys: Vec<KeyConfig>,
 }
 
+impl ProviderConfig {
+    /// The transport policy this provider applies to tool history.
+    ///
+    /// The router reduces the outgoing request for the provider that is about to
+    /// serve it, so failover between providers with different settings cannot leak
+    /// details to the stricter one.
+    pub fn tool_detail(&self) -> crate::tool_detail::ToolDetail {
+        if self.return_tool_call_details {
+            crate::tool_detail::ToolDetail::Full
+        } else {
+            crate::tool_detail::ToolDetail::ErrorsOnly
+        }
+    }
+}
+
 impl fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProviderConfig")
             .field("protocol", &self.protocol)
+            .field("return_tool_call_details", &self.return_tool_call_details)
             .field("keys", &self.keys.len())
             .finish_non_exhaustive()
     }
@@ -172,6 +195,9 @@ pub struct RouteTarget {
 }
 
 fn enabled() -> bool {
+    true
+}
+fn returns_tool_call_details() -> bool {
     true
 }
 fn weight() -> u32 {
@@ -419,7 +445,8 @@ impl ProvidersConfig {
                 .filter(|key| target.keys.is_empty() || target.keys.contains(&key.id))
                 .map(|key| json!({"id":key.id,"enabled":key.enabled,"weight":key.weight,"max_in_flight":key.max_in_flight}))
                 .collect();
-            json!({"provider":target.provider,"model":target.model,"priority":target.priority,"weight":target.weight,"keys":keys})
+            json!({"provider":target.provider,"model":target.model,"priority":target.priority,"weight":target.weight,
+                "return_tool_call_details":provider.is_none_or(|p| p.return_tool_call_details),"keys":keys})
         }).collect();
         Ok(
             json!({"route":name,"strategy":route.strategy,"max_attempts":route.max_attempts,
@@ -453,6 +480,32 @@ mod tests {
         assert_eq!(
             cfg.explain_route(None).unwrap()["candidates"][0]["keys"][0]["id"],
             "k"
+        );
+    }
+
+    #[test]
+    fn tool_call_details_are_opt_out_and_round_trip_without_changing_old_documents() {
+        use crate::providers::store::{encode_config, parse_config_bytes, ConfigFormat};
+        use crate::tool_detail::ToolDetail;
+
+        let mut cfg = settings();
+        assert!(cfg.providers[0].return_tool_call_details);
+        assert_eq!(cfg.providers[0].tool_detail(), ToolDetail::Full);
+        // Existing documents keep their exact bytes when the flag is at its default.
+        let encoded = encode_config(ConfigFormat::Json, &cfg).unwrap();
+        let text = String::from_utf8(encoded).unwrap();
+        assert!(!text.contains("return_tool_call_details"));
+
+        cfg.providers[0].return_tool_call_details = false;
+        assert_eq!(cfg.providers[0].tool_detail(), ToolDetail::ErrorsOnly);
+        let encoded = encode_config(ConfigFormat::Json, &cfg).unwrap();
+        let text = String::from_utf8(encoded.clone()).unwrap();
+        assert!(text.contains("\"return_tool_call_details\": false"));
+        let parsed = parse_config_bytes(ConfigFormat::Json, &encoded).unwrap();
+        assert!(!parsed.providers[0].return_tool_call_details);
+        assert_eq!(
+            parsed.explain_route(None).unwrap()["candidates"][0]["return_tool_call_details"],
+            false
         );
     }
 

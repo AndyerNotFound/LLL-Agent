@@ -41,6 +41,7 @@ pub mod task;
 pub mod task_key;
 pub mod task_list;
 pub mod tool;
+pub mod tool_detail;
 pub mod tool_loop;
 pub mod tools;
 pub mod workspace;
@@ -60,7 +61,9 @@ pub use feedback::{
     FeedbackSignal, FeedbackSpec, VirtualTick,
 };
 pub use harness::{Harness, HarnessReply};
-pub use inbox::{Inbox, InboxMessage, Take, TakeKind, TakeOutcome, TaskSnapshot, TaskStatusUpdate};
+pub use inbox::{
+    Inbox, InboxMessage, Take, TakeKind, TakeOutcome, TaskSnapshot, TaskStatusUpdate, ToolTake,
+};
 pub use model::{
     Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, ModelFailureKind, Reply,
     Role, ToolCall, Usage,
@@ -90,6 +93,7 @@ pub use tool::{
     ApprovalHandler, CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolRegistry,
     ToolResult, ToolSchema,
 };
+pub use tool_detail::ToolDetail;
 pub use workspace::{
     CommandAccess, CommandOutcome, CommandRequest, CommandRule, MaskStyle, NetworkAccess,
     NetworkIsolation, PathGuard, SandboxMode, Workspace, WorkspaceConfig, WorkspaceError,

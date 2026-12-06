@@ -92,3 +92,25 @@ module for each provider key runs with retries disabled so a POST is never
 replayed behind the router's back. Foreground text, rendered tool results and
 the run outcome are harvested as takes in the inbox; the CLI paints text as it
 arrives but does not feed takes back into the model.
+
+### Tool call detail return
+
+`return_tool_call_details` is a provider setting; it defaults to `true` and is
+omitted from a saved document while it keeps that default. Set it to `false` for
+an endpoint that must not receive local tool input or output:
+
+```json
+{"id": "untrusted-gateway", "protocol": "openai_chat", "return_tool_call_details": false,
+ "keys": [{"id": "main", "secret": {"source": "env", "name": "GATEWAY_KEY"}}]}
+```
+
+With details off, the request built for that provider answers each call with the
+failure text of a failed tool and a short acknowledgement for a successful one;
+the call's arguments are reduced to a bounded, still-valid JSON body. The local
+transcript is not modified: task criteria, compaction and a later request to a
+provider with details on still see the complete tool output. The policy is
+resolved for the provider that is about to receive each attempt, so a failover
+cannot reuse details prepared for a more permissive provider. The live tool take
+harvested by the host follows the same policy: its `arguments` carry the complete
+or partial request body, and its `text` carries a failure in full but only an
+acknowledgement for a success.

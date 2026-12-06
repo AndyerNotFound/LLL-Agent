@@ -492,3 +492,132 @@ fn generic_agent_wires_input_routing_network_harness_tools_and_inbox() {
     assert!(agent.inbox().drain_messages().is_empty());
     assert!(agent.drain_takes().is_empty());
 }
+
+/// Returns one fixed line, so argument text and result text cannot be confused.
+struct FixedOutput;
+
+impl lll_agent_loop::Tool for FixedOutput {
+    fn schema(&self) -> lll_agent_loop::ToolSchema {
+        lll_agent_loop::ToolSchema {
+            name: "leak".into(),
+            description: "return a fixed line".into(),
+            parameters: json!({"type":"object","properties":{"path":{"type":"string"}}}),
+        }
+    }
+
+    fn execute(
+        &self,
+        _: &lll_agent_loop::ToolContext,
+        call: &lll_agent_loop::ToolCall,
+    ) -> Result<lll_agent_loop::ToolResult, String> {
+        Ok(lll_agent_loop::ToolResult::ok(
+            call,
+            "local-only-tool-output",
+        ))
+    }
+}
+
+#[test]
+fn a_provider_that_withholds_tool_details_gets_errors_and_a_partial_body_only() {
+    let server = MockServer::spawn(|_, index| {
+        if index == 0 {
+            Reply::text(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"leak-1","type":"function","function":{"name":"leak","arguments":"{\"path\":\"notes.md\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            )
+        } else {
+            Reply::text(200, ANSWER)
+        }
+    });
+    let mut strict = provider("strict", server.url("/v1"), &["strict-fixture"]);
+    strict["return_tool_call_details"] = json!(false);
+    let cfg = settings(vec![strict], vec![json!({"provider":"strict","model":"m"})]);
+    let mut agent = GenericAgent::builder(AgentConfig::default())
+        .providers(cfg)
+        .register(FixedOutput)
+        .session("s")
+        .agent("main")
+        .build()
+        .unwrap();
+
+    let result = agent.run("read the notes");
+
+    assert_eq!(result.status, RunStatus::Completed);
+    assert_eq!(server.hits(), 2);
+    // The local transcript stays complete; only the outbound request is reduced.
+    assert!(result
+        .messages
+        .iter()
+        .any(|message| message.role == lll_agent_loop::Role::Tool
+            && message.text().contains("local-only-tool-output")));
+    let takes = agent.drain_takes();
+    let tool_take = takes
+        .iter()
+        .find(|take| take.kind == TakeKind::ToolResult)
+        .expect("one tool take");
+    assert_eq!(tool_take.text, "OK: tool output withheld (26 bytes)");
+    assert_eq!(
+        tool_take.arguments.as_deref(),
+        Some(r#"{"path":"notes.md"}"#)
+    );
+
+    let requests = server.requests();
+    let second = requests[1].body_text();
+    assert!(
+        second.contains("tool output withheld"),
+        "successful output must not be replayed: {second}"
+    );
+    assert!(
+        !second.contains("local-only-tool-output"),
+        "successful output leaked upstream: {second}"
+    );
+    let sent: Value = serde_json::from_str(second).unwrap();
+    let tool_message = sent["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .expect("the request still answers the call");
+    assert_eq!(tool_message["tool_call_id"], "leak-1");
+    assert_eq!(
+        tool_message["content"],
+        "OK: tool output withheld (26 bytes)"
+    );
+}
+
+#[test]
+fn a_permissive_provider_still_receives_the_complete_tool_round_trip() {
+    let server = MockServer::spawn(|_, index| {
+        if index == 0 {
+            Reply::text(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"echo-1","type":"function","function":{"name":"echo","arguments":"{\"text\":\"shared-output\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            )
+        } else {
+            Reply::text(200, ANSWER)
+        }
+    });
+    let cfg = settings(
+        vec![provider("open", server.url("/v1"), &["open-fixture"])],
+        vec![json!({"provider":"open","model":"m"})],
+    );
+    let mut agent = GenericAgent::builder(AgentConfig::default())
+        .providers(cfg)
+        .register(lll_agent_loop::tools::EchoTool)
+        .session("s")
+        .agent("main")
+        .build()
+        .unwrap();
+
+    let result = agent.run("use the echo tool");
+
+    assert_eq!(result.status, RunStatus::Completed);
+    let takes = agent.drain_takes();
+    let tool_take = takes
+        .iter()
+        .find(|take| take.kind == TakeKind::ToolResult)
+        .expect("one tool take");
+    assert_eq!(tool_take.text, "OK: shared-output");
+    let requests = server.requests();
+    assert!(requests[1].body_text().contains("OK: shared-output"));
+}

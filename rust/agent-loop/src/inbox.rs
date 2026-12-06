@@ -147,6 +147,9 @@ pub struct Take {
     pub tool: Option<String>,
     /// Set on [`TakeKind::ToolResult`].
     pub call_id: Option<String>,
+    /// Set on [`TakeKind::ToolResult`]: the call's request body. Complete, or a
+    /// bounded partial view when the serving provider withholds tool details.
+    pub arguments: Option<String>,
     /// Token accounting for the assistant turn; zero for other kinds.
     pub usage: Usage,
     /// Set on [`TakeKind::Terminal`].
@@ -160,6 +163,23 @@ const TAKE_LIMIT_PER_AGENT: usize = 256;
 /// Upper bound on queued low-priority task-list notes per inbox. Reminders replace
 /// each other, and completion notices coalesce, so this is only a safety net.
 const TASK_NOTE_LIMIT: usize = 8;
+
+/// One foreground tool result published to the host.
+///
+/// The text and request body follow the serving provider's
+/// `return_tool_call_details` policy: a provider that withholds details keeps a
+/// failure in full but replaces successful output with an acknowledgement, and
+/// sends a bounded partial body instead of the complete arguments.
+#[derive(Clone, Debug)]
+pub struct ToolTake {
+    /// Foreground turn number, starting at one.
+    pub turn: u64,
+    pub tool: String,
+    pub call_id: String,
+    pub text: String,
+    /// The call's request body, complete or partial as described above.
+    pub arguments: Option<String>,
+}
 
 /// Parent-owned mailbox with separate feedback and background task channels:
 ///
@@ -607,30 +627,24 @@ impl Inbox {
             text: text.into(),
             tool: None,
             call_id: None,
+            arguments: None,
             usage,
             outcome: None,
         });
     }
 
     /// Record one rendered tool result produced by the foreground agent.
-    pub fn publish_tool_result(
-        &self,
-        session_id: &str,
-        agent_id: &str,
-        turn: u64,
-        tool: &str,
-        call_id: &str,
-        text: impl Into<String>,
-    ) {
+    pub fn publish_tool_result(&self, session_id: &str, agent_id: &str, take: ToolTake) {
         self.push_take(Take {
             uid: String::new(),
             session_id: session_id.into(),
             agent_id: agent_id.into(),
-            turn,
+            turn: take.turn,
             kind: TakeKind::ToolResult,
-            text: text.into(),
-            tool: Some(tool.into()),
-            call_id: Some(call_id.into()),
+            text: take.text,
+            tool: Some(take.tool),
+            call_id: Some(take.call_id),
+            arguments: take.arguments,
             usage: Usage::default(),
             outcome: None,
         });
@@ -654,6 +668,7 @@ impl Inbox {
             text: text.into(),
             tool: None,
             call_id: None,
+            arguments: None,
             usage: Usage::default(),
             outcome: Some(outcome),
         });
@@ -928,7 +943,17 @@ mod tests {
                 completion_tokens: 2,
             },
         );
-        inbox.publish_tool_result("s", "main", 1, "echo", "call-1", "OK: hello");
+        inbox.publish_tool_result(
+            "s",
+            "main",
+            ToolTake {
+                turn: 1,
+                tool: "echo".into(),
+                call_id: "call-1".into(),
+                text: "OK: hello".into(),
+                arguments: Some("{}".into()),
+            },
+        );
         inbox.publish_run_end("s", "main", 1, TakeOutcome::Completed, "hello");
         inbox.publish_speech("s", "other", 1, "elsewhere", Usage::default());
 

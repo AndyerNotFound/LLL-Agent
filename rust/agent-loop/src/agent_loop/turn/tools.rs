@@ -3,21 +3,25 @@ use crate::harness::Harness;
 use crate::model::ToolCall;
 use crate::task_list::{ToolObservation, TASK_LIST_TOOL};
 use crate::tool::{ToolContext, ToolResult};
+use crate::tool_detail::{self, ToolDetail};
 use crate::tool_loop::ToolLoop;
 
 impl AgentLoop {
-    fn publish_tool_takes(&self, results: &[ToolResult]) {
+    fn publish_tool_takes(&self, calls: &[ToolCall], results: &[ToolResult], detail: ToolDetail) {
         if !self.foreground {
             return;
         }
-        for result in results {
+        for (call, result) in calls.iter().zip(results) {
             self.runtime.inbox().publish_tool_result(
                 &self.session_id,
                 &self.agent_id,
-                self.turn_id,
-                &result.name,
-                &result.call_id,
-                result.render(),
+                crate::inbox::ToolTake {
+                    turn: self.turn_id,
+                    tool: result.name.clone(),
+                    call_id: result.call_id.clone(),
+                    text: tool_detail::take_text(&result.render(), result.error, detail),
+                    arguments: Some(tool_detail::take_arguments(call, detail)),
+                },
             );
         }
     }
@@ -31,7 +35,12 @@ impl AgentLoop {
                 .has_running_tools(&self.session_id, &self.agent_id)
     }
 
-    pub(super) fn run_tool_batch(&mut self, context: &ToolContext, calls: &[ToolCall]) {
+    pub(super) fn run_tool_batch(
+        &mut self,
+        context: &ToolContext,
+        calls: &[ToolCall],
+        detail: ToolDetail,
+    ) {
         let review_requested = self
             .optimizer
             .as_ref()
@@ -51,11 +60,11 @@ impl AgentLoop {
                             ToolLoop::skipped(call, reason)
                         }
                     };
-                    self.publish_tool_takes(std::slice::from_ref(&result));
+                    self.publish_tool_takes(calls, std::slice::from_ref(&result), detail);
                     self.messages.extend(Harness::tool_messages(&[result]));
                 } else {
                     let results = optimizer.reject_mixed_review(calls);
-                    self.publish_tool_takes(&results);
+                    self.publish_tool_takes(calls, &results, detail);
                     self.messages.extend(Harness::tool_messages(&results));
                 }
             }
@@ -87,7 +96,7 @@ impl AgentLoop {
                 self.publish_auto_completion(&batch);
             }
         }
-        self.publish_tool_takes(&results);
+        self.publish_tool_takes(calls, &results, detail);
         self.messages.extend(Harness::tool_messages(&results));
         if self.optimizer.is_some() {
             let observable = self.world_is_observable();
