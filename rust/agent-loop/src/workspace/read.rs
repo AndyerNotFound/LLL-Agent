@@ -105,9 +105,8 @@ impl Workspace {
             ));
         }
         let bytes = fs::read(&real).map_err(|_| WorkspaceError::io("reading the file"))?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            WorkspaceError::invalid(format!("{} is not UTF-8 text", options.path))
-        })?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| WorkspaceError::invalid(format!("{} is not UTF-8 text", options.path)))?;
         let lines: Vec<&str> = text.lines().collect();
         let total = lines.len();
         let path = self.display(&real);
@@ -271,7 +270,8 @@ mod tests {
         (root, workspace)
     }
 
-    const BODY: &str = "fn main() {\n    let answer = 42;\n    println!(\"{answer}\");\n}\n\nfn helper() {}\n";
+    const BODY: &str =
+        "fn main() {\n    let answer = 42;\n    println!(\"{answer}\");\n}\n\nfn helper() {}\n";
 
     #[test]
     fn a_plain_read_returns_the_whole_file_with_line_numbers() {

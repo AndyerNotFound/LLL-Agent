@@ -151,7 +151,9 @@ impl WorkspaceConfig {
         for rule in self.allow.iter().chain(self.deny.iter()) {
             match rule {
                 CommandRule::Program { name, .. } if name.trim().is_empty() => {
-                    return Err(WorkspaceError::invalid("a command rule needs a program name"))
+                    return Err(WorkspaceError::invalid(
+                        "a command rule needs a program name",
+                    ))
                 }
                 CommandRule::Contains { text, .. } if text.is_empty() => {
                     return Err(WorkspaceError::invalid("a command rule needs a substring"))
@@ -271,7 +273,10 @@ impl Workspace {
         if root.is_empty() || root == "/" {
             return text.to_owned();
         }
-        text.replace(root.as_ref(), self.config.mask.prefix().trim_end_matches('/'))
+        text.replace(
+            root.as_ref(),
+            self.config.mask.prefix().trim_end_matches('/'),
+        )
     }
 
     pub fn max_read_bytes(&self) -> u64 {
@@ -323,10 +328,7 @@ mod tests {
         assert!(workspace.strict());
         assert!(workspace.masks());
         assert!(workspace.network_denied());
-        assert_eq!(
-            workspace.display(&root.join("src/lib.rs")),
-            "/src/lib.rs"
-        );
+        assert_eq!(workspace.display(&root.join("src/lib.rs")), "/src/lib.rs");
         let _ = fs::remove_dir_all(root);
     }
 

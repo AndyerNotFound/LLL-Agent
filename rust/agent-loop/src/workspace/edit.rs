@@ -96,7 +96,10 @@ pub struct EditOutcome {
 /// A `field` or `regex` edit that matches nothing is an error rather than a silent
 /// no-op: a model that guessed the wrong snippet should learn that before it writes
 /// a file that never changed.
-pub fn apply_edits(text: &str, edits: &[Edit]) -> Result<(String, Vec<EditOutcome>), WorkspaceError> {
+pub fn apply_edits(
+    text: &str,
+    edits: &[Edit],
+) -> Result<(String, Vec<EditOutcome>), WorkspaceError> {
     if edits.is_empty() {
         return Err(WorkspaceError::invalid("no edits were supplied"));
     }
@@ -336,11 +339,8 @@ mod tests {
 
     #[test]
     fn edits_apply_in_order_and_an_impossible_range_is_rejected() {
-        let (text, _) = apply_edits(
-            FILE,
-            &[field("beta", None, "B"), regex("(?m)^B$", "beta!")],
-        )
-        .unwrap();
+        let (text, _) =
+            apply_edits(FILE, &[field("beta", None, "B"), regex("(?m)^B$", "beta!")]).unwrap();
         assert_eq!(text, "alpha\nbeta!\ngamma\ndelta\n");
         assert!(apply_edits(FILE, &[line(9, None, "x")]).is_err());
         assert!(apply_edits(FILE, &[line(3, Some(2), "x")]).is_err());

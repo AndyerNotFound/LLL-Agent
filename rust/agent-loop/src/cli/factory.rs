@@ -79,15 +79,21 @@ fn open_workspace(
         Some(Some(path)) => path.clone(),
         None => match base.root.clone() {
             Some(root) => root,
-            None => std::env::current_dir()
-                .map_err(|_| "could not resolve the working directory")?,
+            None => {
+                std::env::current_dir().map_err(|_| "could not resolve the working directory")?
+            }
         },
     };
     let mut deny = base.deny.clone();
-    deny.extend(source.deny_commands.iter().map(|text| CommandRule::Contains {
-        text: text.clone(),
-        reason: Some("blocked by --deny-command".into()),
-    }));
+    deny.extend(
+        source
+            .deny_commands
+            .iter()
+            .map(|text| CommandRule::Contains {
+                text: text.clone(),
+                reason: Some("blocked by --deny-command".into()),
+            }),
+    );
     let mut allow_network = base.allow_network_programs.clone();
     allow_network.extend(source.allow_network.iter().cloned());
     let config = WorkspaceConfig {
@@ -125,7 +131,11 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         let (providers, _document) = store::load_config(path)
             .map_err(|_| "could not load a valid provider configuration")?;
         let max_prompt_bytes = providers.network.limits.max_request_bytes;
-        let workspace = open_workspace(source, providers.network.strict_security, WorkspaceConfig::default())?;
+        let workspace = open_workspace(
+            source,
+            providers.network.strict_security,
+            WorkspaceConfig::default(),
+        )?;
         let config = AgentConfig {
             subagent_model_selection: true,
             subagent_tool_approval: true,

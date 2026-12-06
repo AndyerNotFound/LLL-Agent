@@ -15,9 +15,7 @@
 
 use crate::model::ToolCall;
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
-use crate::workspace::{
-    CommandRequest, Edit, MapOptions, ReadOptions, Workspace, WriteOptions,
-};
+use crate::workspace::{CommandRequest, Edit, MapOptions, ReadOptions, Workspace, WriteOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -709,7 +707,10 @@ mod tests {
         let error = tool
             .execute(
                 &context(),
-                &call("run_command", json!({"program": "curl", "args": ["https://x"]})),
+                &call(
+                    "run_command",
+                    json!({"program": "curl", "args": ["https://x"]}),
+                ),
             )
             .unwrap_err();
         assert!(error.contains("network access is denied"), "{error}");
@@ -721,10 +722,7 @@ mod tests {
         let (root, workspace) = workspace("map", true);
         let tool = WorkspaceMapTool::new(workspace);
         let result = tool
-            .execute(
-                &context(),
-                &call("workspace_map", json!({"symbols": true})),
-            )
+            .execute(&context(), &call("workspace_map", json!({"symbols": true})))
             .expect("map");
         assert!(result.content.contains("/src/"));
         assert!(result.content.contains("/src/main.rs"));

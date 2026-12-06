@@ -40,6 +40,9 @@ pub use subagent::DispatchSubAgentTool as SubAgentTool;
 ///
 /// [`crate::agent::GenericAgentBuilder::build`] calls this when a workspace is
 /// configured, so a host only needs it when it assembles a registry by hand.
-pub fn register_workspace(workspace: std::sync::Arc<crate::workspace::Workspace>, tools: &crate::tool::ToolRegistry) {
+pub fn register_workspace(
+    workspace: std::sync::Arc<crate::workspace::Workspace>,
+    tools: &crate::tool::ToolRegistry,
+) {
     workspace::register(workspace, tools);
 }

@@ -180,10 +180,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), WorkspaceError> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file");
-    let temporary = parent.join(format!(
-        ".{name}.lll-{:016x}.tmp",
-        fastrand::u64(..)
-    ));
+    let temporary = parent.join(format!(".{name}.lll-{:016x}.tmp", fastrand::u64(..)));
     let result = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temporary)?;
         file.write_all(bytes)?;
@@ -285,7 +282,9 @@ mod tests {
     #[test]
     fn an_edit_rewrites_one_line_and_reports_the_delta() {
         let (root, workspace) = workspace("edit");
-        let outcome = workspace.edit("/src/main.rs", &[edit(2, "BETA")]).expect("edit");
+        let outcome = workspace
+            .edit("/src/main.rs", &[edit(2, "BETA")])
+            .expect("edit");
         assert_eq!(outcome.added, 1);
         assert_eq!(outcome.removed, 1);
         assert_eq!(outcome.edits.len(), 1);

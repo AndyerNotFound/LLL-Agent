@@ -303,7 +303,9 @@ mod tests {
         let (root, workspace) = workspace("ignored");
         let entries = workspace.map(&MapOptions::default()).expect("map");
         assert!(!entries.iter().any(|entry| entry.path.contains("target")));
-        assert!(!entries.iter().any(|entry| entry.path.contains(".gitignore")));
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.path.contains(".gitignore")));
         let _ = fs::remove_dir_all(root);
     }
 

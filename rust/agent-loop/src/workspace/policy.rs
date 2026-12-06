@@ -97,8 +97,9 @@ impl CommandRule {
                             .is_some_and(|base| base == name))
             }
             Self::Contains { text, .. } => !text.is_empty() && line.contains(text.as_str()),
-            Self::Regex { pattern, .. } => regex::Regex::new(pattern)
-                .is_ok_and(|regex| regex.is_match(line)),
+            Self::Regex { pattern, .. } => {
+                regex::Regex::new(pattern).is_ok_and(|regex| regex.is_match(line))
+            }
         }
     }
 }
@@ -161,11 +162,19 @@ const NETWORK_PROGRAMS: &[&str] = &[
 const NETWORK_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("pip", &["install", "download", "wheel"]),
     ("pip3", &["install", "download", "wheel"]),
-    ("npm", &["install", "i", "ci", "add", "update", "publish", "audit"]),
+    (
+        "npm",
+        &["install", "i", "ci", "add", "update", "publish", "audit"],
+    ),
     ("pnpm", &["install", "i", "add", "update", "publish"]),
     ("yarn", &["install", "add", "upgrade", "publish"]),
     ("bun", &["install", "add", "update"]),
-    ("cargo", &["fetch", "install", "update", "add", "publish", "login", "search"]),
+    (
+        "cargo",
+        &[
+            "fetch", "install", "update", "add", "publish", "login", "search",
+        ],
+    ),
     ("go", &["get", "install", "mod", "list"]),
     ("gem", &["install", "update", "fetch", "push"]),
     ("composer", &["install", "update", "require"]),
@@ -175,8 +184,22 @@ const NETWORK_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("apk", &["add", "update", "upgrade"]),
     ("docker", &["pull", "push", "login", "build", "run"]),
     ("podman", &["pull", "push", "login", "build", "run"]),
-    ("git", &["clone", "fetch", "pull", "push", "submodule", "ls-remote", "remote"]),
-    ("gh", &["clone", "api", "pr", "issue", "repo", "release", "auth"]),
+    (
+        "git",
+        &[
+            "clone",
+            "fetch",
+            "pull",
+            "push",
+            "submodule",
+            "ls-remote",
+            "remote",
+        ],
+    ),
+    (
+        "gh",
+        &["clone", "api", "pr", "issue", "repo", "release", "auth"],
+    ),
     ("nix", &["build", "install", "develop", "flake", "search"]),
 ];
 
@@ -269,7 +292,11 @@ pub fn command_line(program: &str, args: &[String]) -> String {
     for arg in args {
         line.push(' ');
         // Quote only when needed so a rule can match the visible text.
-        if arg.is_empty() || arg.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+        if arg.is_empty()
+            || arg
+                .chars()
+                .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+        {
             line.push('"');
             line.push_str(&arg.replace('"', "\\\""));
             line.push('"');

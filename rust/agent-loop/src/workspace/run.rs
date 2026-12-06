@@ -210,7 +210,11 @@ impl Workspace {
     }
 
     /// Steps 2 and 3: the command rules and the offline posture.
-    fn authorize_command(&self, request: &CommandRequest, line: &str) -> Result<(), WorkspaceError> {
+    fn authorize_command(
+        &self,
+        request: &CommandRequest,
+        line: &str,
+    ) -> Result<(), WorkspaceError> {
         let config = self.config();
         let program = program_name(&request.program);
         if let Some(rule) = first_match(&config.deny, &request.program, line) {
@@ -533,7 +537,9 @@ mod tests {
             .expect("run");
         assert!(outcome.success, "{outcome:?}");
         assert_eq!(outcome.stdout, "hello workspace\n");
-        assert!(!outcome.command.contains(&root.to_string_lossy().to_string()));
+        assert!(!outcome
+            .command
+            .contains(&root.to_string_lossy().to_string()));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -592,7 +598,9 @@ mod tests {
         assert_eq!(error.kind(), WorkspaceErrorKind::Denied);
         assert!(error.to_string().contains("network access is denied"));
         // A local program is unaffected.
-        let outcome = workspace.run(&request("echo", &["fine"]), None).expect("run");
+        let outcome = workspace
+            .run(&request("echo", &["fine"]), None)
+            .expect("run");
         assert!(outcome.success);
         let _ = fs::remove_dir_all(root);
     }
@@ -671,10 +679,7 @@ mod tests {
             },
         );
         let outcome = workspace
-            .run(
-                &request("sh", &["-c", "printf 'x%.0s' $(seq 1 100)"]),
-                None,
-            )
+            .run(&request("sh", &["-c", "printf 'x%.0s' $(seq 1 100)"]), None)
             .expect("run");
         assert!(outcome.truncated);
         assert_eq!(outcome.stdout.len(), 16);
