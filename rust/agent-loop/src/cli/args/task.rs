@@ -64,10 +64,7 @@ pub(super) fn parse_task(mut args: Arguments) -> Result<Command, &'static str> {
                 status = Some(parse_status(&text_value(&mut args)?)?);
             }
             Some(value) if value.starts_with('-') => return Err("unrecognized option"),
-            _ => positionals.push(
-                arg.into_string()
-                    .map_err(|_| "argument must be UTF-8")?,
-            ),
+            _ => positionals.push(arg.into_string().map_err(|_| "argument must be UTF-8")?),
         }
     }
 

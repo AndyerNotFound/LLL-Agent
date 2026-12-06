@@ -367,7 +367,14 @@ fn root_runs_accept_state_dir_and_conversation() {
 
     for duplicate in [
         vec!["--config", "a", "--state-dir", "x", "--state-dir", "y"],
-        vec!["--config", "a", "--conversation", "x", "--conversation", "y"],
+        vec![
+            "--config",
+            "a",
+            "--conversation",
+            "x",
+            "--conversation",
+            "y",
+        ],
     ] {
         assert!(command(&duplicate).is_err());
     }
@@ -376,8 +383,8 @@ fn root_runs_accept_state_dir_and_conversation() {
 
 #[test]
 fn task_commands_parse_the_four_states_and_reminder_switch() {
-    let Command::Task(args) = command(&["task", "list", "--conversation", "chat-1", "--json"])
-        .unwrap()
+    let Command::Task(args) =
+        command(&["task", "list", "--conversation", "chat-1", "--json"]).unwrap()
     else {
         panic!("task list expected");
     };
@@ -410,8 +417,7 @@ fn task_commands_parse_the_four_states_and_reminder_switch() {
     assert_eq!(content, "write the report");
     assert_eq!(status, TaskStatus::InProgress);
 
-    let Command::Task(args) = command(&["task", "status", "report", "completed"]).unwrap()
-    else {
+    let Command::Task(args) = command(&["task", "status", "report", "completed"]).unwrap() else {
         panic!("task status expected");
     };
     assert!(matches!(
@@ -443,9 +449,14 @@ fn task_commands_parse_the_four_states_and_reminder_switch() {
 
 #[test]
 fn conversation_reroll_is_a_standalone_command() {
-    let Command::Conversation(args) =
-        command(&["conversation", "reroll", "--conversation", "chat-1", "--json"]).unwrap()
-    else {
+    let Command::Conversation(args) = command(&[
+        "conversation",
+        "reroll",
+        "--conversation",
+        "chat-1",
+        "--json",
+    ])
+    .unwrap() else {
         panic!("conversation reroll expected");
     };
     assert_eq!(args.conversation.as_deref(), Some("chat-1"));

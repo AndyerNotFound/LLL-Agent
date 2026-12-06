@@ -220,11 +220,7 @@ impl AgentRuntime {
             .conversation_slots
             .lock()
             .ok()
-            .and_then(|slots| {
-                slots
-                    .get(&(session_id.into(), agent_id.into()))
-                    .cloned()
-            })
+            .and_then(|slots| slots.get(&(session_id.into(), agent_id.into())).cloned())
             .unwrap_or_else(|| agent_id.to_owned())
     }
 

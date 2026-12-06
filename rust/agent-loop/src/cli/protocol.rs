@@ -169,10 +169,7 @@ pub(super) fn validate_task(
     conversation: Option<&str>,
 ) -> Result<(), &'static str> {
     if let Some(value) = conversation {
-        if value.trim().is_empty()
-            || value.len() > 256
-            || value.chars().any(char::is_control)
-        {
+        if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
             return Err("conversation must be nonempty and at most 256 bytes");
         }
     }

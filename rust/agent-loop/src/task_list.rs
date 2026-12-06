@@ -28,10 +28,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 #[cfg(all(test, unix))]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
 pub const TASK_LIST_TOOL: &str = "update_task_list";
 pub const DEFAULT_REMIND_EVERY_ROUNDS: u32 = 3;
@@ -194,10 +194,7 @@ impl Criterion {
     }
 
     pub fn conditions(&self) -> &[ToolCondition] {
-        self.all
-            .as_deref()
-            .or(self.any.as_deref())
-            .unwrap_or(&[])
+        self.all.as_deref().or(self.any.as_deref()).unwrap_or(&[])
     }
 
     pub fn condition_count(&self) -> usize {
@@ -294,9 +291,7 @@ impl CompletionSpec {
             (CompletionMode::Manual, Some(_)) => {
                 Err("manual completion must not carry a criterion".into())
             }
-            (CompletionMode::Auto, None) => {
-                Err("automatic completion requires a criterion".into())
-            }
+            (CompletionMode::Auto, None) => Err("automatic completion requires a criterion".into()),
             (CompletionMode::Auto, Some(criterion)) => criterion.validate(),
         }
     }
@@ -536,10 +531,7 @@ impl TaskRequest {
                 }
             }
             TaskAction::Add => {
-                let content = self
-                    .content
-                    .as_deref()
-                    .ok_or("task add requires content")?;
+                let content = self.content.as_deref().ok_or("task add requires content")?;
                 if !valid_content(content) {
                     return Err(format!(
                         "task content must be nonempty and at most {MAX_TASK_CONTENT_BYTES} bytes"
@@ -573,10 +565,7 @@ impl TaskRequest {
                 if !valid_task_id(id) {
                     return Err("task remove requires a valid id".into());
                 }
-                if self.content.is_some()
-                    || self.status.is_some()
-                    || self.every_rounds.is_some()
-                {
+                if self.content.is_some() || self.status.is_some() || self.every_rounds.is_some() {
                     return Err("task remove only accepts an id".into());
                 }
             }
@@ -863,9 +852,7 @@ impl TaskListState {
                 let Some(criterion) = task.completion.criterion.as_ref() else {
                     continue;
                 };
-                if task.completion.mode != CompletionMode::Auto
-                    || sequence < task.armed_after
-                {
+                if task.completion.mode != CompletionMode::Auto || sequence < task.armed_after {
                     continue;
                 }
                 let mut matched_any = false;
@@ -912,10 +899,7 @@ impl TaskListState {
             } else {
                 ""
             };
-            content.push_str(&format!(
-                "- [{}] {}{}\n",
-                task.id, task.content, auto
-            ));
+            content.push_str(&format!("- [{}] {}{}\n", task.id, task.content, auto));
         }
         Some(TaskReminder {
             generation: self.generation,
@@ -1230,14 +1214,9 @@ impl TaskListStore {
             .inner
             .lock()
             .map_err(|_| "task list state is unavailable".to_string())?;
-        inner
-            .ensure_slot(slot)
-            .map_err(|error| error.to_string())?;
+        inner.ensure_slot(slot).map_err(|error| error.to_string())?;
         let mut next_index = inner.index.clone();
-        let entry = next_index
-            .slots
-            .entry(slot.into())
-            .or_default();
+        let entry = next_index.slots.entry(slot.into()).or_default();
         entry.generation = entry.generation.saturating_add(1);
         entry.updated_at = now_millis();
         let generation = entry.generation;
@@ -1281,8 +1260,7 @@ impl TaskListStore {
             .and_then(|runtime| runtime.list.clone())
             .ok_or(TaskListError::State)?;
         if !current.tasks.iter().any(|task| {
-            task.status == TaskStatus::InProgress
-                && task.completion.mode == CompletionMode::Auto
+            task.status == TaskStatus::InProgress && task.completion.mode == CompletionMode::Auto
         }) {
             return Ok(None);
         }
@@ -1302,9 +1280,7 @@ impl TaskListStore {
         }
         next_index.last_active = Some(slot.into());
         if let Some(disk) = &self.disk {
-            let _guard = disk
-                .lock()
-                .map_err(|_| TaskListError::State)?;
+            let _guard = disk.lock().map_err(|_| TaskListError::State)?;
             disk.write_slot(&next).map_err(|_| TaskListError::State)?;
             disk.write_index(&next_index)
                 .map_err(|_| TaskListError::State)?;
@@ -1335,10 +1311,7 @@ impl TaskListStore {
         next: TaskListState,
     ) -> Result<TaskListView, TaskListError> {
         let mut next_index = inner.index.clone();
-        let entry = next_index
-            .slots
-            .entry(slot.into())
-            .or_default();
+        let entry = next_index.slots.entry(slot.into()).or_default();
         entry.generation = next.generation;
         entry.updated_at = now_millis();
         next_index.last_active = Some(slot.into());
@@ -1378,9 +1351,7 @@ impl StoreInner {
                     "task list conversation limit reached".into(),
                 ));
             }
-            self.index
-                .slots
-                .insert(slot.into(), IndexSlot::default());
+            self.index.slots.insert(slot.into(), IndexSlot::default());
         }
         let generation = self
             .index
@@ -1394,21 +1365,14 @@ impl StoreInner {
         Ok(())
     }
 
-    fn load_slot(
-        &mut self,
-        slot: &str,
-        disk: Option<&DiskStore>,
-    ) -> Result<(), TaskListError> {
+    fn load_slot(&mut self, slot: &str, disk: Option<&DiskStore>) -> Result<(), TaskListError> {
         self.ensure_slot(slot)?;
         let generation = self
             .index
             .slots
             .get(slot)
             .map_or(0, |entry| entry.generation);
-        let runtime = self
-            .slots
-            .get_mut(slot)
-            .ok_or(TaskListError::State)?;
+        let runtime = self.slots.get_mut(slot).ok_or(TaskListError::State)?;
         if runtime.generation != generation {
             runtime.generation = generation;
             runtime.list = None;
@@ -1534,7 +1498,10 @@ impl DiskStore {
         let dir = self.ensure_dir()?;
         let bytes = serde_json::to_vec_pretty(state)
             .map_err(|_| "could not encode the task list".to_string())?;
-        write_atomic(&dir.join(list_file_name(&state.slot, state.generation)), &bytes)
+        write_atomic(
+            &dir.join(list_file_name(&state.slot, state.generation)),
+            &bytes,
+        )
     }
 
     fn lock(&self) -> Result<FileGuard, String> {
@@ -1562,9 +1529,7 @@ impl DiskStore {
                         || metadata.mode() & 0o7777 != 0o600
                         || !metadata.is_file()
                     {
-                        return Err(
-                            "task list lock must be an owned mode-0600 regular file".into(),
-                        );
+                        return Err("task list lock must be an owned mode-0600 regular file".into());
                     }
                 }
                 *guard = Some(Arc::new(file));
@@ -1884,12 +1849,7 @@ mod tests {
                 vec![auto(
                     "build",
                     "build it",
-                    Criterion::all(vec![condition(
-                        "shell",
-                        ConditionStatus::Ok,
-                        "ok",
-                        1,
-                    )]),
+                    Criterion::all(vec![condition("shell", ConditionStatus::Ok, "ok", 1)]),
                 )],
                 None,
             )
@@ -2080,10 +2040,7 @@ mod tests {
         #[cfg(unix)]
         {
             assert_eq!(fs::metadata(&old).unwrap().mode() & 0o777, 0o600);
-            assert_eq!(
-                fs::metadata(&directory).unwrap().mode() & 0o777,
-                0o700
-            );
+            assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o700);
         }
     }
 
@@ -2142,9 +2099,7 @@ mod tests {
             .set_status("conversation", "task-1", TaskStatus::InProgress)
             .unwrap();
         assert_eq!(view.counts.in_progress, 1);
-        let view = store
-            .remove("conversation", "task-1")
-            .unwrap();
+        let view = store.remove("conversation", "task-1").unwrap();
         assert!(view.tasks.is_empty());
         assert!(store.remove("conversation", "missing").is_err());
     }

@@ -80,8 +80,8 @@ pub use providers::{
 pub use task::{TaskKind, TaskMode, TaskRecord, TaskState, TaskStore};
 pub use task_key::{idempotency_key, idempotency_key_for_call};
 pub use task_list::{
-    default_state_dir, Criterion, CompletionMode, CompletionSpec, ConditionStatus, TaskAction,
-    TaskCounts, TaskDraft, TaskListClock, TaskListError, TaskListNotice, TaskListNoteKind,
+    default_state_dir, CompletionMode, CompletionSpec, ConditionStatus, Criterion, TaskAction,
+    TaskCounts, TaskDraft, TaskListClock, TaskListError, TaskListNoteKind, TaskListNotice,
     TaskListStore, TaskListView, TaskReminder, TaskRequest, TaskStatus, TaskView, ToolCondition,
     ToolObservation,
 };

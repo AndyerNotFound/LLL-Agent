@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -347,9 +348,7 @@ fn execute(shared: &Shared, request: Request) -> Response {
                         .status
                         .unwrap_or(lll_agent_loop::task_list::TaskStatus::Waiting),
                 ),
-                TaskAction::Remove => {
-                    store.remove(slot, request.id.as_deref().unwrap_or_default())
-                }
+                TaskAction::Remove => store.remove(slot, request.id.as_deref().unwrap_or_default()),
                 TaskAction::SetReminder => {
                     store.set_reminder(slot, request.every_rounds.unwrap_or(0))
                 }
@@ -635,6 +634,7 @@ mod tests {
             clients: Mutex::new(HashMap::new()),
             dispatches: AtomicUsize::new(0),
             max_prompt_bytes: MAX_TASK_BYTES,
+            root_conversation: "cli/test".into(),
         });
         (agent, shared, executed)
     }

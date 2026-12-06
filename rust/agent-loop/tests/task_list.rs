@@ -7,7 +7,7 @@ use lll_agent_loop::model::{
     FunctionCall, Message, ModelClient, ModelCompletion, ModelContext, ModelFailure, Reply,
     ToolCall, Usage,
 };
-use lll_agent_loop::task_list::{TaskStatus, TaskListStore};
+use lll_agent_loop::task_list::{TaskListStore, TaskStatus};
 use lll_agent_loop::tools::{EchoTool, UpdateTaskListTool};
 use lll_agent_loop::{AgentConfig, GenericAgent, RunStatus};
 use serde_json::{json, Value};
@@ -163,9 +163,7 @@ fn automatic_completion_notice_arrives_after_the_tool_result() {
     let notice_position = final_prompt
         .iter()
         .position(|message| {
-            message
-                .text()
-                .contains("auto-completed by criterion")
+            message.text().contains("auto-completed by criterion")
                 && message.text().contains("[work]")
         })
         .expect("automatic completion notice must be in the final prompt");
@@ -256,7 +254,9 @@ fn a_revision_conflict_does_not_overwrite_a_user_status() {
     let slot = agent.agent().task_slot().to_string();
     let store = agent.runtime().task_lists().clone();
     let before = store.view(&slot).unwrap();
-    store.set_status(&slot, "one", TaskStatus::Cancelled).unwrap();
+    store
+        .set_status(&slot, "one", TaskStatus::Cancelled)
+        .unwrap();
 
     // A stale full replacement must fail with the current view, not resurrect the task.
     let stale = store
@@ -276,7 +276,10 @@ fn a_revision_conflict_does_not_overwrite_a_user_status() {
         stale,
         lll_agent_loop::task_list::TaskListError::Conflict(_)
     ));
-    assert_eq!(store.view(&slot).unwrap().tasks[0].status, TaskStatus::Cancelled);
+    assert_eq!(
+        store.view(&slot).unwrap().tasks[0].status,
+        TaskStatus::Cancelled
+    );
 }
 
 #[test]

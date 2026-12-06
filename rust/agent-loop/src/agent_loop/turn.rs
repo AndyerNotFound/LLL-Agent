@@ -12,7 +12,7 @@ use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
 use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
 use crate::optimization;
-use crate::task_list::{TaskListNotice, TaskListNoteKind};
+use crate::task_list::{TaskListNoteKind, TaskListNotice};
 use crate::tool::{CancellationToken, ToolContext};
 use prompt::Prompt;
 use std::io;
@@ -423,11 +423,8 @@ impl AgentLoop {
     /// ordinary pending messages: the prompt places them after tool results and drops
     /// them first when the context budget is tight.
     fn collect_task_notes(&mut self) {
-        let notices = Harness::collect_task_notes(
-            self.runtime.inbox(),
-            &self.session_id,
-            &self.agent_id,
-        );
+        let notices =
+            Harness::collect_task_notes(self.runtime.inbox(), &self.session_id, &self.agent_id);
         if notices.is_empty() {
             return;
         }

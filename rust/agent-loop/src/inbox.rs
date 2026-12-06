@@ -7,7 +7,7 @@ pub(crate) use self::feedback::{
 use crate::feedback::{FeedbackEvent, FeedbackId};
 use crate::model::Usage;
 use crate::task::{TaskKind, TaskMode, TaskRecord, TaskState};
-use crate::task_list::{TaskListNotice, TaskListNoteKind};
+use crate::task_list::{TaskListNoteKind, TaskListNotice};
 use crate::tool::CancellationToken;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -979,30 +979,12 @@ mod tests {
     #[test]
     fn task_notes_are_scoped_replaced_and_coalesced() {
         let inbox = Inbox::new();
-        inbox.publish_task_note(task_note(
-            TaskListNoteKind::Reminder,
-            0,
-            "first reminder",
-        ));
-        inbox.publish_task_note(task_note(
-            TaskListNoteKind::Reminder,
-            0,
-            "newest reminder",
-        ));
-        inbox.publish_task_note(task_note(
-            TaskListNoteKind::AutoCompleted,
-            0,
-            "completed a",
-        ));
-        inbox.publish_task_note(task_note(
-            TaskListNoteKind::AutoCompleted,
-            0,
-            "completed b",
-        ));
+        inbox.publish_task_note(task_note(TaskListNoteKind::Reminder, 0, "first reminder"));
+        inbox.publish_task_note(task_note(TaskListNoteKind::Reminder, 0, "newest reminder"));
+        inbox.publish_task_note(task_note(TaskListNoteKind::AutoCompleted, 0, "completed a"));
+        inbox.publish_task_note(task_note(TaskListNoteKind::AutoCompleted, 0, "completed b"));
         assert_eq!(inbox.pending_task_note_count(), 2);
-        assert!(inbox
-            .drain_task_notes_for("s", "someone-else")
-            .is_empty());
+        assert!(inbox.drain_task_notes_for("s", "someone-else").is_empty());
         let notes = inbox.drain_task_notes_for("s", "parent");
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[0].kind, TaskListNoteKind::Reminder);
@@ -1015,11 +997,7 @@ mod tests {
     #[test]
     fn task_notes_never_count_as_ordinary_task_mail() {
         let inbox = Inbox::new();
-        inbox.publish_task_note(task_note(
-            TaskListNoteKind::Reminder,
-            0,
-            "reminder",
-        ));
+        inbox.publish_task_note(task_note(TaskListNoteKind::Reminder, 0, "reminder"));
         assert_eq!(inbox.pending_message_count(), 0);
         assert!(inbox.drain_messages_for("s", "parent").is_empty());
         assert_eq!(inbox.pending_task_notes_for("s", "parent").len(), 1);

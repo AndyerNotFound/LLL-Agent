@@ -156,11 +156,12 @@ impl Tool for UpdateTaskListTool {
         let slot = context
             .runtime
             .task_list_slot(&context.session_id, &context.agent_id);
-        match context
-            .runtime
-            .task_lists()
-            .update(&slot, args.revision, args.tasks, args.remind_every)
-        {
+        match context.runtime.task_lists().update(
+            &slot,
+            args.revision,
+            args.tasks,
+            args.remind_every,
+        ) {
             Ok(view) => Ok(ToolResult::ok(call, render_view(&view))),
             Err(TaskListError::Conflict(view)) => Ok(ToolResult::err(
                 call,
