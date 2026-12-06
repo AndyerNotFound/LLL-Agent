@@ -39,6 +39,7 @@ pub mod task;
 pub mod task_key;
 pub mod tool;
 pub mod tool_loop;
+mod tool_slots;
 pub mod tools;
 
 pub use agent::{GenericAgent, GenericAgentBuilder, PIPELINE};

@@ -239,6 +239,18 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether one execution of this tool consumes a shared tool slot
+    /// (`AgentConfig::max_tool_parallelism`), which the root agent and every managed
+    /// child draw from together.
+    ///
+    /// Coordination tools that wait for another agent to make progress opt out. Otherwise
+    /// the narrowest budget (`max_tool_parallelism = 1`) becomes a deadlock: the parent
+    /// holds the only slot while the child needs that same slot to produce the result the
+    /// parent is waiting for.
+    fn uses_tool_slot(&self) -> bool {
+        true
+    }
+
     /// Run the tool inline. Called only when `execution_mode` resolves to `Foreground`.
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String>;
 

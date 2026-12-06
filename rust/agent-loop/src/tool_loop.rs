@@ -1,7 +1,7 @@
 use crate::inbox::ToolBlocked;
 use crate::model::ToolCall;
 use crate::task_key;
-use crate::tool::{ToolContext, ToolExecutionMode, ToolResult};
+use crate::tool::{CancellationToken, Tool, ToolContext, ToolExecutionMode, ToolResult};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
@@ -278,6 +278,12 @@ impl ToolLoop {
             if !start.begin() {
                 return Self::skipped(call, ToolBlocked::TimedOut);
             }
+            // The shared budget is taken last: approval and admission may wait a long time,
+            // and neither may hold a slot that another agent needs to make progress.
+            let _slot = match Self::slot(&foreground, tool.as_ref(), name) {
+                Ok(slot) => slot,
+                Err(error) => return ToolResult::err(call, error),
+            };
             return match tool.execute(&foreground, call) {
                 Ok(result) => result,
                 Err(error) => ToolResult::err(call, error),
@@ -344,6 +350,20 @@ impl ToolLoop {
                         task_call.function.name
                     ));
                 }
+                // Background bodies share the same budget as foreground ones. The slot is
+                // held only while the body runs, never while the task waits in a queue.
+                let slot_cancellation = CancellationToken::linked(
+                    &task_context.cancellation,
+                    &handle.cancellation_token(),
+                );
+                let _slot = if tool_for_task.uses_tool_slot() {
+                    match task_context.runtime.acquire_tool_slot(&slot_cancellation) {
+                        Ok(slot) => Some(slot),
+                        Err(wait) => return Err(wait.message(&task_call.function.name)),
+                    }
+                } else {
+                    None
+                };
                 tool_for_task.execute_background(&task_context, &task_call, handle)
             },
         ) {
@@ -364,6 +384,23 @@ impl ToolLoop {
             )
         };
         ToolResult::background(call, dispatch.uid, content)
+    }
+
+    /// Take a shared execution slot for one tool body, unless the tool coordinates other
+    /// agents instead of doing work.
+    fn slot(
+        context: &ToolContext,
+        tool: &dyn Tool,
+        name: &str,
+    ) -> Result<Option<crate::tool_slots::ToolSlot>, String> {
+        if !tool.uses_tool_slot() {
+            return Ok(None);
+        }
+        context
+            .runtime
+            .acquire_tool_slot(&context.cancellation)
+            .map(Some)
+            .map_err(|wait| wait.message(name))
     }
 
     fn blocked(context: &ToolContext) -> Option<ToolBlocked> {
@@ -570,6 +607,83 @@ mod tests {
         assert!(results[0].error);
         assert!(results[0].content.contains("cancelled"));
         assert_eq!(executions.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_tool_body_waits_for_the_shared_budget_across_agents() {
+        let tools = ToolRegistry::new();
+        let echo = DelayedEcho::new();
+        let executions = echo.executions.clone();
+        tools.register(echo);
+        let config = AgentConfig {
+            max_tool_parallelism: 1,
+            tool_timeout_millis: 0,
+            ..AgentConfig::default()
+        };
+        let runtime = runtime(config, tools);
+
+        // Another agent — the root, or a sibling child — owns the only slot.
+        let held = runtime
+            .acquire_tool_slot(&CancellationToken::default())
+            .expect("the budget starts free");
+        assert_eq!(runtime.available_tool_slots(), 0);
+
+        let mut context = context(&runtime);
+        context.agent_id = "agent-sibling".into();
+        let token = context.cancellation.clone();
+        let batch = thread::spawn(move || {
+            ToolLoop::execute_batch(
+                &context,
+                &[call("a", "delayed_echo", json!({"text": "x"}))],
+            )
+        });
+        thread::sleep(Duration::from_millis(40));
+        token.cancel();
+        let results = batch.join().expect("the batch finished after cancellation");
+        assert_eq!(results.len(), 1);
+        assert!(results[0].error, "{:?}", results[0]);
+        assert!(
+            results[0].content.contains("shared tool execution slot"),
+            "the body must never start without a slot: {}",
+            results[0].content
+        );
+        assert_eq!(executions.load(Ordering::Acquire), 0);
+
+        drop(held);
+        assert_eq!(runtime.available_tool_slots(), 1);
+    }
+
+    #[test]
+    fn a_foreground_tool_releases_its_slot_even_when_it_returns_an_error() {
+        struct Failing;
+        impl Tool for Failing {
+            fn schema(&self) -> ToolSchema {
+                ToolSchema {
+                    name: "failing".into(),
+                    description: "always fails".into(),
+                    parameters: json!({"type":"object"}),
+                }
+            }
+            fn execute(&self, _: &ToolContext, _: &ToolCall) -> Result<ToolResult, String> {
+                Err("boom".into())
+            }
+        }
+        let tools = ToolRegistry::new();
+        tools.register(Failing);
+        let config = AgentConfig {
+            max_tool_parallelism: 1,
+            ..AgentConfig::default()
+        };
+        let runtime = runtime(config, tools);
+        let context = context(&runtime);
+
+        let result = ToolLoop::execute_one(&context, &call("a", "failing", json!({})));
+        assert!(result.error);
+        assert_eq!(
+            runtime.available_tool_slots(),
+            1,
+            "a failed body must not leak its shared slot"
+        );
     }
 
     struct CancelDuringApproval(CancellationToken);

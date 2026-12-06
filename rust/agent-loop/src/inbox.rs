@@ -75,6 +75,8 @@ pub struct TaskStatusUpdate {
 /// why they are indistinguishable from any other queued message once delivered.
 #[derive(Clone, Debug)]
 pub struct InboxMessage {
+    /// Stable sub-agent identity, absent for ordinary background tasks.
+    pub agent_uid: Option<String>,
     pub uid: String,
     pub session_id: String,
     pub agent_id: String,
@@ -331,6 +333,11 @@ impl Inbox {
                 state.latest.insert(snapshot.uid.clone(), snapshot.clone());
             }
         }
+        // Failed and canceled sub-agents remain queryable through their task records,
+        // but only successful completion is a returnable answer in the parent's inbox.
+        if snapshot.kind == TaskKind::SubAgent && snapshot.state != TaskState::Completed {
+            return false;
+        }
         if state
             .terminal_uids
             .insert(snapshot.uid.clone(), ())
@@ -343,7 +350,22 @@ impl Inbox {
         state.status_revisions.remove(&snapshot.uid);
         let parent_agent_id = snapshot.parent_agent_id.clone();
         let content = terminal_content(&snapshot, agent_uid);
+        if let (TaskKind::SubAgent, Some(agent_uid)) = (snapshot.kind, agent_uid) {
+            if let Some(existing) = state.terminal.iter_mut().find(|message| {
+                message.session_id == snapshot.session_id
+                    && message.agent_id == parent_agent_id
+                    && message.agent_uid.as_deref() == Some(agent_uid)
+            }) {
+                // Coalesce only a result that is still waiting in the inbox. A
+                // message already collected by the parent is not rewritten.
+                existing.uid = snapshot.uid;
+                existing.status = snapshot.state;
+                existing.content = content;
+                return true;
+            }
+        }
         state.terminal.push_back(InboxMessage {
+            agent_uid: agent_uid.map(str::to_owned),
             uid: snapshot.uid,
             session_id: snapshot.session_id,
             agent_id: parent_agent_id,
@@ -701,6 +723,33 @@ mod tests {
         let inbox = Inbox::new();
         assert!(!inbox.publish_terminal(snapshot(1, TaskState::Running, TaskMode::Poll)));
         assert_eq!(inbox.pending_message_count(), 0);
+    }
+
+    #[test]
+    fn subagent_results_only_deliver_completed_and_coalesce_unread_rounds() {
+        let inbox = Inbox::new();
+        let mut failed = snapshot(1, TaskState::Failed, TaskMode::Poll);
+        failed.uid = "task-1".into();
+        failed.kind = TaskKind::SubAgent;
+        assert!(!inbox.publish_terminal_for_agent(failed, Some("agent-1")));
+        assert!(inbox.drain_messages().is_empty());
+
+        let mut first = snapshot(2, TaskState::Completed, TaskMode::Poll);
+        first.uid = "task-1".into();
+        first.kind = TaskKind::SubAgent;
+        assert!(inbox.publish_terminal_for_agent(first, Some("agent-1")));
+
+        let mut second = snapshot(3, TaskState::Completed, TaskMode::Poll);
+        second.uid = "task-2".into();
+        second.kind = TaskKind::SubAgent;
+        second.result = "new round result".into();
+        assert!(inbox.publish_terminal_for_agent(second, Some("agent-1")));
+
+        let pending = inbox.pending_messages_for("s", "parent");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].uid, "task-2");
+        assert_eq!(pending[0].agent_uid.as_deref(), Some("agent-1"));
+        assert!(pending[0].content.contains("new round result"));
     }
 
     #[test]

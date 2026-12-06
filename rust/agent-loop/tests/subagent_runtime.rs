@@ -1569,17 +1569,28 @@ fn completed_child_continues_under_one_uid_with_distinct_task_records() {
     let messages = runtime.inbox().pending_messages_for("session", "main");
     assert_eq!(
         messages.len(),
-        2,
-        "one completion message per round: {messages:?}"
+        1,
+        "an unread result is replaced by the next completed round: {messages:?}"
     );
-    assert_ne!(
-        messages[0].uid, messages[1].uid,
-        "each round is addressed by its own task uid"
+    assert_eq!(
+        messages[0].uid, second_task,
+        "the surviving message is addressed by the newest round's task uid"
     );
     assert!(
-        messages[0].content.contains("first answer")
-            && messages[1].content.contains("second answer"),
-        "each message carries its own round output: {messages:?}"
+        messages[0].content.contains("second answer"),
+        "the replacement carries the newest output: {messages:?}"
+    );
+    assert!(
+        !messages[0].content.contains("first answer"),
+        "the superseded round is not merged into the replacement: {messages:?}"
+    );
+
+    // The superseded round is still readable through its own task uid even though its
+    // inbox message was replaced.
+    assert_eq!(
+        runtime.tasks().get(&first_task).map(|task| task.result),
+        Some("first answer".to_string()),
+        "each round keeps its own queryable result"
     );
 
     // A foreground round is answered inline, so it must not also claim inbox space.
@@ -1591,7 +1602,7 @@ fn completed_child_continues_under_one_uid_with_distinct_task_records() {
             .inbox()
             .pending_messages_for("session", "main")
             .len(),
-        2,
+        1,
         "a foreground answer is returned inline, not duplicated into the inbox"
     );
     let inline_task = inline

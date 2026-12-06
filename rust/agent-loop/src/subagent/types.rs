@@ -39,6 +39,24 @@ pub enum SubAgentStatus {
     Canceled,
 }
 
+impl SubAgentStatus {
+    /// Wire label. The `In pending` spelling is part of the published vocabulary: it covers
+    /// an admitted round, a running round, and a round waiting for tool approval, so an
+    /// in-progress conversation never has a returnable result of its own.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failure => "Failure",
+            Self::InPending => "In pending",
+            Self::Completed => "Completed",
+            Self::Canceled => "Canceled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        self != Self::InPending
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlAction {
@@ -142,4 +160,21 @@ pub struct ControlResult {
     pub new_uid: Option<String>,
     pub skipped: bool,
     pub error: Option<String>,
+}
+
+/// One execution round of a sub-agent conversation, addressed by its own task uid.
+///
+/// Every round keeps an immutable record: resuming a completed conversation creates a new
+/// task uid and never rewrites the previous one. That is what makes a superseded inbox
+/// result still readable after a later round replaces it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubAgentRound {
+    pub uid: String,
+    pub task_uid: String,
+    /// One-based position of this round inside the conversation, when it can be mapped.
+    pub round: Option<u64>,
+    pub state: crate::TaskState,
+    pub result: String,
+    pub error: Option<String>,
+    pub updated_at_millis: u128,
 }

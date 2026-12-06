@@ -7,6 +7,7 @@ use lll_agent_loop::openai::OpenAiCompatibleClient;
 use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{
     CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
+    WaitTaskTool,
 };
 use lll_agent_loop::{AgentConfig, ToolRegistry};
 use std::path::Path;
@@ -33,6 +34,7 @@ fn cli_tools(mcp: bool) -> ToolRegistry {
     tools.register(SubAgentTool);
     tools.register(QuerySubAgentTool);
     tools.register(ControlSubAgentTool);
+    tools.register(WaitTaskTool);
     if mcp {
         tools.register(QueryTaskTool);
     }

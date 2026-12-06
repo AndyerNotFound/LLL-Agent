@@ -170,6 +170,36 @@ impl Supervisor {
             .collect()
     }
 
+    /// Which conversation owns one execution record, and which round it was.
+    ///
+    /// A sub-agent keeps every round attached to its snapshot, so this is how a model maps
+    /// a superseded round's `task_uid` back to the stable conversation uid.
+    pub fn round_owner(
+        &self,
+        session: &str,
+        parent: &str,
+        task_uid: &str,
+    ) -> Option<(String, u64)> {
+        let state = self.state.lock().ok()?;
+        for uid in &state.order {
+            let Some(entry) = state.entries.get(uid) else {
+                continue;
+            };
+            if entry.snapshot.session_id != session || entry.snapshot.parent_uid != parent {
+                continue;
+            }
+            if let Some(index) = entry
+                .snapshot
+                .task_uids
+                .iter()
+                .position(|id| id.as_str() == task_uid)
+            {
+                return Some((entry.snapshot.uid.clone(), index as u64 + 1));
+            }
+        }
+        None
+    }
+
     pub(super) fn resolve_preset(
         &self,
         runtime: &AgentRuntime,

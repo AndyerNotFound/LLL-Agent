@@ -1,9 +1,9 @@
 # Stateful sub-agent runtime
 
-The public tools are `dispatch_sub_agent`, `query_sub_agent`, and
-`control_sub_agent`. The old dispatch arguments `prompt` and `foreground` are
-rejected. `query_task` remains a separate library tool for generic task UIDs; the
-CLI does not register it as a sub-agent alias.
+The public tools are `dispatch_sub_agent`, `query_sub_agent`, `control_sub_agent`, and
+`wait_task`. The old dispatch arguments `prompt` and `foreground` are rejected.
+`query_task` remains a separate library tool for generic task UIDs; the CLI does not
+register it as a sub-agent alias.
 
 ## Identity and results
 
@@ -19,6 +19,26 @@ message. Yielding at an approval boundary enables ordinary terminal delivery for
 the rest of that execution. Every continuation triggered by a message is a
 background execution. Completion notices name both the stable `uid` and the
 internal `task_uid`; inbox deduplication is per internal task, not per stable UID.
+
+## Delivery
+
+Only `Completed` is a returnable answer. A failed or canceled round stays readable
+through its task record and the snapshot's `error`, but it never enters the
+parent's inbox: a parent must not be handed a failure as if it were a result.
+
+An unread completion message is addressed by the *latest* completed round. When the
+same conversation completes another round before the parent collects the first
+message, the newer result replaces the pending message in place; the replaced round
+is not merged into it. A message the parent already drained is never rewritten, so
+delivery stays exactly once per collected result.
+
+Every round keeps its own immutable `TaskRecord`, and `SubAgentSnapshot.task_uids`
+lists them in order. `query_sub_agent` with `task_uid` reads one round even after a
+newer round replaced its inbox message, and `wait_task` blocks on either a stable
+`uid` (current round) or a single `task_uid` (background task or one round). Neither
+read consumes the inbox message. A round that is still `In pending` has no
+returnable output: resuming a conversation clears the snapshot output until that
+round finishes.
 
 The external status vocabulary is exactly:
 
@@ -125,3 +145,13 @@ explicit rejection bounds, not a claim of constant memory usage: transcripts and
 per-run task history remain session-local history until process shutdown. Hosts
 with durable/indefinitely long sessions must supply a separately designed archive
 or restart policy; no terminal UID is silently reused or reclaimed here.
+
+`max_tool_parallelism` is one budget for the whole runtime, not one per agent: the
+root loop, every managed child, and every background tool body draw from it, so
+raising `max_subagent_parallelism` does not multiply tool concurrency.
+`dispatch_sub_agent`, `control_sub_agent`, and `wait_task` opt out through
+`Tool::uses_tool_slot`, because a parent that holds a slot while waiting for a
+child would deadlock that child at `max_tool_parallelism = 1`. A tool body takes
+its slot after approval and after the foreground/background decision, so an
+approval wait never parks a slot; the wait itself honours the call's deadline and
+cancellation, and a nested tool batch reuses the slot its thread already holds.

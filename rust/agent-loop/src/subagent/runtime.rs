@@ -1,4 +1,7 @@
-use super::{ApprovalRequest, ControlRequest, ControlResult, DispatchRequest, SubAgentSnapshot};
+use super::{
+    ApprovalRequest, ControlRequest, ControlResult, DispatchRequest, SubAgentRound,
+    SubAgentSnapshot,
+};
 use crate::{AgentRuntime, ToolContext, ToolRegistry};
 use serde_json::Value;
 
@@ -48,6 +51,47 @@ impl AgentRuntime {
 
     pub fn pending_user_approvals(&self, session: &str) -> Vec<ApprovalRequest> {
         self.subagent_supervisor().pending_user_approvals(session)
+    }
+
+    /// Read exactly one execution round of a sub-agent by its own task uid.
+    ///
+    /// A resumed conversation never rewrites an earlier round, so this is the stable way to
+    /// read a result whose inbox message was replaced by a newer round.
+    pub fn query_subagent_round(
+        &self,
+        session: &str,
+        parent: &str,
+        task_uid: &str,
+    ) -> Result<SubAgentRound, String> {
+        let (uid, round) = self
+            .subagent_supervisor()
+            .round_owner(session, parent, task_uid)
+            .ok_or("task record is not a round of a sub-agent owned by this parent agent")?;
+        let task = self
+            .tasks()
+            .get(task_uid)
+            .ok_or("task record not found for this round")?;
+        Ok(SubAgentRound {
+            uid,
+            task_uid: task.uid,
+            round: Some(round),
+            state: task.state,
+            result: task.result,
+            error: task.error,
+            updated_at_millis: task.updated_at_millis,
+        })
+    }
+
+    /// One-based round number of an execution record, when it belongs to this parent.
+    pub fn subagent_round_number(
+        &self,
+        session: &str,
+        parent: &str,
+        task_uid: &str,
+    ) -> Option<u64> {
+        self.subagent_supervisor()
+            .round_owner(session, parent, task_uid)
+            .map(|(_, round)| round)
     }
 
     /// Opt a host-dispatched conversation's execution results into native inbox

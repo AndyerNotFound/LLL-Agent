@@ -16,7 +16,7 @@ use lll_agent_loop::model::{
 };
 use lll_agent_loop::tools::{
     BackgroundTaskTool, CalculatorTool, ControlSubAgentTool, DispatchSubAgentTool, EchoTool,
-    QuerySubAgentTool, QueryTaskTool,
+    QuerySubAgentTool, QueryTaskTool, WaitTaskTool,
 };
 use lll_agent_loop::{AgentConfig, AgentRuntime, ToolRegistry};
 use serde_json::{json, Value};
@@ -109,6 +109,7 @@ fn main() {
     tools.register(DispatchSubAgentTool);
     tools.register(QuerySubAgentTool);
     tools.register(ControlSubAgentTool);
+    tools.register(WaitTaskTool);
     let runtime = AgentRuntime::new(AgentConfig::default(), Arc::new(DemoModel::new()), tools);
     let mut agent = runtime.new_loop("demo", "main", 0, true);
     let result = agent.run(Some("Delegate a small task, then report."));

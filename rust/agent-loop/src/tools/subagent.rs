@@ -35,6 +35,7 @@ pub(super) enum ArgKind {
     Text,
     Flag,
     TextList,
+    Number,
 }
 
 /// One accepted argument of a request tool.
@@ -83,6 +84,16 @@ pub(super) const fn text_list(name: &'static str) -> ArgField {
     ArgField {
         name,
         kind: ArgKind::TextList,
+        required: false,
+        values: &[],
+    }
+}
+
+/// Non-negative integer argument, used for bounded waits.
+pub(super) const fn number(name: &'static str) -> ArgField {
+    ArgField {
+        name,
+        kind: ArgKind::Number,
         required: false,
         values: &[],
     }
@@ -173,6 +184,11 @@ fn field_problem(value: &Value, field: &ArgField) -> Option<String> {
             Value::Array(items) if items.iter().all(Value::is_string) => None,
             _ => Some("must be an array of strings".to_string()),
         },
+        ArgKind::Number => match value {
+            Value::Null => None,
+            Value::Number(number) if number.as_u64().is_some() => None,
+            _ => Some("must be a non-negative integer".to_string()),
+        },
     }
 }
 
@@ -241,6 +257,12 @@ impl Tool for DispatchSubAgentTool {
     /// another and hand the model a task uid it must not query as a sub-agent.
     fn execution_mode(&self, _call: &ToolCall) -> Result<ToolExecutionMode, String> {
         Ok(ToolExecutionMode::Foreground)
+    }
+
+    /// A foreground dispatch waits for the child when `background=false`. Holding a shared
+    /// tool slot through that wait would deadlock at `max_tool_parallelism = 1`.
+    fn uses_tool_slot(&self) -> bool {
+        false
     }
 
     fn task_kind(&self) -> TaskKind {

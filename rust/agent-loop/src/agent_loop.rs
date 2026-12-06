@@ -92,6 +92,9 @@ struct RuntimeInner {
     task_cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
     background_pool: threadpool::ThreadPool,
     tool_pool: threadpool::ThreadPool,
+    /// Shared by the root loop and every managed child: `max_tool_parallelism` bounds the
+    /// total number of tool bodies, not the number per agent.
+    tool_slots: Arc<crate::tool_slots::ToolSlots>,
 }
 
 impl AgentRuntime {
@@ -116,6 +119,7 @@ impl AgentRuntime {
     ) -> Self {
         let background_workers = config.background_worker_threads.max(1);
         let tool_workers = config.max_tool_parallelism.max(1);
+        let tool_slots = crate::tool_slots::ToolSlots::with_limit(tool_workers);
         let feedback = Feedback::with_priority(inbox.priority.clone());
         Self {
             inner: Arc::new(RuntimeInner {
@@ -136,6 +140,7 @@ impl AgentRuntime {
                 task_cancellations: Arc::new(Mutex::new(HashMap::new())),
                 background_pool: threadpool::ThreadPool::new(background_workers),
                 tool_pool: threadpool::ThreadPool::new(tool_workers),
+                tool_slots,
             }),
         }
     }
@@ -194,6 +199,22 @@ impl AgentRuntime {
 
     pub(crate) fn tool_pool(&self) -> &threadpool::ThreadPool {
         &self.inner.tool_pool
+    }
+
+    /// Take one shared tool slot, or reuse the slot this thread already holds.
+    ///
+    /// Call this after approval and after the foreground/background decision: an approval
+    /// wait must never hold a slot another agent needs.
+    pub(crate) fn acquire_tool_slot(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<crate::tool_slots::ToolSlot, crate::tool_slots::SlotWait> {
+        self.inner.tool_slots.acquire(cancellation)
+    }
+
+    /// Free slots in the shared tool budget. Used by hosts and tests to observe pressure.
+    pub fn available_tool_slots(&self) -> usize {
+        self.inner.tool_slots.available()
     }
 
     pub(crate) fn subagent_supervisor(&self) -> &crate::subagent::Supervisor {
@@ -1425,9 +1446,56 @@ mod tests {
             runtime: runtime.clone(),
             cancellation: CancellationToken::default(),
         };
-        assert!(runtime
+        let rejected = runtime
             .spawn_subagent(&context, "do it".into(), "helper".into())
-            .is_err());
+            .expect_err("depth 1 with max_agent_depth 1 has no room for a child");
+        assert!(rejected.contains("maximum agent depth"), "{rejected}");
+        assert!(
+            runtime.tasks().is_empty(),
+            "a rejected depth must not leave a task record behind"
+        );
+        assert!(
+            runtime
+                .query_subagents("session", "parent", None)
+                .expect("query")
+                .is_empty(),
+            "a rejected depth must not leave a sub-agent record behind"
+        );
+    }
+
+    #[test]
+    fn nested_dispatch_below_the_depth_limit_is_allowed() {
+        let model = Arc::new(ChildModel {
+            calls: Mutex::new(0),
+        });
+        let config = AgentConfig {
+            max_agent_depth: 3,
+            ..AgentConfig::default()
+        };
+        let runtime = AgentRuntime::new(config, model, subagent_tool());
+        let _root = runtime.new_loop("session", "root", 0, true);
+        let _child = runtime.new_loop("session", "child", 1, true);
+        let context = runtime.subagent_context("session", "child").expect("registered");
+        assert_eq!(
+            context.depth, 1,
+            "the caller is one level below the max_agent_depth 3 ceiling"
+        );
+
+        let nested = runtime
+            .dispatch_subagent(
+                &context,
+                crate::subagent::DispatchRequest {
+                    task: "nested work".into(),
+                    background: false,
+                    ..Default::default()
+                },
+            )
+            .expect("a child at depth 1 may still delegate");
+        assert_eq!(nested.status, crate::subagent::SubAgentStatus::Completed);
+        assert_eq!(
+            nested.parent_uid, "child",
+            "the nested conversation is owned by the delegating child"
+        );
     }
 
     fn tool_call(id: &str, name: &str, arguments: Value) -> ToolCall {

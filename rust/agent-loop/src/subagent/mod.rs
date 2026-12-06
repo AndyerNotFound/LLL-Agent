@@ -15,5 +15,6 @@ mod types;
 pub(crate) use manager::Supervisor;
 pub use types::{
     ApprovalDecision, ApprovalRequest, ApprovalStatus, Approver, ControlAction, ControlRequest,
-    ControlResult, DispatchRequest, MessageDelivery, SubAgentSnapshot, SubAgentStatus,
+    ControlResult, DispatchRequest, MessageDelivery, SubAgentRound, SubAgentSnapshot,
+    SubAgentStatus,
 };
