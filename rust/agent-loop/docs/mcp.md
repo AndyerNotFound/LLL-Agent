@@ -223,6 +223,25 @@ and cancellation. Expired or disconnected requests are
 not automatically replayed. Cancellation is cooperative: a failed or timed-out tool
 may already have executed, so do not blindly retry side effects.
 
+### Reconnect budget
+
+The event-stream GET is reconnected by the MCP client library, which has no cap of its
+own: a stream error is retried immediately without consulting any policy, and the attempt
+counter resets whenever a reconnect succeeds. A server that accepts the GET and closes it
+at once would therefore be reconnected at full speed.
+
+This crate caps it in the transport backend, which is the only point every reconnect
+passes through: at most 32 event-stream attempts per endpoint in any 60-second window.
+Past that the attempt is refused locally, before any connection is opened, and the
+stream ends. The same budget covers the resume of a POST response stream, because that is
+a reconnect to the same endpoint.
+
+Giving up is safe here because this agent registers MCP **tools** only. The client
+advertises no sampling, elicitation or roots capability and installs no notification
+handler, so a listener carries no message the agent acts on. Tool calls are ordinary
+POSTs and keep working; what is lost is server-initiated notifications, which nothing
+consumes. A refused reconnect is never a silent success: it surfaces as a transport error.
+
 ## Embedded hosts
 
 ```rust
@@ -266,3 +285,12 @@ The MCP-enabled Rust build requires Rust 1.88 or newer.
 The MCP client SDK is pinned by git revision
 `372577232ebb7402d6de132cb3c8e26a7f5cf483` rather than a branch or version range, so the
 resolved sources are reproducible.
+
+This crate reaches into that revision's public transport API in three ways that a version
+bump could break, so check them before changing the revision:
+
+* `StreamableHttpClient` — the custom backend implementing it
+  (`rmcp::transport::streamable_http_client`);
+* `StreamableHttpClientTransportConfig::retry_config` — assigned directly, because the
+  struct is `#[non_exhaustive]` and has no setter for it;
+* `SseRetryPolicy` and `SseRetryPolicy::retry` (`rmcp::transport::common::client_side_sse`).

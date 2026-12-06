@@ -13,7 +13,7 @@
 #[path = "../../tests/support/network_server.rs"]
 mod network_server;
 
-use super::http::{HttpOptions, StreamableClient};
+use super::http::{HttpOptions, StreamableClient, MAX_LISTENER_ATTEMPTS_PER_WINDOW};
 use crate::network::header::{HeaderMap, HeaderValue};
 use crate::network::{ModuleClient, ModuleConfig, NetworkClient, NetworkConfig};
 use network_server::{MockServer, Reply};
@@ -222,5 +222,53 @@ fn a_forged_protocol_header_is_refused_before_anything_is_sent() {
         server.quiet(Duration::from_millis(50)),
         0,
         "nothing was sent"
+    );
+}
+
+/// The SDK reconnects a listener GET on its own and has no cap of its own, so a server
+/// that keeps closing the stream must be stopped by the transport backend. Every attempt
+/// costs one connection, which the mock server counts.
+#[test]
+fn repeated_listener_attempts_are_capped_and_stop_reaching_the_server() {
+    let server = MockServer::spawn(|_, _| {
+        Reply::with_headers(200, &[("content-type", "text/event-stream")], b"")
+    });
+    let client = client(server.url("/mcp"), HeaderMap::new());
+    let runtime = runtime();
+
+    let mut refused = None;
+    for attempt in 1..=MAX_LISTENER_ATTEMPTS_PER_WINDOW + 1 {
+        let outcome = runtime.block_on(client.get_stream(
+            "http://ignored.example/mcp".into(),
+            None,
+            None,
+            None,
+            HashMap::new(),
+        ));
+        match outcome {
+            Ok(_) => {}
+            Err(error) => {
+                refused = Some((attempt, error));
+                break;
+            }
+        }
+    }
+
+    let (refused_at, error) = refused.expect("the cap must eventually refuse an attempt");
+    assert_eq!(
+        refused_at,
+        MAX_LISTENER_ATTEMPTS_PER_WINDOW + 1,
+        "the refusal must come exactly one attempt after the cap"
+    );
+    assert!(
+        matches!(error, StreamableHttpError::UnexpectedServerResponse(_)),
+        "a refused attempt must surface as a terminal transport error, got {error:?}"
+    );
+    // A refused attempt must not open a connection, so the server saw only the admitted
+    // ones. Without the cap this count would keep growing for as long as the test runs.
+    assert_eq!(
+        server.quiet(Duration::from_millis(50)),
+        MAX_LISTENER_ATTEMPTS_PER_WINDOW as usize,
+        "a refused attempt must never reach the server"
     );
 }

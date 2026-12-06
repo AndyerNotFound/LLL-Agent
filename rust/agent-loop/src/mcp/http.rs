@@ -46,8 +46,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
 /// What one MCP endpoint is allowed to do, as configured by the host.
 pub(super) struct HttpOptions {
@@ -75,7 +76,7 @@ pub(super) fn streamable(
     if tokio::runtime::Handle::try_current().is_err() {
         return Err("mcp http transport: must be created inside a Tokio runtime".to_string());
     }
-    let config = StreamableHttpClientTransportConfig::with_uri(client.endpoint().to_owned())
+    let mut config = StreamableHttpClientTransportConfig::with_uri(client.endpoint().to_owned())
         .max_concurrent_requests(client.limits().max_in_flight_requests)
         .max_sse_event_size(client.limits().max_sse_event_bytes)
         .max_json_response_size(client.limits().max_json_bytes)
@@ -83,11 +84,101 @@ pub(super) fn streamable(
         // A 404 must fail the POST that hit it. Recovering the session would
         // re-run `initialize` and replay the tool call, which this crate forbids.
         .reinit_on_expired_session(false);
+    // The SDK default is `ExponentialBackoff { max_times: None }` and its stream state
+    // machine resets the attempt counter whenever a reconnect succeeds, so a server that
+    // accepts the GET and closes it would reconnect forever. `BoundedReconnect` bounds
+    // the policy-driven retries; `StreamableClient::listener` bounds the rest, including
+    // the error path the SDK retries without consulting any policy.
+    config.retry_config = Arc::new(BoundedReconnect);
     Ok(StreamableHttpClientTransport::with_client(client, config))
 }
 
+/// Attempts one transport may start inside [`RECONNECT_WINDOW`].
+///
+/// This is a ceiling on reconnects, not on ordinary traffic: a healthy session opens a
+/// listener once and resumes a response stream only after an error. The number is chosen
+/// to be far above legitimate use and far below a hot loop, which the SDK would otherwise
+/// run at full speed with no delay at all.
+pub(super) const MAX_LISTENER_ATTEMPTS_PER_WINDOW: u32 = 32;
+
+/// Window the attempt cap is counted over. A connection older than this starts a fresh
+/// budget, so a long-lived session is never punished for an occasional reconnect.
+const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
+
 /// Bytes of a non-success response body kept for diagnostics.
 const ERROR_PREFIX_BYTES: usize = 8 * 1024;
+
+/// Reconnects allowed after one stream failure, before the stream is given up.
+///
+/// A graceful close asks the policy for `retry(0)`, so this bound alone cannot stop a
+/// server that keeps closing a stream cleanly; [`ListenerBudget`] is what does, because
+/// every reconnect — listener or response resume — has to pass through `listener`.
+const MAX_RECONNECT_RETRIES: usize = 3;
+
+/// First reconnect delay; doubles per retry.
+const RECONNECT_BASE_DELAY: Duration = Duration::from_millis(500);
+
+/// Reconnect policy for the SDK's listener and response streams.
+///
+/// The SDK consults this policy on a graceful close and on a failed reconnect, but
+/// *not* before re-issuing a GET after a stream error, and it resets the attempt counter
+/// whenever a reconnect succeeds. Bounding it here therefore stops one class of loop;
+/// [`ListenerBudget`] stops the rest, and it is the only place that can, because the SDK
+/// reconnects through the transport backend every time.
+#[derive(Debug)]
+struct BoundedReconnect;
+
+impl rmcp::transport::common::client_side_sse::SseRetryPolicy for BoundedReconnect {
+    fn retry(&self, current_times: usize) -> Option<Duration> {
+        if current_times >= MAX_RECONNECT_RETRIES {
+            return None;
+        }
+        // `current_times` is below `MAX_RECONNECT_RETRIES` here, so the exponent is small
+        // and the multiplication cannot overflow.
+        Some(RECONNECT_BASE_DELAY.saturating_mul(2u32.saturating_pow(current_times as u32)))
+    }
+}
+
+/// Sliding-window attempt counter for one endpoint's event-stream GETs.
+///
+/// The SDK reconnects by itself and has no cap of its own, so the cap has to sit where
+/// every attempt passes: the transport backend. A server that accepts the GET and closes
+/// it immediately would otherwise be reconnected forever — and with `eof_is_error` the
+/// close is reported as a stream error, which the SDK retries without consulting any
+/// policy at all.
+///
+/// Both the session listener and the resume of a POST response stream come through here,
+/// so they share one budget. That is deliberate: both are reconnects to the same endpoint,
+/// and a server that closes either one immediately is the case this exists to stop.
+#[derive(Default)]
+struct ListenerBudget {
+    window_start: Option<Instant>,
+    attempts: u32,
+}
+
+impl ListenerBudget {
+    /// Count one attempt, returning `false` once the window is exhausted.
+    ///
+    /// A window whose first attempt is older than [`RECONNECT_WINDOW`] restarts, so a
+    /// connection that has been healthy for a while gets a full budget again.
+    fn admit(&mut self) -> bool {
+        let now = Instant::now();
+        match self.window_start {
+            Some(start) if now.duration_since(start) < RECONNECT_WINDOW => {
+                if self.attempts >= MAX_LISTENER_ATTEMPTS_PER_WINDOW {
+                    return false;
+                }
+                self.attempts += 1;
+                true
+            }
+            _ => {
+                self.window_start = Some(now);
+                self.attempts = 1;
+                true
+            }
+        }
+    }
+}
 
 /// Chunks buffered between the blocking reader and the SSE parser.
 const CHUNK_QUEUE: usize = 8;
@@ -886,6 +977,9 @@ pub(super) struct StreamableClient {
     module: ModuleClient,
     prepared: Arc<Prepared>,
     cancel: CancellationToken,
+    /// Shared by every clone: the SDK reconnects through a cloned client, so the cap
+    /// only works if all of them count against the same budget.
+    listener_budget: Arc<Mutex<ListenerBudget>>,
 }
 
 impl StreamableClient {
@@ -894,6 +988,7 @@ impl StreamableClient {
             module,
             prepared: Arc::new(prepare(options)?),
             cancel: CancellationToken::default(),
+            listener_budget: Arc::new(Mutex::new(ListenerBudget::default())),
         })
     }
 
@@ -1061,6 +1156,29 @@ impl StreamableClient {
         custom_headers: HashMap<HeaderName, HeaderValue>,
         max_sse_event_bytes: usize,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Failure>> {
+        // Every reconnect the SDK issues comes back through here, so this is the only
+        // place that can stop a server which accepts the GET and closes it immediately.
+        // The SDK would retry that at full speed: a stream error reconnects without
+        // consulting the retry policy, and a graceful close asks for `retry(0)`.
+        //
+        // Giving up costs this crate almost nothing. It registers MCP *tools* only:
+        // `ClientCapabilities::default()` advertises no sampling, elicitation or roots,
+        // and the handler is `ClientConfig`, whose notification callbacks are all empty.
+        // The listener therefore carries no message this agent acts on, so dropping it
+        // leaves tool calls (ordinary POSTs) fully working, while a hot reconnect loop
+        // would burn a connection, a TLS handshake and a network slot every iteration.
+        let admitted = {
+            let mut budget = self
+                .listener_budget
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            budget.admit()
+        };
+        if !admitted {
+            return Err(StreamableHttpError::UnexpectedServerResponse(
+                Cow::Borrowed("the server keeps closing the event stream; giving up"),
+            ));
+        }
         let session_attached = session_id.is_some();
         let request = self
             .get_request(
@@ -1307,6 +1425,42 @@ mod tests {
         ] {
             assert!(!sdk_header_forwarded(dropped), "{dropped} must be dropped");
         }
+    }
+
+    #[test]
+    fn a_listener_budget_admits_a_bounded_number_of_attempts_per_window() {
+        let mut budget = ListenerBudget::default();
+        for attempt in 1..=MAX_LISTENER_ATTEMPTS_PER_WINDOW {
+            assert!(budget.admit(), "attempt {attempt} must be admitted");
+        }
+        // The attempt after the cap is refused, so a server that closes every event
+        // stream cannot be reconnected forever.
+        assert!(!budget.admit());
+        assert!(!budget.admit(), "a refusal must not extend the budget");
+    }
+
+    #[test]
+    fn a_listener_budget_restarts_once_the_window_has_passed() {
+        let mut budget = ListenerBudget::default();
+        for _ in 0..MAX_LISTENER_ATTEMPTS_PER_WINDOW {
+            assert!(budget.admit());
+        }
+        assert!(!budget.admit());
+        // Age the window past its length instead of sleeping for a real minute.
+        budget.window_start = Some(Instant::now() - RECONNECT_WINDOW);
+        assert!(budget.admit(), "a new window must restore the full budget");
+    }
+
+    #[test]
+    fn the_reconnect_policy_bounds_itself_and_backs_off() {
+        use rmcp::transport::common::client_side_sse::SseRetryPolicy;
+        let policy = BoundedReconnect;
+        assert_eq!(policy.retry(0), Some(RECONNECT_BASE_DELAY));
+        assert_eq!(policy.retry(1), Some(RECONNECT_BASE_DELAY.saturating_mul(2)));
+        // The policy must stop itself: the SDK resets its own attempt counter on every
+        // successful reconnect, so a bounded `max_times` would never be reached.
+        assert_eq!(policy.retry(MAX_RECONNECT_RETRIES), None);
+        assert_eq!(policy.retry(MAX_RECONNECT_RETRIES + 1), None);
     }
 
     #[test]
