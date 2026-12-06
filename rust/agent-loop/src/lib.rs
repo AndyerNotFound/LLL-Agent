@@ -28,6 +28,7 @@ pub mod context_compactor;
 pub mod feedback;
 pub mod harness;
 pub mod inbox;
+pub mod mcp;
 pub mod model;
 pub mod network;
 pub mod openai;

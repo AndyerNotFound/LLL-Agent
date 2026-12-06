@@ -14,6 +14,7 @@ fn one_shot_source_contract_stays_compatible_with_cli_integration_tests() {
     };
     assert_eq!(args.source.config, Some(PathBuf::from("agent.json")));
     assert!(args.source.buffered_request);
+    assert!(args.source.mcp_config.is_none());
     assert_eq!(args.prompt.as_deref(), Some("hello"));
     assert!(matches!(
         command(&["--providers", "providers.yaml", "hello"]),
@@ -28,6 +29,57 @@ fn one_shot_source_contract_stays_compatible_with_cli_integration_tests() {
         panic!("run expected");
     };
     assert_eq!(args.prompt.as_deref(), Some("--literal"));
+}
+
+#[test]
+fn mcp_config_is_an_independent_optional_input() {
+    // The pre-existing invocation keeps an absent MCP document.
+    let Command::Run(args) = command(&["--config", "a", "hi"]).unwrap() else {
+        panic!("run expected");
+    };
+    assert!(args.source.mcp_config.is_none());
+
+    // It selects servers, not the endpoint, and option order does not matter.
+    for args in [
+        vec!["--config", "a", "--mcp-config", "m", "hi"],
+        vec!["--mcp-config", "m", "--config", "a", "hi"],
+    ] {
+        let Command::Run(parsed) = command(&args).unwrap() else {
+            panic!("run expected");
+        };
+        assert_eq!(parsed.source.config, Some(PathBuf::from("a")));
+        assert_eq!(parsed.source.mcp_config, Some(PathBuf::from("m")));
+        assert_eq!(parsed.prompt.as_deref(), Some("hi"));
+    }
+    let parsed = command(&["--providers", "p", "--mcp-config", "m"]).unwrap();
+    let Command::Run(args) = parsed else {
+        panic!("run expected");
+    };
+    assert_eq!(args.source.providers, Some(PathBuf::from("p")));
+    assert_eq!(args.source.mcp_config, Some(PathBuf::from("m")));
+    assert!(args.prompt.is_none()); // the prompt still comes from stdin
+
+    // The daemon shares the source and adds no MCP-specific option of its own.
+    let parsed = command(&["daemon", "--config", "a", "--mcp-config", "m"]).unwrap();
+    let Command::Daemon(args) = parsed else {
+        panic!("daemon expected");
+    };
+    assert_eq!(args.source.mcp_config, Some(PathBuf::from("m")));
+    assert!(args.socket.is_none());
+
+    // MCP alone is not an endpoint, and the option is a single-valued path.
+    for args in [
+        vec!["--mcp-config", "m", "hi"],
+        vec!["--config", "a", "--mcp-config"],
+        vec!["--config", "a", "--mcp-config", "--providers", "b"],
+        vec!["daemon", "--config", "a", "--mcp-config", "b", "hi"],
+        vec!["daemon", "status", "--mcp-config", "b"],
+    ] {
+        assert!(command(&args).is_err(), "unexpected acceptance: {args:?}");
+    }
+    let mut duplicate = vec!["--config", "a", "--mcp-config", "x"];
+    duplicate.extend(["--mcp-config", "y"]);
+    assert!(command(&duplicate).is_err());
 }
 
 #[test]
@@ -264,6 +316,11 @@ fn paths_may_be_non_utf8_but_text_must_be_utf8() {
         panic!("daemon expected");
     };
     assert_eq!(args.source.config, Some(PathBuf::from(path.clone())));
+    let mcp_argv = vec!["--config".into(), "--mcp-config".into(), path.clone()];
+    let Command::Run(args) = parse(mcp_argv).unwrap() else {
+        panic!("run expected");
+    };
+    assert_eq!(args.source.mcp_config, Some(PathBuf::from(path.clone())));
     assert!(parse(vec!["subagent".into(), "dispatch".into(), path]).is_err());
 }
 

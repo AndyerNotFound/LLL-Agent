@@ -20,6 +20,8 @@ pub struct NetworkRequest {
     /// remains bounded by RequestLimits::total_timeout_millis and cancellation.
     pub timeout: Option<Duration>,
     pub(crate) idempotency_key: Option<HeaderValue>,
+    /// Set only by the host's explicit event-stream entry point.
+    pub(crate) event_stream: bool,
 }
 
 impl NetworkRequest {
@@ -42,6 +44,7 @@ impl NetworkRequest {
             upload: None,
             timeout: None,
             idempotency_key: None,
+            event_stream: false,
         })
     }
 

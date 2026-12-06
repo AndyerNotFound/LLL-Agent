@@ -78,6 +78,9 @@ impl NetworkStreamResponse {
 
     /// Collect the unread part of this body under the same response-size limit.
     pub fn collect(mut self) -> Result<NetworkResponse, NetworkError> {
+        if self.body.as_ref().is_some_and(|body| body.remaining.is_none()) {
+            return Err(NetworkError::new(NetworkErrorKind::InvalidRequest, "event streams must be consumed as bounded events"));
+        }
         if let Some(error) = self.failure.take() {
             return Err(error);
         }
@@ -121,13 +124,13 @@ impl OpenResponse {
     pub(super) fn new(
         response: Response,
         redirects: usize,
-        max_bytes: usize,
+        max_bytes: Option<usize>,
         io: &NetworkIoConfig,
         attempt_deadline: Instant,
     ) -> Result<Self, NetworkError> {
         if response
             .content_length()
-            .is_some_and(|size| size > max_bytes as u64)
+            .is_some_and(|size| max_bytes.is_some_and(|limit| size > limit as u64))
         {
             return Err(response_too_large());
         }
@@ -140,7 +143,7 @@ impl OpenResponse {
                 pending: Bytes::new(),
                 remaining: max_bytes,
                 chunk_bytes: io.download_buffer_bytes,
-                idle_timeout: Duration::from_millis(io.stream_idle_timeout_millis),
+                idle_timeout: Duration::from_millis(if max_bytes.is_none() { io.event_stream_idle_timeout_millis } else { io.stream_idle_timeout_millis }),
                 attempt_deadline,
             },
         })
@@ -165,7 +168,7 @@ impl OpenResponse {
 struct ResponseBody {
     response: Response,
     pending: Bytes,
-    remaining: usize,
+    remaining: Option<usize>,
     chunk_bytes: usize,
     idle_timeout: Duration,
     attempt_deadline: Instant,
@@ -190,15 +193,18 @@ impl ResponseBody {
             };
             self.pending = chunk;
         }
-        if self.remaining == 0 {
+        if self.remaining == Some(0) {
             return Err(response_too_large());
         }
-        let take = self.pending.len().min(self.chunk_bytes).min(self.remaining);
-        self.remaining -= take;
+        let take = self.pending.len().min(self.chunk_bytes).min(self.remaining.unwrap_or(usize::MAX));
+        if let Some(remaining) = &mut self.remaining { *remaining -= take; }
         Ok(Some(self.pending.split_to(take)))
     }
 
     async fn read_all(&mut self, budget: &Budget) -> Result<Vec<u8>, NetworkError> {
+        if self.remaining.is_none() {
+            return Err(NetworkError::new(NetworkErrorKind::InvalidRequest, "event streams must be consumed as bounded events"));
+        }
         let mut body = Vec::new();
         while let Some(chunk) = self.next(budget).await? {
             body.extend_from_slice(&chunk);

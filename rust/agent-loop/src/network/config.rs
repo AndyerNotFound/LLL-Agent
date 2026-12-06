@@ -456,6 +456,11 @@ pub struct NetworkIoConfig {
     pub download_buffer_bytes: usize,
     /// Maximum wait for the next response data while a body read is pending.
     pub stream_idle_timeout_millis: u64,
+    /// Finite lifetime for explicitly opened SSE event connections (up to 24h).
+    /// Ordinary HTTP requests continue to use RequestLimits.
+    pub event_stream_lifetime_millis: u64,
+    /// Idle budget for long-lived event streams, independent of ordinary bodies.
+    pub event_stream_idle_timeout_millis: u64,
 }
 
 impl Default for NetworkIoConfig {
@@ -466,6 +471,8 @@ impl Default for NetworkIoConfig {
             upload_buffer_bytes: 16 * 1024,
             download_buffer_bytes: 16 * 1024,
             stream_idle_timeout_millis: 30_000,
+            event_stream_lifetime_millis: 3_600_000,
+            event_stream_idle_timeout_millis: 300_000,
         }
     }
 }
@@ -498,6 +505,12 @@ impl NetworkIoConfig {
             return Err(invalid(format!(
                 "io.stream_idle_timeout_millis must be in 1..={MAX_TIMEOUT_MILLIS}"
             )));
+        }
+        if !(1..=86_400_000).contains(&self.event_stream_lifetime_millis) {
+            return Err(invalid("io.event_stream_lifetime_millis must be in 1..=86400000"));
+        }
+        if !(1..=MAX_TIMEOUT_MILLIS).contains(&self.event_stream_idle_timeout_millis) {
+            return Err(invalid("io.event_stream_idle_timeout_millis must be in 1..=3600000"));
         }
         Ok(())
     }

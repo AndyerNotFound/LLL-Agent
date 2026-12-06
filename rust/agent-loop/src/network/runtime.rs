@@ -78,6 +78,10 @@ pub(super) struct Budget {
 impl Budget {
     pub(super) fn new(limits: &RequestLimits, cancellation: CancellationToken) -> Self {
         let timeout = Duration::from_millis(limits.total_timeout_millis);
+        Self::with_duration(timeout, cancellation)
+    }
+
+    pub(super) fn with_duration(timeout: Duration, cancellation: CancellationToken) -> Self {
         let remaining = cancellation.remaining_time().unwrap_or(timeout);
         Self {
             cancellation,

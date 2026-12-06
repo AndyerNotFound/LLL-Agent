@@ -70,6 +70,11 @@ pub(super) async fn send_once(
 ) -> Result<OpenResponse, NetworkError> {
     let configured = Duration::from_millis(config.limits.request_timeout_millis);
     let attempt_deadline = Instant::now() + request.timeout.unwrap_or(configured).min(configured);
+    let event_deadline = if request.event_stream {
+        Instant::now() + Duration::from_millis(config.io.event_stream_lifetime_millis)
+    } else {
+        attempt_deadline
+    };
     let mut current = Cow::Borrowed(request);
     let mut redirects = 0;
     const ATTEMPT_TIMEOUT: &str = "network attempt timed out";
@@ -103,7 +108,7 @@ pub(super) async fn send_once(
                     .request(current.method.clone(), current.url.clone())
                     .headers(current.headers.clone())
                     .body(upload.body)
-                    .timeout(remaining)
+                    .timeout(if request.event_stream { event_deadline.saturating_duration_since(Instant::now()) } else { remaining })
                     .send(),
             )
             .await?
@@ -151,12 +156,15 @@ pub(super) async fn send_once(
             // Drop the old response without buffering an arbitrary redirect body.
             continue;
         }
+        let event_stream = request.event_stream && response.status().is_success()
+            && response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream"));
         return OpenResponse::new(
             response,
             redirects,
-            config.limits.max_response_bytes,
+            if event_stream { None } else { Some(config.limits.max_response_bytes) },
             &config.io,
-            attempt_deadline,
+            if event_stream { event_deadline } else { attempt_deadline },
         );
     }
 }

@@ -10,7 +10,7 @@ use reqwest::{header::HeaderMap, Client, StatusCode};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tokio::sync::OwnedSemaphorePermit;
 
 /// Share this handle with the host's security module. Changes are observed before
@@ -191,6 +191,19 @@ impl ModuleClient {
         }
     }
 
+    /// Open a long-lived SSE response using a finite host-configured lifetime.
+    /// Only text/event-stream responses receive event semantics. The consumer
+    /// must bound individual events; this handle cannot be collected wholesale.
+    /// Destination, proxy, TLS, idle, cancellation and admission policies remain.
+    pub fn open_event_stream(
+        &self,
+        mut request: NetworkRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<NetworkStreamResponse, NetworkError> {
+        request.event_stream = true;
+        self.open_stream(request, cancellation)
+    }
+
     fn submit(
         &self,
         request: NetworkRequest,
@@ -200,7 +213,14 @@ impl ModuleClient {
         policy::validate_request(&request)?;
         let network = self.network.inner.clone();
         let module = self.state.clone();
-        let budget = Arc::new(Budget::new(&network.config.limits, cancellation.clone()));
+        let budget = Arc::new(if request.event_stream {
+            Budget::with_duration(
+                Duration::from_millis(network.config.io.event_stream_lifetime_millis),
+                cancellation.clone(),
+            )
+        } else {
+            Budget::new(&network.config.limits, cancellation.clone())
+        });
         budget.check()?;
         policy::validate_destination(
             &request.url,

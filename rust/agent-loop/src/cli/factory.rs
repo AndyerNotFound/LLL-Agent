@@ -2,10 +2,11 @@
 use super::args::AgentSource;
 use super::settings::Settings;
 use lll_agent_loop::agent::GenericAgent;
+use lll_agent_loop::mcp::McpConfig;
 use lll_agent_loop::openai::OpenAiCompatibleClient;
 use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{
-    CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, SubAgentTool,
+    CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
 };
 use lll_agent_loop::{AgentConfig, ToolRegistry};
 use std::path::Path;
@@ -20,17 +21,46 @@ pub(super) struct ReadyAgent {
     pub(super) max_prompt_bytes: usize,
 }
 
-fn tools() -> ToolRegistry {
+/// Endpoint tools for both endpoint modes.
+///
+/// `query_task` is the read side of background work, so it is registered only when MCP
+/// can dispatch background calls. Without `--mcp-config` the CLI keeps the tool list it
+/// has always had.
+fn cli_tools(mcp: bool) -> ToolRegistry {
     let tools = ToolRegistry::new();
     tools.register(CalculatorTool);
     tools.register(EchoTool);
     tools.register(SubAgentTool);
     tools.register(QuerySubAgentTool);
     tools.register(ControlSubAgentTool);
+    if mcp {
+        tools.register(QueryTaskTool);
+    }
     tools
 }
 
+/// Load the optional MCP document before any endpoint or MCP socket is opened.
+///
+/// The path is made absolute first so the directory recorded for a relative stdio
+/// `cwd` is a real path even when the operator passes a bare file name.
+fn load_mcp(source: &AgentSource) -> Result<Option<McpConfig>, String> {
+    let Some(path) = source.mcp_config.as_deref() else {
+        return Ok(None);
+    };
+    let path =
+        std::path::absolute(path).map_err(|_| "could not resolve the MCP configuration path")?;
+    let config = McpConfig::load(&path).map_err(|_| "could not load a valid MCP configuration")?;
+    Ok(Some(config))
+}
+
+/// Assemble the root agent used by a one-shot run and by the daemon.
+///
+/// An absent MCP document is the empty configuration, so both endpoint paths attach MCP
+/// unconditionally and there is no second code path for the MCP-free case.
 pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
+    let mcp_config = load_mcp(source)?;
+    let tools = cli_tools(mcp_config.is_some());
+    let mcp = mcp_config.unwrap_or_default();
     if let Some(path) = source.providers.as_deref() {
         if source.buffered_request {
             return Err("--buffered-request only applies to --config".into());
@@ -46,9 +76,10 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         let agent = GenericAgent::builder(config)
             .providers(providers)
             .base_dir(path.parent().unwrap_or_else(|| Path::new(".")))
-            .tools(tools())
+            .tools(tools)
             .session(SESSION)
             .agent(ROOT)
+            .mcp(mcp)
             .build()
             .map_err(|_| "could not initialize the provider agent")?;
         return Ok(ReadyAgent {
@@ -83,13 +114,75 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
     };
     let agent = GenericAgent::builder(config)
         .model(Arc::new(model))
-        .tools(tools())
+        .tools(tools)
         .session(SESSION)
         .agent(ROOT)
+        .mcp(mcp)
         .build()
         .map_err(|_| "could not initialize the endpoint agent")?;
     Ok(ReadyAgent {
         agent,
         max_prompt_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn source(mcp_config: Option<PathBuf>) -> AgentSource {
+        AgentSource {
+            config: None,
+            providers: None,
+            mcp_config,
+            buffered_request: false,
+        }
+    }
+
+    #[test]
+    fn mcp_adds_the_background_query_tool_without_dropping_any_other() {
+        let plain = cli_tools(false).names();
+        let has = |name: &str| plain.iter().any(|tool| tool.as_str() == name);
+        // The MCP-free CLI has never exposed query_task; keep that contract.
+        assert!(!has("query_task"));
+        for name in [
+            "calc",
+            "echo",
+            "dispatch_sub_agent",
+            "query_sub_agent",
+            "control_sub_agent",
+        ] {
+            assert!(has(name), "missing {name}");
+        }
+
+        let enabled = cli_tools(true).names();
+        assert!(enabled.iter().any(|tool| tool.as_str() == "query_task"));
+        for name in plain {
+            assert!(enabled.contains(&name), "mcp dropped {name}");
+        }
+    }
+
+    #[test]
+    fn an_absent_document_is_never_read() {
+        assert!(load_mcp(&source(None)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_rejected_document_reports_no_path_and_no_diagnostics() {
+        let path = std::env::temp_dir().join(format!(
+            "lll-agent-mcp-test-{}-{:016x}.json",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        fs::write(&path, b"{\"servers\":\"not a map\"}").expect("write test document");
+        let error = match load_mcp(&source(Some(path.clone()))) {
+            Ok(_) => panic!("an invalid MCP document was accepted"),
+            Err(error) => error,
+        };
+        let _ = fs::remove_file(&path);
+        assert_eq!(error, "could not load a valid MCP configuration");
+        assert!(!error.contains("lll-agent-mcp-test"));
+    }
 }

@@ -281,6 +281,22 @@ impl ToolRegistry {
             .cloned()
     }
 
+    /// Publish a complete external catalog atomically without replacing tools.
+    pub(crate) fn register_batch(&self, entries: Vec<Arc<dyn Tool>>) -> Result<(), String> {
+        let mut pending = BTreeMap::new();
+        for tool in entries {
+            if pending.insert(tool.schema().name, tool).is_some() {
+                return Err("external tool catalog contains a duplicate name".into());
+            }
+        }
+        let mut tools = self.tools.write().map_err(|_| "tool registry poisoned")?;
+        if pending.keys().any(|name| tools.contains_key(name)) {
+            return Err("external tool catalog conflicts with an existing tool".into());
+        }
+        tools.extend(pending);
+        Ok(())
+    }
+
     /// A separate registry view sharing only tool implementations, not the map.
     /// Descendant allowlists can narrow permissions but cannot mutate the parent.
     pub(crate) fn restricted(&self, names: &[String]) -> Self {

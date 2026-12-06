@@ -24,6 +24,7 @@
 use crate::agent_loop::{AgentLoop, AgentRuntime, RunResult};
 use crate::config::AgentConfig;
 use crate::inbox::{Inbox, Take};
+use crate::mcp::McpConfig;
 use crate::model::ModelClient;
 use crate::providers::{ProviderRouter, ProvidersConfig};
 use crate::tool::{Tool, ToolRegistry};
@@ -36,6 +37,8 @@ pub const PIPELINE: &str = "user input -> provider routing -> network -> harness
 
 /// A foreground agent with its runtime and conversation state.
 pub struct GenericAgent {
+    // Drop this guard before releasing runtime handles retained by workers.
+    _mcp_lifetime: crate::mcp::Lifetime,
     runtime: AgentRuntime,
     agent: AgentLoop,
 }
@@ -50,6 +53,8 @@ pub struct GenericAgentBuilder {
     providers: Option<ProvidersConfig>,
     model: Option<Arc<dyn ModelClient>>,
     tools: ToolRegistry,
+    mcp: McpConfig,
+    approval_handler: Option<Arc<dyn crate::tool::ApprovalHandler>>,
     system_prompt: Option<String>,
     session_id: String,
     agent_id: String,
@@ -64,6 +69,8 @@ impl GenericAgent {
             providers: None,
             model: None,
             tools: ToolRegistry::new(),
+            mcp: McpConfig::default(),
+            approval_handler: None,
             system_prompt: None,
             session_id: "default".into(),
             agent_id: "main".into(),
@@ -142,6 +149,12 @@ impl GenericAgentBuilder {
         self
     }
 
+    /// Connect explicitly configured MCP servers and register their tool adapters.
+    pub fn mcp(mut self, config: McpConfig) -> Self {
+        self.mcp = config;
+        self
+    }
+
     pub fn register<T: Tool + 'static>(self, tool: T) -> Self {
         self.tools.register(tool);
         self
@@ -149,6 +162,12 @@ impl GenericAgentBuilder {
 
     pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.system_prompt = Some(prompt.into());
+        self
+    }
+
+    /// Install the host's approval policy instead of the default AutoApprove.
+    pub fn approval_handler(mut self, handler: Arc<dyn crate::tool::ApprovalHandler>) -> Self {
+        self.approval_handler = Some(handler);
         self
     }
 
@@ -212,12 +231,21 @@ impl GenericAgentBuilder {
                 return Err("generic agent needs a provider config or an explicit model".into())
             }
         };
-        let runtime = AgentRuntime::new(self.config, model, self.tools);
+        if !self.mcp.servers.is_empty() {
+            self.mcp.prepare_network(&mut self.config.network)?;
+        }
+        let runtime = match self.approval_handler {
+            Some(approval) => AgentRuntime::with_components(
+                self.config, model, self.tools, crate::task::TaskStore::new(), Inbox::new(), approval,
+            ),
+            None => AgentRuntime::new(self.config, model, self.tools),
+        };
+        let mcp_lifetime = crate::mcp::install(&runtime, self.mcp)?;
         let mut agent = runtime.new_loop(self.session_id, self.agent_id, 0, true);
         if let Some(prompt) = self.system_prompt {
             agent.set_system_prompt(prompt);
         }
-        Ok(GenericAgent { runtime, agent })
+        Ok(GenericAgent { _mcp_lifetime: mcp_lifetime, runtime, agent })
     }
 }
 

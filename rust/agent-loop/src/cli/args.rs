@@ -21,13 +21,17 @@ Usage: lll-agent --config PATH [--buffered-request] [PROMPT]
 
 The daemon stays in the foreground. Clients never start a daemon automatically.
 Both endpoint modes register calc, echo, dispatch_sub_agent, query_sub_agent,
-and control_sub_agent (not query_task). Missing prompts are read from piped stdin.
-Use -- before a positional prompt beginning with a hyphen.
+and control_sub_agent. --mcp-config additionally registers query_task and the
+configured MCP tools; without it query_task stays unregistered. Missing prompts
+are read from piped stdin. Use -- before a positional prompt beginning with a
+hyphen.
 
 Endpoint options:
   --config PATH           One OpenAI-compatible endpoint in JSON.
   --providers PATH        Provider routes and credentials in JSON or YAML.
   --buffered-request      Content-Length upload (only with --config).
+  --mcp-config PATH       Optional MCP servers document in JSON. Applies to
+                          --config and --providers, one-shot and daemon.
 
 Dispatch options:
   --task TEXT             Task instead of a positional prompt or piped stdin.
@@ -66,6 +70,8 @@ pub(super) enum Command {
 pub(super) struct AgentSource {
     pub(super) config: Option<PathBuf>,
     pub(super) providers: Option<PathBuf>,
+    /// Independent of the endpoint source: it selects MCP servers, not a model.
+    pub(super) mcp_config: Option<PathBuf>,
     pub(super) buffered_request: bool,
 }
 
@@ -140,6 +146,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
 fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static str> {
     let mut config = None;
     let mut providers = None;
+    let mut mcp_config = None;
     let mut buffered_request = false;
     let mut socket = None;
     let mut prompt = None;
@@ -161,6 +168,11 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
                 Some("--providers") => {
                     unique(&mut seen, "providers")?;
                     providers = Some(path_value(&mut args)?);
+                    continue;
+                }
+                Some("--mcp-config") => {
+                    unique(&mut seen, "mcp-config")?;
+                    mcp_config = Some(path_value(&mut args)?);
                     continue;
                 }
                 Some("--buffered-request") => {
@@ -196,6 +208,7 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     let source = AgentSource {
         config,
         providers,
+        mcp_config,
         buffered_request,
     };
     if daemon {

@@ -195,3 +195,46 @@ fn providers_config_feeds_the_generic_pipeline() {
     );
     assert_eq!(server.hits(), 1);
 }
+
+#[test]
+fn mcp_config_adds_the_background_query_tool_to_the_endpoint_tools() {
+    let server = MockServer::spawn(|_, _| {
+        Reply::with_headers(
+            200,
+            &[("content-type", "application/json")],
+            br#"{"choices":[{"message":{"content":"mcp answer"}}]}"#,
+        )
+    });
+    let config = ConfigFile::new(json!({
+        "base_url": server.url("/v1"),
+        "model": "test-model",
+        "api_key_env": null,
+        "network": { "trusted_http_hosts": ["127.0.0.1"], "io": {"worker_threads": 1} },
+    }));
+    // An empty server map still selects MCP: the document loads, so the CLI adds the
+    // background read tool on top of the endpoint tools.
+    let mcp = ConfigFile::new(json!({"servers": {}}));
+    let output = cli()
+        .arg("--config")
+        .arg(&config.0)
+        .arg("--mcp-config")
+        .arg(&mcp.0)
+        .arg("hello")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"mcp answer\n");
+    assert_eq!(server.hits(), 1);
+
+    let body: Value = serde_json::from_slice(&server.requests()[0].body).unwrap();
+    let names: Vec<&str> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool.pointer("/function/name"))
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(names.contains(&"query_task"));
+    assert!(names.contains(&"calc"));
+    assert!(names.contains(&"control_sub_agent"));
+}
