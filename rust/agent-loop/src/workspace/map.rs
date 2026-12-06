@@ -359,3 +359,4 @@ mod tests {
         assert!(!symbols.iter().any(|symbol| symbol.contains("nested")));
         assert!(top_level_symbols(Path::new("x.md"), "fn a()").is_empty());
     }
+}
