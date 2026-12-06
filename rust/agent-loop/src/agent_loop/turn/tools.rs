@@ -1,0 +1,59 @@
+use super::AgentLoop;
+use crate::harness::Harness;
+use crate::model::ToolCall;
+use crate::tool::ToolContext;
+use crate::tool_loop::ToolLoop;
+
+impl AgentLoop {
+    pub(super) fn world_is_observable(&self) -> bool {
+        !self.is_aborted()
+            && self.runtime.active_background_count() == 0
+            && !self
+                .runtime
+                .inbox()
+                .has_running_tools(&self.session_id, &self.agent_id)
+    }
+
+    pub(super) fn run_tool_batch(&mut self, context: &ToolContext, calls: &[ToolCall]) {
+        let review_requested = self
+            .optimizer
+            .as_ref()
+            .is_some_and(|optimizer| calls.iter().any(|call| optimizer.is_review(call)));
+        if review_requested {
+            if let Some(optimizer) = &mut self.optimizer {
+                if let [call] = calls {
+                    let admission = context.inbox.admit_tool(
+                        &context.session_id,
+                        &context.agent_id,
+                        &context.cancellation,
+                    );
+                    let result = match admission {
+                        Ok(_guard) => optimizer.review(call),
+                        Err(reason) => {
+                            optimizer.record_unstarted(call);
+                            ToolLoop::skipped(call, reason)
+                        }
+                    };
+                    self.messages.extend(Harness::tool_messages(&[result]));
+                } else {
+                    let results = optimizer.reject_mixed_review(calls);
+                    self.messages.extend(Harness::tool_messages(&results));
+                }
+            }
+            return;
+        }
+
+        let outcomes = Harness::dispatch_tools_tracked(context, calls);
+        let results: Vec<_> = outcomes
+            .iter()
+            .map(|outcome| outcome.result.clone())
+            .collect();
+        self.messages.extend(Harness::tool_messages(&results));
+        if self.optimizer.is_some() {
+            let observable = self.world_is_observable();
+            if let Some(optimizer) = &mut self.optimizer {
+                optimizer.after_batch(calls, &outcomes, observable, &mut self.messages);
+            }
+        }
+    }
+}

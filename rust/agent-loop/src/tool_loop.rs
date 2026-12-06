@@ -3,7 +3,8 @@ use crate::model::ToolCall;
 use crate::task_key;
 use crate::tool::{ToolContext, ToolExecutionMode, ToolResult};
 use std::cell::Cell;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 /// Result text for a call that was skipped before it started.
@@ -19,6 +20,43 @@ const SKIPPED_INTERRUPT: &str = "tool call skipped before execution: feedback in
 const SKIPPED_EXPIRED: &str =
     "tool timed out before execution; cancellation requested: inherited deadline expired";
 const SKIPPED_CANCELLED: &str = "tool batch cancelled";
+
+/// One tool result and whether the foreground body or background dispatch began.
+pub(crate) struct ToolExecution {
+    pub(crate) result: ToolResult,
+    pub(crate) started: bool,
+}
+
+/// The start and timeout paths race for the same slot. Once closed, a worker
+/// that has yet to claim the slot cannot start after the batch returns.
+#[derive(Default)]
+struct ExecutionStart(AtomicU8);
+
+impl ExecutionStart {
+    const READY: u8 = 0;
+    const STARTED: u8 = 1;
+    const CLOSED: u8 = 2;
+
+    fn begin(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::READY,
+                Self::STARTED,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_ok()
+    }
+
+    fn close(&self) -> bool {
+        self.0.compare_exchange(
+            Self::READY,
+            Self::CLOSED,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) == Err(Self::STARTED)
+    }
+}
 
 thread_local! { static ON_TOOL_WORKER: Cell<bool> = const { Cell::new(false) }; }
 
@@ -49,6 +87,16 @@ impl Drop for ToolWorkerGuard {
 pub struct ToolLoop;
 impl ToolLoop {
     pub fn execute_batch(context: &ToolContext, calls: &[ToolCall]) -> Vec<ToolResult> {
+        Self::execute_batch_tracked(context, calls)
+            .into_iter()
+            .map(|execution| execution.result)
+            .collect()
+    }
+
+    pub(crate) fn execute_batch_tracked(
+        context: &ToolContext,
+        calls: &[ToolCall],
+    ) -> Vec<ToolExecution> {
         if calls.is_empty() {
             return Vec::new();
         }
@@ -61,11 +109,20 @@ impl ToolLoop {
                 .map(|call| {
                     let mut nested = context.clone();
                     nested.cancellation = context.cancellation.child();
-                    Self::execute_one(&nested, call)
+                    let start = ExecutionStart::default();
+                    let result = Self::execute_one_tracked(&nested, call, &start);
+                    ToolExecution {
+                        result,
+                        started: start.close(),
+                    }
                 })
                 .collect();
         }
 
+        let starts: Arc<[ExecutionStart]> = (0..calls.len())
+            .map(|_| ExecutionStart::default())
+            .collect::<Vec<_>>()
+            .into();
         let mut ordered: Vec<Option<ToolResult>> = vec![None; calls.len()];
         let width = context.config.max_tool_parallelism.max(1);
         for base in (0..calls.len()).step_by(width) {
@@ -93,11 +150,12 @@ impl ToolLoop {
             for (offset, call) in calls[base..end].iter().cloned().enumerate() {
                 let index = base + offset;
                 let tx = sender.clone();
+                let starts = starts.clone();
                 let mut ctx = context.clone();
                 ctx.cancellation = chunk.child();
                 pool.execute(move || {
                     let _guard = ToolWorkerGuard::enter();
-                    let result = Self::execute_one(&ctx, &call);
+                    let result = Self::execute_one_tracked(&ctx, &call, &starts[index]);
                     let _ = tx.send((index, result));
                 });
             }
@@ -125,6 +183,7 @@ impl ToolLoop {
                         };
                         for index in base..end {
                             if ordered[index].is_none() {
+                                starts[index].close();
                                 ordered[index] =
                                     Some(ToolResult::err(&calls[index], error.clone()));
                             }
@@ -138,13 +197,24 @@ impl ToolLoop {
         ordered
             .into_iter()
             .zip(calls)
-            .map(|(result, call)| {
-                result.unwrap_or_else(|| ToolResult::err(call, "tool worker returned no result"))
+            .zip(starts.iter())
+            .map(|((result, call), start)| ToolExecution {
+                result: result
+                    .unwrap_or_else(|| ToolResult::err(call, "tool worker returned no result")),
+                started: start.close(),
             })
             .collect()
     }
 
     pub fn execute_one(context: &ToolContext, call: &ToolCall) -> ToolResult {
+        Self::execute_one_tracked(context, call, &ExecutionStart::default())
+    }
+
+    fn execute_one_tracked(
+        context: &ToolContext,
+        call: &ToolCall,
+        start: &ExecutionStart,
+    ) -> ToolResult {
         if let Some(reason) = Self::blocked(context) {
             return Self::skipped(call, reason);
         }
@@ -187,6 +257,9 @@ impl ToolLoop {
                 Ok(admission) => admission,
                 Err(reason) => return Self::skipped(call, reason),
             };
+            if !start.begin() {
+                return Self::skipped(call, ToolBlocked::TimedOut);
+            }
             return match tool.execute(&foreground, call) {
                 Ok(result) => result,
                 Err(error) => ToolResult::err(call, error),
@@ -222,6 +295,9 @@ impl ToolLoop {
             Ok(admission) => admission,
             Err(reason) => return Self::skipped(call, reason),
         };
+        if !start.begin() {
+            return Self::skipped(call, ToolBlocked::TimedOut);
+        }
         let dispatch = match context.runtime.dispatch_task(
             context.session_id.clone(),
             context.agent_id.clone(),
@@ -269,7 +345,7 @@ impl ToolLoop {
         )
     }
 
-    fn skipped(call: &ToolCall, reason: ToolBlocked) -> ToolResult {
+    pub(crate) fn skipped(call: &ToolCall, reason: ToolBlocked) -> ToolResult {
         ToolResult::err(
             call,
             match reason {

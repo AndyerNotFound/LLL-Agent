@@ -20,6 +20,11 @@ pub struct AgentConfig {
     pub task_status_queue_limit: usize,
     pub context_token_limit: usize,
     pub keep_recent_messages: usize,
+    /// Enable session-local tool review and host-verified trajectory analysis.
+    pub self_optimization: bool,
+    /// Maximum number of checkpoints for one goal, including the terminal checkpoint.
+    /// Zero disables path search. The optimizer also enforces an internal safety bound.
+    pub max_world_states: usize,
     pub tool_timeout_millis: u64,
     pub subagent_timeout_millis: u64,
     pub model: String,
@@ -42,6 +47,8 @@ impl Default for AgentConfig {
             task_status_queue_limit: 16,
             context_token_limit: 24_000,
             keep_recent_messages: 8,
+            self_optimization: false,
+            max_world_states: 256,
             tool_timeout_millis: 60_000,
             subagent_timeout_millis: 300_000,
             model: "demo-model".into(),

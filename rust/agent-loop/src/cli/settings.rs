@@ -16,6 +16,7 @@ pub(super) struct Settings {
     pub(super) api_key_env: Option<String>,
     pub(super) stream_request: bool,
     pub(super) stream_response: bool,
+    pub(super) self_optimization: bool,
     pub(super) network: NetworkConfig,
 }
 
@@ -27,6 +28,7 @@ impl Default for Settings {
             api_key_env: Some(API_KEY_ENV.into()),
             stream_request: true,
             stream_response: true,
+            self_optimization: false,
             network: NetworkConfig {
                 strict_security: true,
                 ..NetworkConfig::default()

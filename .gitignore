@@ -3,6 +3,7 @@ out/
 out-test/
 sources.txt
 test-sources.txt
+rust/agent-loop/target/
 *.class
 
 # Android / Gradle
