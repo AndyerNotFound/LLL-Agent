@@ -3,7 +3,12 @@
 //! system-temp locations that must never be used or created.
 
 use serde_json::Value;
-use std::{fs, path::{Path, PathBuf}, process::{Command, Output}};
+use std::{fs, path::PathBuf, process::{Command, Output}};
+
+// `Path` only appears in the Unix sandbox helpers below; on Windows the bare
+// import is unused and `-D warnings` turns that into a build failure.
+#[cfg(unix)]
+use std::path::Path;
 
 /// Fixed fake credential: no code path may echo it back.
 const CANARY: &str = "test-secret-must-never-appear";
