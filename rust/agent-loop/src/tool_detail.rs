@@ -22,7 +22,7 @@ use std::borrow::Cow;
 ///
 /// The value is deliberately small: the body only tells the model what it asked for,
 /// while the tool already ran with the complete arguments before this reduction.
-pub const PARTIAL_ARGUMENTS_BYTES: usize = 512;
+pub(crate) const PARTIAL_ARGUMENTS_BYTES: usize = 512;
 
 /// Longest individual string value kept inside a partial argument body.
 const PARTIAL_ARGUMENT_STRING_CHARS: usize = 64;
@@ -53,7 +53,7 @@ impl ToolDetail {
 /// is not JSON, or still too large after shortening, collapses to a marker object.
 /// The result is always parseable JSON, which every supported provider needs to
 /// replay the assistant turn.
-pub fn partial_arguments(arguments: &str) -> String {
+pub(crate) fn partial_arguments(arguments: &str) -> String {
     let trimmed = arguments.trim();
     if trimmed.is_empty() {
         return "{}".into();
@@ -89,12 +89,12 @@ fn shorten_strings(value: &mut Value) {
 ///
 /// `ToolResult::render` is the single producer of tool message content, so the
 /// prefix is a stable contract rather than a guess about arbitrary tool text.
-pub fn is_error_content(content: &str) -> bool {
+fn is_error_content(content: &str) -> bool {
     content.starts_with("ERROR:")
 }
 
 /// What the host receives as the live text of one tool take.
-pub fn take_text(result_text: &str, error: bool, detail: ToolDetail) -> String {
+pub(crate) fn take_text(result_text: &str, error: bool, detail: ToolDetail) -> String {
     if detail.keeps_successful_output() || error {
         result_text.into()
     } else {
@@ -104,7 +104,7 @@ pub fn take_text(result_text: &str, error: bool, detail: ToolDetail) -> String {
 }
 
 /// The request body carried by one tool take.
-pub fn take_arguments(call: &ToolCall, detail: ToolDetail) -> String {
+pub(crate) fn take_arguments(call: &ToolCall, detail: ToolDetail) -> String {
     if detail.keeps_successful_output() {
         call.function.arguments.clone()
     } else {

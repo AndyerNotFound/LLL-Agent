@@ -6,10 +6,11 @@
 //! such as approval, cancellation, deadlines, and foreground/background routing stays
 //! in the existing tool layer.
 
-use crate::inbox::{Inbox, TaskStatusUpdate};
+use crate::inbox::{Inbox, TaskStatusUpdate, ToolTake};
 use crate::model::{Message, Reply, ToolCall, Usage};
 use crate::task_list::TaskListNotice;
 use crate::tool::{ToolContext, ToolResult};
+use crate::tool_detail::{take_arguments, take_text, ToolDetail};
 use crate::tool_loop::{ToolExecution, ToolLoop};
 
 /// A normalized assistant reply split into its conversational and dispatch parts.
@@ -67,10 +68,39 @@ impl Harness {
     }
 
     /// Convert tool results into assistant-history tool messages in call order.
+    ///
+    /// This deliberately keeps the complete outcome even when the serving provider
+    /// withholds details. Only the request built for that provider is reduced; local
+    /// history, compaction and a later permissive provider keep the full result.
     pub fn tool_messages(results: &[ToolResult]) -> Vec<Message> {
         results
             .iter()
             .map(|result| Message::tool(&result.call_id, &result.name, result.render()))
+            .collect()
+    }
+
+    /// Build the host-facing takes for one finished tool batch.
+    ///
+    /// The text and request body follow the serving provider's [`ToolDetail`] policy,
+    /// so the host receives a failure in full and only an acknowledgement plus a
+    /// bounded partial body for a successful call. Publishing stays with the caller,
+    /// which owns the session, agent and turn addressing.
+    pub fn tool_takes(
+        turn: u64,
+        calls: &[ToolCall],
+        results: &[ToolResult],
+        detail: ToolDetail,
+    ) -> Vec<ToolTake> {
+        calls
+            .iter()
+            .zip(results)
+            .map(|(call, result)| ToolTake {
+                turn,
+                tool: result.name.clone(),
+                call_id: result.call_id.clone(),
+                text: take_text(&result.render(), result.error, detail),
+                arguments: Some(take_arguments(call, detail)),
+            })
             .collect()
     }
 
@@ -133,7 +163,8 @@ mod tests {
         Message, ModelClient, ModelFailure, ModelFailureKind, Reply, ToolCall, Usage,
     };
     use crate::task::{TaskKind, TaskMode, TaskState};
-    use crate::tool::{CancellationToken, ToolContext, ToolRegistry};
+    use crate::tool::{CancellationToken, ToolContext, ToolRegistry, ToolResult};
+    use crate::tool_detail::ToolDetail;
     use crate::tools::EchoTool;
     use crate::RunStatus;
     use serde_json::{json, Value};
@@ -286,6 +317,22 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("OK: world"));
+    }
+
+    #[test]
+    fn host_takes_apply_the_serving_provider_policy() {
+        let calls = [tool_call("echo-1", "echo", r#"{"text":"hello"}"#)];
+        let results = [ToolResult::ok(&calls[0], "hello")];
+
+        let full = Harness::tool_takes(4, &calls, &results, ToolDetail::Full);
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].turn, 4);
+        assert_eq!(full[0].text, "OK: hello");
+        assert_eq!(full[0].arguments.as_deref(), Some(r#"{"text":"hello"}"#));
+
+        let reduced = Harness::tool_takes(4, &calls, &results, ToolDetail::ErrorsOnly);
+        assert_eq!(reduced[0].text, "OK: tool output withheld (9 bytes)");
+        assert_eq!(reduced[0].arguments.as_deref(), Some(r#"{"text":"hello"}"#));
     }
 
     #[test]

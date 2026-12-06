@@ -3,7 +3,7 @@ use crate::harness::Harness;
 use crate::model::ToolCall;
 use crate::task_list::{ToolObservation, TASK_LIST_TOOL};
 use crate::tool::{ToolContext, ToolResult};
-use crate::tool_detail::{self, ToolDetail};
+use crate::tool_detail::ToolDetail;
 use crate::tool_loop::ToolLoop;
 
 impl AgentLoop {
@@ -11,18 +11,10 @@ impl AgentLoop {
         if !self.foreground {
             return;
         }
-        for (call, result) in calls.iter().zip(results) {
-            self.runtime.inbox().publish_tool_result(
-                &self.session_id,
-                &self.agent_id,
-                crate::inbox::ToolTake {
-                    turn: self.turn_id,
-                    tool: result.name.clone(),
-                    call_id: result.call_id.clone(),
-                    text: tool_detail::take_text(&result.render(), result.error, detail),
-                    arguments: Some(tool_detail::take_arguments(call, detail)),
-                },
-            );
+        for take in Harness::tool_takes(self.turn_id, calls, results, detail) {
+            self.runtime
+                .inbox()
+                .publish_tool_result(&self.session_id, &self.agent_id, take);
         }
     }
 
