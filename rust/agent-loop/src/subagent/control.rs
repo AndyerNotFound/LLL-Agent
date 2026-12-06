@@ -43,7 +43,7 @@ impl Supervisor {
                 let approval_access = request.action == ControlAction::Approval
                     && entry.snapshot.approvals.iter().any(|a| {
                         a.approver == assigned
-                            && request.approval_id.as_deref().map_or(true, |id| a.id == id)
+                            && request.approval_id.as_deref().is_none_or(|id| a.id == id)
                     });
                 if entry.snapshot.parent_uid != actor && !approval_access {
                     return Err("sub-agent not found or not accessible to this actor".into());
@@ -435,7 +435,7 @@ fn validate_control(request: &ControlRequest) -> Result<(), String> {
             if request
                 .message
                 .as_ref()
-                .map_or(true, |message| message.trim().is_empty()) =>
+                .is_none_or(|message| message.trim().is_empty()) =>
         {
             return Err("send_message requires a nonempty message".into())
         }

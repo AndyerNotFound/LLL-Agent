@@ -8,7 +8,7 @@ pub(super) fn validate_url_shape(url: &Url) -> Result<(), NetworkError> {
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
-        || url.port_or_known_default().map_or(true, |port| port == 0)
+        || url.port_or_known_default().is_none_or(|port| port == 0)
     {
         return Err(NetworkError::new(
             NetworkErrorKind::InvalidRequest,
@@ -86,7 +86,7 @@ pub(super) fn validate_proxy(route: &ProxyRoute) -> Result<Option<Url>, NetworkE
         || !matches!(parsed.path(), "" | "/")
         || parsed
             .port_or_known_default()
-            .map_or(true, |port| port == 0)
+            .is_none_or(|port| port == 0)
         || password.is_some() && username.is_none()
         || username
             .as_ref()

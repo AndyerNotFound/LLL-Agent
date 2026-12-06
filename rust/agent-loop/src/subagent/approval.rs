@@ -188,7 +188,7 @@ impl Supervisor {
         for request in &mut entry.snapshot.approvals {
             if request.status == ApprovalStatus::Pending
                 && request.approver == assigned
-                && id.map_or(true, |id| request.id == id)
+                && id.is_none_or(|id| request.id == id)
             {
                 request.status = match decision {
                     ApprovalDecision::Approve => ApprovalStatus::Approved,

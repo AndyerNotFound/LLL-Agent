@@ -111,7 +111,7 @@ impl NetworkRequest {
     }
 
     pub(super) fn can_reopen_body(&self) -> bool {
-        self.upload.as_ref().map_or(true, Upload::can_reopen)
+        self.upload.as_ref().is_none_or(Upload::can_reopen)
     }
 
     /// Only use when the destination documents server-side deduplication for
