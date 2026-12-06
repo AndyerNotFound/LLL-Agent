@@ -146,7 +146,9 @@ impl Daemon {
             .arg(if providers { "--providers" } else { "--config" })
             .arg(config)
             .arg("--socket")
-            .arg(&path);
+            .arg(&path)
+            .arg("--state-dir")
+            .arg(path.parent().unwrap().join("state"));
         Self::spawn(command, path)
     }
     fn spawn(mut command: Command, path: PathBuf) -> Self {
