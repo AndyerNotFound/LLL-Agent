@@ -1447,8 +1447,13 @@ mod tests {
         }
         assert!(!budget.admit());
         // Age the window past its length instead of sleeping for a real minute.
-        budget.window_start = Some(Instant::now() - RECONNECT_WINDOW);
-        assert!(budget.admit(), "a new window must restore the full budget");
+        // `checked_sub` keeps the test from panicking on a machine whose uptime is
+        // shorter than the window.
+        let aged = Instant::now().checked_sub(RECONNECT_WINDOW);
+        if let Some(aged) = aged {
+            budget.window_start = Some(aged);
+            assert!(budget.admit(), "a new window must restore the full budget");
+        }
     }
 
     #[test]
