@@ -139,12 +139,12 @@ impl AgentRuntime {
     }
 
     pub(crate) fn tool_allowed(&self, session: &str, agent: &str, name: &str) -> bool {
-        self.subagent_supervisor()
-            .preset(session, agent)
-            .map_or(!agent.starts_with("agent-"), |preset| {
-                preset.parent.is_none()
-                    || preset.allowed_tools.iter().any(|tool| tool == name)
-            })
+        self.subagent_supervisor().preset(session, agent).map_or(
+            !agent.starts_with("agent-"),
+            |preset| {
+                preset.parent.is_none() || preset.allowed_tools.iter().any(|tool| tool == name)
+            },
+        )
     }
 
     pub(crate) fn scope_subagent_schemas(

@@ -251,7 +251,6 @@ fn raw_request_protocol_never_grants_the_user_actor_to_a_model() {
     );
 }
 
-
 #[test]
 fn host_registration_after_root_creation_only_reaches_new_delegations() {
     let (entered, _ready) = mpsc::channel();
@@ -282,12 +281,18 @@ fn host_registration_after_root_creation_only_reaches_new_delegations() {
         },
     };
     let root_result = lll_agent_loop::tool_loop::ToolLoop::execute_one(&context, &call);
-    assert!(!root_result.error, "root must retain the live host registry");
+    assert!(
+        !root_result.error,
+        "root must retain the live host registry"
+    );
     assert_eq!(effects.load(Ordering::SeqCst), 1);
 
     let old_context = runtime.subagent_context("s", &old_child.uid).unwrap();
     let old_result = lll_agent_loop::tool_loop::ToolLoop::execute_one(&old_context, &call);
-    assert!(old_result.error, "existing child permissions must not widen");
+    assert!(
+        old_result.error,
+        "existing child permissions must not widen"
+    );
     assert_eq!(effects.load(Ordering::SeqCst), 1);
 
     let new_child = runtime

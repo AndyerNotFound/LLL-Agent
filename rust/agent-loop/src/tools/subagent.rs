@@ -148,8 +148,7 @@ pub(super) fn strict_request<T: DeserializeOwned>(
         "" => "{}",
         raw => raw,
     };
-    serde_json::from_str(raw)
-        .map_err(|_| format!("{tool}: arguments do not match the tool schema"))
+    serde_json::from_str(raw).map_err(|_| format!("{tool}: arguments do not match the tool schema"))
 }
 
 fn field_problem(value: &Value, field: &ArgField) -> Option<String> {
