@@ -131,12 +131,11 @@ impl AgentLoop {
         let mut prefix = vec![CompactionPlanner::summary_message(&text)];
         // Learned optimizer memory is state, not history: it survives the region it was
         // derived from instead of being summarized away.
-        prefix.extend(
-            region
-                .iter()
-                .filter(|message| optimization::is_memory(message))
-                .cloned(),
-        );
+        for message in &region {
+            if optimization::is_memory(message) {
+                prefix.push(message.clone());
+            }
+        }
         let summary_tokens = prefix
             .iter()
             .map(ContextCompactor::message_tokens)

@@ -621,6 +621,7 @@ impl Outbox {
             ticket,
             admission,
             since,
+            claimed: false,
         }
     }
 
@@ -1300,7 +1301,10 @@ mod tests {
             let order = order.clone();
             std::thread::spawn(move || {
                 let _permit = outbox
-                    .submit(OutboxRequest::tool("overtaker"), &CancellationToken::default())
+                    .submit(
+                        OutboxRequest::tool("overtaker"),
+                        &CancellationToken::default(),
+                    )
                     .expect("queued admission");
                 order.lock().expect("order").push("overtaker");
             })

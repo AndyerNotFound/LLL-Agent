@@ -962,7 +962,9 @@ impl AgentLoop {
 
     /// The installed compaction, including what it replaced and its report.
     pub fn compaction(&self) -> Option<&crate::compaction::CompactionReport> {
-        self.compaction.as_ref().map(|compaction| &compaction.report)
+        self.compaction
+            .as_ref()
+            .map(|compaction| &compaction.report)
     }
 
     pub fn config(&self) -> &AgentConfig {
@@ -1022,7 +1024,7 @@ mod tests {
     use super::*;
     use crate::compaction::RetainRule;
     use crate::feedback::{FeedbackAction, FeedbackDelivery, FeedbackSignal, FeedbackSpec};
-    use crate::model::{FunctionCall, ModelFailure, Reply, ToolCall};
+    use crate::model::{FunctionCall, ModelFailure, ModelFailureKind, Reply, ToolCall};
     use crate::tool::ToolRegistry;
     use serde_json::Value;
     use std::collections::VecDeque;
@@ -1820,7 +1822,10 @@ mod tests {
         assert_eq!(first.prompt_tokens, 5_000);
         assert_eq!(first.threshold_tokens, 1_000);
         assert_eq!(first.retain, RetainRule::Messages { count: 1 });
-        assert_eq!(first.summarized_messages, 1, "only the user turn was replaced");
+        assert_eq!(
+            first.summarized_messages, 1,
+            "only the user turn was replaced"
+        );
         assert!(first.summary_tokens > 0);
 
         // The second pass folds the previous summary in instead of stacking summaries:
@@ -1887,12 +1892,9 @@ mod tests {
 
         assert_eq!(result.status, RunStatus::Completed);
         assert!(result.compactions.is_empty());
-        assert!(model
-            .prompts()
+        assert!(model.prompts().iter().all(|prompt| prompt
             .iter()
-            .all(|prompt| prompt
-                .iter()
-                .all(|message| !message.text().contains("SUMMARY-OF-EARLIER-TURNS"))));
+            .all(|message| !message.text().contains("SUMMARY-OF-EARLIER-TURNS"))));
     }
 
     #[test]
@@ -1938,7 +1940,11 @@ mod tests {
                     message: if *steps == 1 {
                         Message::assistant_calls(
                             None,
-                            vec![tool_call("call-1", "echo", serde_json::json!({"text": "x"}))],
+                            vec![tool_call(
+                                "call-1",
+                                "echo",
+                                serde_json::json!({"text": "x"}),
+                            )],
                         )
                     } else {
                         Message::assistant("continued anyway")
@@ -2070,7 +2076,10 @@ mod tests {
         // already committed to, so the pass still runs before the loop exits.
         assert_eq!(result.compactions.len(), 1);
         let snapshot = runtime.outbox_snapshot();
-        assert_eq!(snapshot.compaction_queued, 0, "no reservation may be stranded");
+        assert_eq!(
+            snapshot.compaction_queued, 0,
+            "no reservation may be stranded"
+        );
         assert_eq!(snapshot.compaction_running, 0);
         assert_eq!(snapshot.stats.cancelled, 0);
     }

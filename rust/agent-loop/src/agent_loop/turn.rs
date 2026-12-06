@@ -10,9 +10,7 @@ use crate::context_compactor::ContextCompactor;
 use crate::feedback::FeedbackSignal;
 use crate::harness::Harness;
 use crate::inbox::{AttemptBlocked, AttemptVerdict};
-use crate::model::{
-    Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage,
-};
+use crate::model::{Message, ModelContext, ModelFailure, ModelFailureKind, Reply, Role, Usage};
 use crate::optimization;
 use crate::tool::{CancellationToken, ToolContext};
 use prompt::Prompt;
@@ -284,7 +282,11 @@ impl AgentLoop {
                     Ok(Some(report)) => {
                         progress.compactions.push(report);
                         if let Err(error) = self.observe_context() {
-                            return self.result(RunStatus::Error, Some(error.to_string()), progress);
+                            return self.result(
+                                RunStatus::Error,
+                                Some(error.to_string()),
+                                progress,
+                            );
                         }
                     }
                     // No compaction was queued, or the summary failed. Either way the

@@ -108,11 +108,7 @@ impl CompactionConfig {
     /// True when any threshold is configured, so the loop must consult
     /// [`Self::policy_for`] before each step.
     pub fn is_enabled(&self) -> bool {
-        self.threshold_tokens > 0
-            || self
-                .models
-                .values()
-                .any(|rule| rule.threshold_tokens > 0)
+        self.threshold_tokens > 0 || self.models.values().any(|rule| rule.threshold_tokens > 0)
     }
 
     /// Offline validation. Diagnostics never echo configured values.
@@ -350,7 +346,10 @@ mod tests {
             + ContextCompactor::message_tokens(&messages[7])
             + ContextCompactor::message_tokens(&messages[8]);
         let cut = CompactionPlanner::cut(&messages, RetainRule::Tokens { count: pair }, 1);
-        assert_eq!(cut, 6, "the boundary lands on the assistant call, not its result");
+        assert_eq!(
+            cut, 6,
+            "the boundary lands on the assistant call, not its result"
+        );
         assert_eq!(messages[cut].role, Role::Assistant);
         assert_eq!(messages[cut].tool_calls[0].id, "c2");
     }
@@ -396,7 +395,9 @@ mod tests {
         .unwrap();
         config.validate().unwrap();
 
-        let model = config.policy_for(Some("route-a"), Some("upstream-b")).unwrap();
+        let model = config
+            .policy_for(Some("route-a"), Some("upstream-b"))
+            .unwrap();
         assert_eq!(model.threshold_tokens, 3000);
         assert_eq!(model.retain, RetainRule::Tokens { count: 900 });
 
@@ -406,7 +407,10 @@ mod tests {
 
         assert!(config.policy_for(Some("off"), Some("off")).is_none());
         assert_eq!(
-            config.policy_for(Some("none"), None).unwrap().threshold_tokens,
+            config
+                .policy_for(Some("none"), None)
+                .unwrap()
+                .threshold_tokens,
             1000
         );
     }

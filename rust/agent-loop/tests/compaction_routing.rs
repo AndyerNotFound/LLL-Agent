@@ -7,8 +7,8 @@
 use lll_agent_loop::model::FunctionCall;
 use lll_agent_loop::{
     AgentConfig, AgentRuntime, CompactionConfig, Message, ModelClient, ModelFailure,
-    ModelFailureKind, ProvidersConfig, Reply, RetainRule, Role, RunStatus, ToolCall,
-    ToolRegistry, Usage,
+    ModelFailureKind, ProvidersConfig, Reply, RetainRule, Role, RunStatus, ToolCall, ToolRegistry,
+    Usage,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};

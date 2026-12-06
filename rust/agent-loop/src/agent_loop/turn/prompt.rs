@@ -21,7 +21,9 @@ impl Prompt {
         mut budget: usize,
         more_feedback: bool,
     ) -> Self {
-        let system_count = usize::from(agent.has_system_prompt);
+        // A system prompt flag without a message would make `split_at` panic, so the
+        // count is clamped to what the transcript actually holds.
+        let system_count = usize::from(agent.has_system_prompt).min(agent.messages.len());
         let (system, _) = agent.messages.split_at(system_count);
         // The installed prefix stands in for everything the transcript still holds
         // before `tail_start`; only the retained tail is walkable by the budget.
