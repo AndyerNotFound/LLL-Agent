@@ -1003,10 +1003,7 @@ impl StreamableClient {
         Limits {
             max_sse_event_bytes: self.prepared.max_response_bytes,
             max_json_bytes: self.prepared.max_response_bytes,
-            max_error_bytes: self
-                .prepared
-                .max_response_bytes
-                .min(ERROR_PREFIX_BYTES),
+            max_error_bytes: self.prepared.max_response_bytes.min(ERROR_PREFIX_BYTES),
             max_in_flight_requests: self.prepared.max_in_flight_requests,
         }
     }
