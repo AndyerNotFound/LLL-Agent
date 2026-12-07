@@ -14,8 +14,8 @@ ANDROID = 'Machine: AArch64\n[Requesting program interpreter: /system/bin/linker
 
 class TermuxPackagingTests(unittest.TestCase):
     def test_prerelease_orders_before_final(self):
-        self.assertEqual(DEB.deb_version('0.1.0-preview.2'), '0.1.0~preview.2')
-        subprocess.run(['dpkg', '--compare-versions', DEB.deb_version('0.1.0-preview.2'), 'lt', '0.1.0'], check=True)
+        self.assertEqual(DEB.deb_version('0.1.0-preview.3'), '0.1.0~preview.3')
+        subprocess.run(['dpkg', '--compare-versions', DEB.deb_version('0.1.0-preview.3'), 'lt', '0.1.0'], check=True)
         for version in ['../escape', '1.0', '1.0.0\nDepends: bad', '1.0.0;sh']:
             with self.assertRaises(ValueError):
                 DEB.deb_version(version)
@@ -42,12 +42,12 @@ class TermuxPackagingTests(unittest.TestCase):
             binary = root / 'fixture'
             binary.write_text('fixture, not an executable')
             with patch.object(DEB, 'verify_android'):
-                output = DEB.build(binary, '0.1.0-preview.2', root / 'packages')
-            self.assertEqual(output.name, 'lll-agent_0.1.0-preview.2_aarch64.deb')
+                output = DEB.build(binary, '0.1.0-preview.3', root / 'packages')
+            self.assertEqual(output.name, 'lll-agent_0.1.0-preview.3_aarch64.deb')
             self.assertNotIn('~', output.name)
             fields = subprocess.check_output(['dpkg-deb', '-f', str(output), 'Package', 'Version', 'Architecture'], text=True)
             self.assertIn('Package: lll-agent', fields)
-            self.assertIn('Version: 0.1.0~preview.2', fields)
+            self.assertIn('Version: 0.1.0~preview.3', fields)
             self.assertIn('Architecture: aarch64', fields)
             listing = subprocess.check_output(['dpkg-deb', '-c', str(output)], text=True)
             self.assertIn('data/data/com.termux/files/usr/bin/lll-agent', listing)
@@ -59,7 +59,7 @@ class TermuxPackagingTests(unittest.TestCase):
             self.assertIn('dpkg-query -S', guard)
             self.assertNotIn('rm ', guard)
             with patch.object(DEB, 'verify_android'), self.assertRaises(ValueError):
-                DEB.build(binary, '0.1.0-preview.2', root / 'packages')
+                DEB.build(binary, '0.1.0-preview.3', root / 'packages')
 
 
 if __name__ == '__main__':
