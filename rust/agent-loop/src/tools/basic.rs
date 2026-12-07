@@ -1,8 +1,6 @@
 use crate::model::ToolCall;
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
 use serde_json::{json, Value};
-use std::thread;
-use std::time::Duration;
 
 pub struct EchoTool;
 impl Tool for EchoTool {
@@ -145,39 +143,6 @@ impl<'a> Parser<'a> {
         } else {
             false
         }
-    }
-}
-
-pub struct SleepTool {
-    max_millis: u64,
-}
-impl SleepTool {
-    pub fn new(max_millis: u64) -> Self {
-        Self { max_millis }
-    }
-}
-impl Default for SleepTool {
-    fn default() -> Self {
-        Self::new(5000)
-    }
-}
-impl Tool for SleepTool {
-    fn schema(&self) -> ToolSchema {
-        ToolSchema {
-            name: "sleep".into(),
-            description: "Sleep for a bounded number of milliseconds".into(),
-            parameters: json!({"type":"object","properties":{"millis":{"type":"integer"}},"required":["millis"]}),
-        }
-    }
-    fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        let args = call.parsed_arguments()?;
-        let millis = args
-            .get("millis")
-            .and_then(Value::as_u64)
-            .ok_or("millis must be a non-negative integer")?
-            .min(self.max_millis);
-        thread::sleep(Duration::from_millis(millis));
-        Ok(ToolResult::ok(call, format!("slept {millis}ms")))
     }
 }
 

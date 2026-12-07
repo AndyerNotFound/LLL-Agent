@@ -7,6 +7,11 @@ use std::time::Duration;
 
 /// Demonstrates both background shapes on the same tool.
 ///
+/// Demo-only: no product entry point registers it. It exists so the demo binary and the
+/// routing tests can exercise a producer of `TaskKind::Background` work next to the
+/// sub-agent protocol; MCP is the only product path that dispatches generic background
+/// tasks.
+///
 /// `mode: poll` keeps one replaceable snapshot the parent pulls on demand;
 /// `mode: linear` pushes each slice of progress to the parent status feed. Either way the
 /// final result is one ordinary inbox message.
@@ -14,8 +19,8 @@ pub struct BackgroundTaskTool;
 impl Tool for BackgroundTaskTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema {
-            name: "run_in_background".into(),
-            description: "Run simulated work asynchronously and return a task_uid. Poll mode publishes a replaceable progress snapshot; linear mode pushes in-flight progress updates and only enters the inbox when terminal.".into(),
+            name: "demo_background".into(),
+            description: "Demo: run simulated work asynchronously and return a task_uid. Poll mode publishes a replaceable progress snapshot; linear mode pushes in-flight progress updates and only enters the inbox when terminal.".into(),
             parameters: json!({"type":"object","properties":{"label":{"type":"string"},"millis":{"type":"integer"},"mode":{"type":"string","enum":["poll","linear"],"default":"poll"}},"required":["label"]}),
         }
     }

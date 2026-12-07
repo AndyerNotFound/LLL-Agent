@@ -6,8 +6,9 @@
 //!   `control_sub_agent`, `wait_task` — addresses **stable agent uids**, survives
 //!   cancellation and follow-up messages, and keeps the per-round execution handle
 //!   (`task_uid`) internal;
-//! * the generic task protocol — `run_in_background`, `query_task` — addresses **task
-//!   uids** and knows nothing about agent identity.
+//! * the generic task protocol — `demo_background`, `query_task` — addresses **task
+//!   uids** and knows nothing about agent identity. `demo_background` exists only in the
+//!   demo binary; MCP is the only product path that dispatches generic background work.
 
 mod background;
 mod basic;
@@ -20,7 +21,7 @@ mod wait_task;
 mod workspace;
 
 pub use background::BackgroundTaskTool;
-pub use basic::{CalculatorTool, EchoTool, SleepTool};
+pub use basic::{CalculatorTool, EchoTool};
 pub use control_subagent::ControlSubAgentTool;
 pub use query_subagent::QuerySubAgentTool;
 pub use query_task::QueryTaskTool;

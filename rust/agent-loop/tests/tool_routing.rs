@@ -163,7 +163,7 @@ fn poll_dispatch_returns_a_uid_and_keeps_a_replaceable_snapshot() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "polled", "millis": 40, "mode": "poll"}),
         ),
     );
@@ -210,7 +210,7 @@ fn linear_dispatch_pushes_progress_and_never_keeps_a_snapshot() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "linear", "millis": 60_000, "mode": "linear"}),
         ),
     );
@@ -257,8 +257,8 @@ fn identical_background_calls_collapse_into_one_task() {
     let context = context_for(&runtime);
     let args = json!({"label": "same", "millis": 800, "mode": "poll"});
 
-    let first = ToolLoop::execute_one(&context, &call("c1", "run_in_background", args.clone()));
-    let second = ToolLoop::execute_one(&context, &call("c2", "run_in_background", args));
+    let first = ToolLoop::execute_one(&context, &call("c1", "demo_background", args.clone()));
+    let second = ToolLoop::execute_one(&context, &call("c2", "demo_background", args));
 
     assert_eq!(first.task_uid, second.task_uid);
     assert!(
@@ -283,7 +283,7 @@ fn different_background_arguments_create_distinct_tasks() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "a", "millis": 30}),
         ),
     );
@@ -291,7 +291,7 @@ fn different_background_arguments_create_distinct_tasks() {
         &context,
         &call(
             "c2",
-            "run_in_background",
+            "demo_background",
             json!({"label": "b", "millis": 30}),
         ),
     );
@@ -509,7 +509,7 @@ fn cancelling_a_task_emits_one_cancelled_message() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "long", "millis": 5_000, "mode": "linear"}),
         ),
     );

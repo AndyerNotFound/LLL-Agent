@@ -329,7 +329,6 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
         let names = status["result"]["tools"].as_array().unwrap();
         for name in [
             "calc",
-            "echo",
             "dispatch_sub_agent",
             "query_sub_agent",
             "control_sub_agent",

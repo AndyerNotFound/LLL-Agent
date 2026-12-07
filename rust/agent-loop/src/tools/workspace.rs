@@ -3,8 +3,8 @@
 //! Five tools, one workspace:
 //!
 //! * `read_file` — whole file, a line range, or the lines matching a field/regex;
-//! * `write_file` — whole-file write and structured edits with `+n -m` counts;
-//! * `apply_patch` — the same edits across several files in one call;
+//! * `write_file` — whole-file replacement with `+n -m` counts;
+//! * `apply_patch` — structured edits, the only way to change part of a file;
 //! * `run_command` — the only way a command starts;
 //! * `workspace_map` — a gitignore-aware skim with top-level symbols.
 //!
@@ -150,13 +150,11 @@ impl Tool for WriteFileTool {
         ToolSchema {
             name: "write_file".into(),
             description: concat!(
-                "Write or edit one workspace file. `content` replaces the whole file. ",
-                "`edits` change parts of it: an edit names `start_line`/`end_line`, or ",
-                "`field` (exact text, with `occurrence` for the n-th copy), or `pattern` ",
-                "(regular expression, `$1` expands groups). Edits apply in order. The ",
-                "answer reports real added/removed line counts. Use `create_dirs` to make ",
-                "missing parent directories, and `must_exist` to refuse creating a file. ",
-                "Nothing outside the workspace can be written."
+                "Replace one workspace file with `content`. This is the whole-file tool: ",
+                "to change part of a file, use `apply_patch` instead. The answer reports ",
+                "real added/removed line counts. `create_dirs` makes missing parent ",
+                "directories; `must_exist` refuses to create a new file. Nothing outside ",
+                "the workspace can be written."
             )
             .into(),
             parameters: json!({
@@ -171,11 +169,6 @@ impl Tool for WriteFileTool {
                         "type": "string",
                         "description": "Full replacement body."
                     },
-                    "edits": {
-                        "type": "array",
-                        "maxItems": 64,
-                        "items": edit_schema()
-                    },
                     "create_dirs": {
                         "type": "boolean",
                         "default": false,
@@ -187,24 +180,35 @@ impl Tool for WriteFileTool {
                         "description": "Refuse to create a new file."
                     }
                 },
-                "required": ["path"],
+                "required": ["path", "content"],
                 "additionalProperties": false
             }),
         }
     }
 
     fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        let options: WriteOptions = parse(call, "write_file")?;
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            path: String,
+            content: String,
+            #[serde(default)]
+            create_dirs: bool,
+            #[serde(default)]
+            must_exist: bool,
+        }
+        let args: Args = parse(call, "write_file")?;
         let outcome = self
             .workspace
-            .write(&options)
+            .write(&WriteOptions {
+                path: args.path,
+                content: Some(args.content),
+                edits: Vec::new(),
+                create_dirs: args.create_dirs,
+                must_exist: args.must_exist,
+            })
             .map_err(|error| format!("write_file: {error}"))?;
-        let mut body = outcome.summary();
-        for summary in &outcome.edits {
-            body.push('\n');
-            body.push_str(summary);
-        }
-        Ok(ToolResult::ok(call, body))
+        Ok(ToolResult::ok(call, outcome.summary()))
     }
 }
 
@@ -275,9 +279,10 @@ impl Tool for ApplyPatchTool {
                 "path and a list of edits; an edit addresses its target by ",
                 "`start_line`/`end_line`, by `field` (exact text plus an optional ",
                 "`occurrence`), or by `pattern` (regular expression with `$1` group ",
-                "expansion). Changes apply in the order given and each file is written ",
-                "once. The answer lists per-file added/removed line counts. A change that ",
-                "matches nothing is an error and leaves that file untouched."
+                "expansion). Changes apply in the order given, and each change rewrites ",
+                "its file once after all of its edits. The answer lists per-file ",
+                "added/removed line counts. A change that matches nothing is an error and ",
+                "leaves that file untouched."
             )
             .into(),
             parameters: json!({
@@ -622,7 +627,7 @@ mod tests {
                     "write_file",
                     json!({
                         "path": "/src/main.rs",
-                        "edits": [{"start_line": 2, "replacement": "BETA"}]
+                        "content": "alpha\nBETA\ngamma\n"
                     }),
                 ),
             )

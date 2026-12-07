@@ -6,7 +6,7 @@ use lll_agent_loop::mcp::McpConfig;
 use lll_agent_loop::openai::OpenAiCompatibleClient;
 use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{
-    CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
+    CalculatorTool, ControlSubAgentTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
     UpdateTaskListTool, WaitTaskTool,
 };
 use lll_agent_loop::workspace::{CommandRule, Workspace, WorkspaceConfig};
@@ -43,7 +43,6 @@ pub(super) struct ReadyAgent {
 fn cli_tools(mcp: bool) -> ToolRegistry {
     let tools = ToolRegistry::new();
     tools.register(CalculatorTool);
-    tools.register(EchoTool);
     tools.register(SubAgentTool);
     tools.register(QuerySubAgentTool);
     tools.register(ControlSubAgentTool);
@@ -348,7 +347,6 @@ mod tests {
         assert!(!has("query_task"));
         for name in [
             "calc",
-            "echo",
             "dispatch_sub_agent",
             "query_sub_agent",
             "control_sub_agent",

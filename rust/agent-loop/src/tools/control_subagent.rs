@@ -16,11 +16,12 @@
 
 use crate::model::ToolCall;
 use crate::outbox::OutboxPolicy;
-use crate::subagent::{ControlAction, ControlRequest};
+use crate::subagent::{ApprovalDecision, ControlAction, ControlRequest, MessageDelivery};
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
+use serde::Deserialize;
 use serde_json::json;
 
-use super::subagent::{choice, strict_request, text, to_content_json, ArgField};
+use super::subagent::{choice, flag, strict_request, text, to_content_json, ArgField};
 
 pub(super) const CONTROL_TOOL: &str = "control_sub_agent";
 
@@ -32,6 +33,7 @@ const DECISIONS: &[&str] = &["approve", "deny"];
 
 const CONTROL_FIELDS: &[ArgField] = &[
     text("uid", false),
+    flag("all"),
     choice("action", true, ACTIONS),
     text("message", false),
     choice("delivery", false, DELIVERIES),
@@ -39,6 +41,92 @@ const CONTROL_FIELDS: &[ArgField] = &[
     choice("decision", false, DECISIONS),
     text("reason", false),
 ];
+
+/// Model-facing shape of one control request.
+///
+/// `all` is a tool-level affordance, not a supervisor concept: it makes the destructive
+/// broadcast ("every direct child") explicit instead of the default when `uid` is absent.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ControlArgs {
+    #[serde(default)]
+    uid: Option<String>,
+    #[serde(default)]
+    all: bool,
+    action: ControlAction,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    delivery: MessageDelivery,
+    #[serde(default)]
+    approval_id: Option<String>,
+    #[serde(default)]
+    decision: Option<ApprovalDecision>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl ControlArgs {
+    /// Check the per-action requirements the flat schema cannot express, then hand the
+    /// supervisor a request with a single unambiguous target set.
+    fn validate(self) -> Result<ControlRequest, String> {
+        if self.uid.is_some() && self.all {
+            return Err(format!("{CONTROL_TOOL}: pass `uid` or `all`, not both"));
+        }
+        // Reroll is defined per source agent, so it can never mean "reroll everything".
+        if self.action == ControlAction::Reroll && self.all {
+            return Err(format!(
+                "{CONTROL_TOOL}: action `reroll` needs a single `uid`"
+            ));
+        }
+        if self.action == ControlAction::Reroll && self.uid.is_none() {
+            return Err(format!("{CONTROL_TOOL}: action `reroll` requires a `uid`"));
+        }
+        if self.uid.is_none() && !self.all {
+            return Err(format!(
+                "{CONTROL_TOOL}: supply `uid` for one sub-agent, or `all: true` to act on every direct child"
+            ));
+        }
+        if self
+            .uid
+            .as_deref()
+            .is_some_and(|uid| uid.trim().is_empty())
+        {
+            return Err(format!("{CONTROL_TOOL}: field `uid` must not be empty"));
+        }
+        if self.action == ControlAction::SendMessage {
+            if self.message.as_deref().is_none_or(|text| text.trim().is_empty()) {
+                return Err(format!(
+                    "{CONTROL_TOOL}: action `send_message` requires a non-empty `message`"
+                ));
+            }
+        } else if self.message.is_some() {
+            return Err(format!(
+                "{CONTROL_TOOL}: `message` only applies to `send_message`"
+            ));
+        }
+        if self.action == ControlAction::Approval {
+            if self.approval_id.is_none() || self.decision.is_none() {
+                return Err(format!(
+                    "{CONTROL_TOOL}: action `approval` requires `approval_id` and `decision`"
+                ));
+            }
+        } else if self.approval_id.is_some() || self.decision.is_some() {
+            return Err(format!(
+                "{CONTROL_TOOL}: `approval_id` and `decision` only apply to `approval`"
+            ));
+        }
+        Ok(ControlRequest {
+            uid: self.uid,
+            action: self.action,
+            message: self.message,
+            delivery: self.delivery,
+            approval_id: self.approval_id,
+            decision: self.decision,
+            reason: self.reason,
+        })
+    }
+}
 
 /// Act on sub-agents addressed by stable uid.
 ///
@@ -51,12 +139,13 @@ impl Tool for ControlSubAgentTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema {
             name: CONTROL_TOOL.into(),
-            description: "Act on a sub-agent by stable uid: cancel it, send it a message, answer its \
-                 pending tool approval, or reroll it into a fresh agent. send_message defaults to \
-                 inbox delivery (a completed agent resumes under the same uid); interrupt preempts \
-                 only an uncommitted model attempt. reroll requires a uid, always returns a new uid \
-                 in `new_uid`, and refuses a completed agent. The reply is a JSON array of per-target \
-                 results including any skipped or failed target."
+            description: "Act on sub-agents by stable uid. Pass exactly one of `uid` (one \
+                 conversation) or `all: true` (every direct child of this agent). Actions: \
+                 cancel stops the current round and keeps the uid; send_message queues a \
+                 follow-up and resumes a completed agent under the same uid; approval answers \
+                 a pending tool approval; reroll starts a fresh agent from the source record \
+                 and returns its new uid (single uid only). The reply is a JSON array of \
+                 per-target results including skipped or failed targets."
                 .into(),
             parameters: json!({
                 "type": "object",
@@ -64,7 +153,12 @@ impl Tool for ControlSubAgentTool {
                     "uid": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Stable sub-agent uid to act on."
+                        "description": "Stable sub-agent uid. Omit only when using `all`."
+                    },
+                    "all": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Act on every direct child of this agent. Cannot be combined with `uid`; not valid for reroll."
                     },
                     "action": {
                         "type": "string",
@@ -73,26 +167,26 @@ impl Tool for ControlSubAgentTool {
                     },
                     "message": {
                         "type": "string",
-                        "description": "Text for send_message."
+                        "description": "Required for send_message; rejected for other actions."
                     },
                     "delivery": {
                         "type": "string",
                         "enum": DELIVERIES,
                         "default": "inbox",
-                        "description": "inbox (default) queues the message; interrupt preempts an uncommitted model attempt."
+                        "description": "send_message only. inbox (default) queues the message; interrupt preempts an uncommitted model attempt."
                     },
                     "approval_id": {
                         "type": "string",
-                        "description": "Pending approval id for the approval action."
+                        "description": "Required for approval, together with `decision`."
                     },
                     "decision": {
                         "type": "string",
                         "enum": DECISIONS,
-                        "description": "approve or deny the pending approval."
+                        "description": "Required for approval: approve or deny."
                     },
                     "reason": {
                         "type": "string",
-                        "description": "Optional human-readable reason recorded with the action."
+                        "description": "Optional human-readable reason recorded with any action."
                     }
                 },
                 "required": ["action"],
@@ -108,19 +202,8 @@ impl Tool for ControlSubAgentTool {
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        let request: ControlRequest = strict_request(call, CONTROL_TOOL, CONTROL_FIELDS)?;
-        if request
-            .uid
-            .as_deref()
-            .is_some_and(|uid| uid.trim().is_empty())
-        {
-            return Err(format!("{CONTROL_TOOL}: field `uid` must not be empty"));
-        }
-        // Cheap shape check the supervisor also enforces: reroll is defined per source
-        // agent, so a missing uid can never mean "reroll everything".
-        if request.action == ControlAction::Reroll && request.uid.is_none() {
-            return Err(format!("{CONTROL_TOOL}: action `reroll` requires a `uid`"));
-        }
+        let args: ControlArgs = strict_request(call, CONTROL_TOOL, CONTROL_FIELDS)?;
+        let request = args.validate()?;
         let results =
             context
                 .runtime
@@ -151,7 +234,8 @@ mod tests {
     }
 
     fn parse(args: Value) -> Result<ControlRequest, String> {
-        strict_request(&call(args), CONTROL_TOOL, CONTROL_FIELDS)
+        let args: ControlArgs = strict_request(&call(args), CONTROL_TOOL, CONTROL_FIELDS)?;
+        args.validate()
     }
 
     #[test]
@@ -178,6 +262,7 @@ mod tests {
 
         let approval = parse(json!({
             "action": "approval",
+            "uid": "sub-1",
             "approval_id": "a1",
             "decision": "approve"
         }))
@@ -185,6 +270,51 @@ mod tests {
         assert_eq!(approval.action, ControlAction::Approval);
         assert_eq!(approval.approval_id.as_deref(), Some("a1"));
         assert_eq!(approval.decision, Some(ApprovalDecision::Approve));
+    }
+
+    #[test]
+    fn control_requires_exactly_one_target_set() {
+        let broadcast = parse(json!({"action": "cancel", "all": true}))
+            .expect("a broadcast is explicit, not the default");
+        assert!(broadcast.uid.is_none());
+
+        let neither = parse(json!({"action": "cancel"})).expect_err("no target is ambiguous");
+        assert!(neither.contains("supply `uid`"), "{neither}");
+
+        let both = parse(json!({"action": "cancel", "uid": "sub-1", "all": true}))
+            .expect_err("uid and all are exclusive");
+        assert!(both.contains("not both"), "{both}");
+
+        let reroll_all = parse(json!({"action": "reroll", "all": true}))
+            .expect_err("reroll is per source agent");
+        assert!(reroll_all.contains("single `uid`"), "{reroll_all}");
+    }
+
+    #[test]
+    fn control_checks_the_fields_each_action_needs() {
+        let no_message = parse(json!({"action": "send_message", "uid": "sub-1"}))
+            .expect_err("send_message needs text");
+        assert!(no_message.contains("non-empty `message`"), "{no_message}");
+
+        let stray_message = parse(json!({"action": "cancel", "uid": "sub-1", "message": "x"}))
+            .expect_err("message only applies to send_message");
+        assert!(stray_message.contains("only applies"), "{stray_message}");
+
+        let no_decision = parse(json!({
+            "action": "approval",
+            "uid": "sub-1",
+            "approval_id": "a1"
+        }))
+        .expect_err("approval needs both halves");
+        assert!(no_decision.contains("`decision`"), "{no_decision}");
+
+        let stray_decision = parse(json!({
+            "action": "cancel",
+            "uid": "sub-1",
+            "decision": "deny"
+        }))
+        .expect_err("decision only applies to approval");
+        assert!(stray_decision.contains("only apply"), "{stray_decision}");
     }
 
     #[test]
