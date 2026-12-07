@@ -208,7 +208,7 @@ fn a_privileged_tool_bypasses_a_saturated_lane() {
 
     let context = context(&runtime, "main");
     let result = ToolLoop::execute_one(&context, &call("k", "kill"));
-    assert!(!result.error, "{:?}", result);
+    assert!(!result.error, "{result:?}");
     assert_eq!(kill_runs.load(Ordering::Acquire), 1);
     let snapshot = runtime.outbox_snapshot();
     assert_eq!(snapshot.stats.bypassed, 1);
