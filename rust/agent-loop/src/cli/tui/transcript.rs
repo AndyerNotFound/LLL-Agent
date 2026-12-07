@@ -36,6 +36,18 @@ pub enum Style {
     Notice,
     /// A failure.
     Error,
+    /// The title bar above the transcript.
+    Header,
+    /// A body row of the completion popup.
+    Panel,
+    /// The selected row of the completion popup.
+    PanelSelected,
+    /// The popup's own header.
+    PanelTitle,
+    /// The title of a `/command` report.
+    ReportTitle,
+    /// A body line of a `/command` report.
+    ReportBody,
 }
 
 /// One styled line ready to draw.
@@ -54,6 +66,13 @@ pub enum Entry {
     Tool(ToolEntry),
     Notice(String),
     Error(String),
+    /// The answer to a `/command`: one title and its body, kept together so a
+    /// long report scrolls as a block rather than as unrelated notices.
+    Report {
+        title: String,
+        lines: Vec<String>,
+        failed: bool,
+    },
 }
 
 /// A tool call and, once it has run, its result.
@@ -340,6 +359,29 @@ fn render_entry(entry: &Entry, width: usize, lines: &mut Vec<Line>) {
                     text: format!("! {line}"),
                 });
             }
+        }
+        Entry::Report {
+            title,
+            lines: body,
+            failed,
+        } => {
+            lines.push(Line {
+                style: if *failed {
+                    Style::Error
+                } else {
+                    Style::ReportTitle
+                },
+                text: wrap::truncate(title, width),
+            });
+            for line in body {
+                for wrapped in wrap::wrap(line, width.saturating_sub(2)) {
+                    lines.push(Line {
+                        style: Style::ReportBody,
+                        text: format!("  {wrapped}"),
+                    });
+                }
+            }
+            lines.push(blank());
         }
         Entry::Tool(tool) => render_tool(tool, width, lines),
     }
@@ -693,6 +735,57 @@ mod tests {
     fn very_long_tool_arguments_are_truncated() {
         let long = "x".repeat(200);
         assert!(wrap::width(&compact_arguments(&long)) <= 80);
+    }
+
+    #[test]
+    fn a_report_renders_a_title_and_an_indented_body() {
+        let mut transcript = Transcript::new();
+        transcript.push(Entry::Report {
+            title: "tools".into(),
+            lines: vec!["  calc".into()],
+            failed: false,
+        });
+        let lines = transcript.render(40);
+        assert_eq!(lines[0].text, "tools");
+        assert_eq!(lines[0].style, Style::ReportTitle);
+        assert_eq!(lines[1].text, "    calc");
+        assert_eq!(lines[1].style, Style::ReportBody);
+    }
+
+    #[test]
+    fn a_failed_report_is_drawn_as_an_error() {
+        let mut transcript = Transcript::new();
+        transcript.push(Entry::Report {
+            title: "no route named fast".into(),
+            lines: Vec::new(),
+            failed: true,
+        });
+        assert_eq!(transcript.render(40)[0].style, Style::Error);
+    }
+
+    #[test]
+    fn a_report_body_wraps_inside_the_width() {
+        let mut transcript = Transcript::new();
+        transcript.push(Entry::Report {
+            title: "settings".into(),
+            lines: vec!["a line long enough to need wrapping".into()],
+            failed: false,
+        });
+        for line in transcript.render(12) {
+            assert!(wrap::width(&line.text) <= 12, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_ends_with_a_blank_line() {
+        let mut transcript = Transcript::new();
+        transcript.push(Entry::Report {
+            title: "tools".into(),
+            lines: vec!["  calc".into()],
+            failed: false,
+        });
+        let lines = transcript.render(40);
+        assert!(lines.last().unwrap().text.is_empty());
     }
 
     #[test]

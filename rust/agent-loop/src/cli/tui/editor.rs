@@ -16,6 +16,63 @@
 //! progress is saved when the user leaves it and restored when they come back,
 //! so pressing Up to peek at history never destroys what was being typed.
 
+/// Half-open range of character indices.
+///
+/// Characters, not bytes: a span taken from a byte offset would split a
+/// multi-byte character and produce a string that is no longer UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
+    }
+
+    /// Characters covered by this span.
+    pub fn len(self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// What the cursor is inside, for completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenKind {
+    /// A `/` command name at the start of the draft.
+    Command,
+    /// An argument of that command.
+    Argument,
+    /// An `@` file reference anywhere in the draft.
+    Mention,
+}
+
+/// The token under the cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    /// Characters an accepted candidate replaces.
+    pub span: Span,
+    /// What has been typed for this token, used to filter candidates.
+    pub query: String,
+    /// The command in front of an [`TokenKind::Argument`] token.
+    pub command: Option<String>,
+}
+
+/// Extent of the whitespace-delimited word containing `cursor`.
+fn word_around(chars: &[char], cursor: usize) -> (usize, usize) {
+    let mut start = cursor;
+    while start > 0 && !chars[start - 1].is_whitespace() {
+        start -= 1;
+    }
+    let mut end = cursor;
+    while end < chars.len() && !chars[end].is_whitespace() {
+        end += 1;
+    }
+    (start, end)
+}
+
 /// A single-line-per-entry input editor that allows newlines inside the text.
 #[derive(Clone, Debug, Default)]
 pub struct Editor {
@@ -82,6 +139,84 @@ impl Editor {
             .iter()
             .filter(|character| **character == '\n')
             .count()
+    }
+
+    /// The token the cursor is inside, when completion has something to say.
+    ///
+    /// Three shapes are recognised, and nothing else:
+    ///
+    /// * a command name, when the draft starts with `/` and the cursor is still
+    ///   inside the first word;
+    /// * an argument, when the cursor is past that word — `/model fa|`;
+    /// * a mention, when the word under the cursor starts with `@`.
+    ///
+    /// The span is the *whole* word, not just the part before the cursor, so
+    /// accepting a candidate replaces what the user had half-typed and never
+    /// leaves a tail such as `/helpp` behind.
+    pub fn token(&self) -> Option<Token> {
+        if self.cursor > self.chars.len() {
+            return None;
+        }
+        if self.chars.first() == Some(&'/') {
+            let name_end = self
+                .chars
+                .iter()
+                .position(|character| character.is_whitespace())
+                .unwrap_or(self.chars.len());
+            if self.cursor <= name_end {
+                // `1..0` would panic, so an empty query is spelled out.
+                let query = self.chars[1..self.cursor.max(1)].iter().collect();
+                return Some(Token {
+                    kind: TokenKind::Command,
+                    span: Span::new(0, name_end),
+                    query,
+                    command: None,
+                });
+            }
+            let (start, end) = word_around(&self.chars, self.cursor);
+            return Some(Token {
+                kind: TokenKind::Argument,
+                span: Span::new(start, end),
+                query: self.chars[start..self.cursor].iter().collect(),
+                command: Some(self.chars[1..name_end].iter().collect()),
+            });
+        }
+        if self.cursor == 0 {
+            return None;
+        }
+        let (start, end) = word_around(&self.chars, self.cursor);
+        if self.chars.get(start) != Some(&'@') {
+            return None;
+        }
+        // A cursor placed just before the `@` is not inside the mention.
+        if start >= self.cursor {
+            return None;
+        }
+        Some(Token {
+            kind: TokenKind::Mention,
+            span: Span::new(start, end),
+            query: self.chars[start + 1..self.cursor].iter().collect(),
+            command: None,
+        })
+    }
+
+    /// Replace a span with `text`, leaving the cursor after it.
+    ///
+    /// Returns whether the span fit the buffer. Called by completion, which
+    /// derives the span from [`Editor::token`] and never invents one.
+    pub fn replace_span(&mut self, span: Span, text: &str) -> bool {
+        if span.start > span.end || span.end > self.chars.len() {
+            return false;
+        }
+        let inserted: Vec<char> = text.chars().collect();
+        let mut chars = Vec::with_capacity(self.chars.len() - span.len() + inserted.len());
+        chars.extend_from_slice(&self.chars[..span.start]);
+        chars.extend_from_slice(&inserted);
+        chars.extend_from_slice(&self.chars[span.end..]);
+        self.chars = chars;
+        self.cursor = span.start + inserted.len();
+        self.leave_history();
+        true
     }
 
     pub fn insert(&mut self, character: char) {
@@ -583,5 +718,135 @@ mod tests {
         assert_eq!(editor.submit().as_deref(), Some("one"));
         editor.history_previous();
         assert_eq!(editor.text(), "one", "history is still reachable");
+    }
+
+    #[test]
+    fn a_command_name_is_the_token_under_the_cursor() {
+        let editor = typed("/he");
+        let token = editor.token().unwrap();
+        assert_eq!(token.kind, TokenKind::Command);
+        assert_eq!(token.span, Span::new(0, 3));
+        assert_eq!(token.query, "he");
+        assert_eq!(token.command, None);
+    }
+
+    #[test]
+    fn a_command_token_covers_the_whole_word_not_just_the_prefix() {
+        let mut editor = typed("/help");
+        editor.left();
+        let token = editor.token().unwrap();
+        assert_eq!(token.span, Span::new(0, 5));
+        assert_eq!(token.query, "hel");
+    }
+
+    #[test]
+    fn a_bare_slash_is_an_empty_command_query() {
+        assert_eq!(typed("/").token().unwrap().query, "");
+        let mut editor = typed("/x");
+        editor.home();
+        assert_eq!(editor.token().unwrap().query, "");
+    }
+
+    #[test]
+    fn an_argument_is_recognised_after_the_command_name() {
+        let editor = typed("/model fa");
+        let token = editor.token().unwrap();
+        assert_eq!(token.kind, TokenKind::Argument);
+        assert_eq!(token.span, Span::new(7, 9));
+        assert_eq!(token.query, "fa");
+        assert_eq!(token.command.as_deref(), Some("model"));
+    }
+
+    #[test]
+    fn an_empty_argument_is_still_an_argument_token() {
+        let editor = typed("/model ");
+        let token = editor.token().unwrap();
+        assert_eq!(token.kind, TokenKind::Argument);
+        assert_eq!(token.span, Span::new(7, 7));
+        assert_eq!(token.query, "");
+    }
+
+    #[test]
+    fn a_mention_covers_the_path_under_the_cursor() {
+        let editor = typed("look at @src/ma");
+        let token = editor.token().unwrap();
+        assert_eq!(token.kind, TokenKind::Mention);
+        assert_eq!(token.span, Span::new(8, 15));
+        assert_eq!(token.query, "src/ma");
+    }
+
+    #[test]
+    fn a_mention_in_the_middle_of_a_line_is_found_from_the_cursor() {
+        let mut editor = typed("see @src/ma and more");
+        for _ in 0.." and more".len() {
+            editor.left();
+        }
+        let token = editor.token().unwrap();
+        assert_eq!(token.kind, TokenKind::Mention);
+        assert_eq!(token.span, Span::new(4, 11));
+        assert_eq!(token.query, "src/ma");
+    }
+
+    #[test]
+    fn a_cursor_before_the_at_sign_is_not_inside_the_mention() {
+        let mut editor = typed("hi @src");
+        for _ in 0.."@src".len() {
+            editor.left();
+        }
+        assert!(editor.token().is_none());
+    }
+
+    #[test]
+    fn plain_text_has_no_token() {
+        assert!(typed("hello").token().is_none());
+        assert!(Editor::new().token().is_none());
+    }
+
+    #[test]
+    fn replacing_a_span_leaves_the_cursor_after_the_text() {
+        let mut editor = typed("/he");
+        let span = editor.token().unwrap().span;
+        assert!(editor.replace_span(span, "/help"));
+        assert_eq!(editor.text(), "/help");
+        assert_eq!(editor.cursor(), 5);
+    }
+
+    #[test]
+    fn replacing_a_span_keeps_the_rest_of_the_draft() {
+        let mut editor = typed("a @s b");
+        // Sit right after the `s`, inside the mention and before the space.
+        editor.left();
+        editor.left();
+        let span = editor.token().unwrap().span;
+        assert_eq!(span, Span::new(2, 4));
+        assert!(editor.replace_span(span, "@src/lib.rs"));
+        assert_eq!(editor.text(), "a @src/lib.rs b");
+        assert_eq!(editor.cursor(), 13);
+    }
+
+    #[test]
+    fn replacing_a_span_that_does_not_fit_is_refused() {
+        let mut editor = typed("abc");
+        assert!(!editor.replace_span(Span::new(0, 9), "x"));
+        assert!(!editor.replace_span(Span::new(2, 1), "x"));
+        assert_eq!(editor.text(), "abc");
+    }
+
+    #[test]
+    fn replacing_a_span_can_shrink_the_draft() {
+        let mut editor = typed("/sett");
+        assert!(editor.replace_span(Span::new(0, 5), "/s"));
+        assert_eq!(editor.text(), "/s");
+        assert_eq!(editor.cursor(), 2);
+    }
+
+    #[test]
+    fn replacing_a_span_detaches_from_history() {
+        let mut editor = Editor::new();
+        editor.set_history(vec!["one".into(), "two".into()]);
+        editor.history_previous();
+        assert!(editor.replace_span(Span::new(0, 3), "/help"));
+        editor.history_previous();
+        assert_eq!(editor.text(), "two");
     }
 }

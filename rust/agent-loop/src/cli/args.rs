@@ -115,6 +115,11 @@ pub(super) enum Command {
     Conversation(ConversationArgs),
 }
 
+/// Where a run gets its endpoint and its limits.
+///
+/// Cloned into the interactive worker so `/new` and `/workspace` can rebuild
+/// through the same assembly path that started the session.
+#[derive(Clone)]
 pub(super) struct AgentSource {
     pub(super) config: Option<PathBuf>,
     pub(super) providers: Option<PathBuf>,

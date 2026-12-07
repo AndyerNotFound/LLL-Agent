@@ -38,16 +38,25 @@ impl Size {
         rows: 24,
     };
 
-    /// Rows available for conversation, after the bottom block.
+    /// Rows available for conversation, between the header and the bottom block.
     ///
-    /// The bottom block is exactly [`INPUT_ROWS`] rows: a border, the visible
-    /// input lines and the status line. Getting this wrong in either direction
-    /// is visible — one row too many scrolls the alternate screen, which shifts
-    /// every line and leaves the top of the log unreachable.
+    /// The bottom block is exactly [`INPUT_ROWS`] rows — a border, the visible
+    /// input lines and the status line — and the header is [`HEADER_ROWS`] rows.
+    /// Getting this wrong in either direction is visible: one row too many
+    /// scrolls the alternate screen, which shifts every line and leaves the top
+    /// of the log unreachable.
     pub fn transcript_rows(self) -> usize {
-        self.rows.saturating_sub(INPUT_ROWS).max(1)
+        self.rows
+            .saturating_sub(HEADER_ROWS + INPUT_ROWS)
+            .max(1)
     }
 }
+
+/// Rows the title bar occupies.
+///
+/// One row, always drawn: a header that appears and disappears as the session
+/// starts would move the whole log up and down by a line.
+pub const HEADER_ROWS: usize = 1;
 
 /// Rows the bottom block occupies: one border, [`VISIBLE_INPUT_LINES`] input
 /// lines, and one status line.
@@ -207,6 +216,16 @@ pub fn style_codes(style: super::transcript::Style) -> (&'static str, &'static s
         Style::ToolOutput => ("\x1b[2;37m", RESET),
         Style::Notice => ("\x1b[35m", RESET),
         Style::Error => ("\x1b[1;31m", RESET),
+        // Chrome is dim; content is bright. That is the whole hierarchy, and it
+        // works in a sixteen-colour terminal without asking for a palette.
+        Style::Header => ("\x1b[2m", RESET),
+        Style::Panel => ("\x1b[2m", RESET),
+        Style::PanelTitle => ("\x1b[2;37m", RESET),
+        // Reverse video marks the row Tab would take, and reads as a selection
+        // even on a terminal whose colours are all the same shade.
+        Style::PanelSelected => ("\x1b[7m", RESET),
+        Style::ReportTitle => ("\x1b[1;36m", RESET),
+        Style::ReportBody => ("\x1b[2m", RESET),
     }
 }
 
@@ -244,7 +263,10 @@ mod tests {
     fn the_fallback_size_leaves_room_for_the_transcript() {
         assert_eq!(Size::FALLBACK.columns, 80);
         assert_eq!(Size::FALLBACK.rows, 24);
-        assert_eq!(Size::FALLBACK.transcript_rows(), 24 - INPUT_ROWS);
+        assert_eq!(
+            Size::FALLBACK.transcript_rows(),
+            24 - HEADER_ROWS - INPUT_ROWS
+        );
     }
 
     #[test]
@@ -255,12 +277,22 @@ mod tests {
     }
 
     #[test]
+    fn the_header_and_the_bottom_block_never_overlap() {
+        assert_eq!(HEADER_ROWS, 1);
+        let size = Size {
+            columns: 80,
+            rows: 24,
+        };
+        assert_eq!(size.transcript_rows() + HEADER_ROWS + INPUT_ROWS, 24);
+    }
+
+    #[test]
     fn a_standard_terminal_leaves_a_usable_transcript() {
         let size = Size {
             columns: 80,
             rows: 24,
         };
-        assert_eq!(size.transcript_rows(), 24 - INPUT_ROWS);
+        assert_eq!(size.transcript_rows(), 24 - HEADER_ROWS - INPUT_ROWS);
         assert!(size.transcript_rows() >= 10);
     }
 
@@ -284,6 +316,12 @@ mod tests {
             Style::ToolOutput,
             Style::Notice,
             Style::Error,
+            Style::Header,
+            Style::Panel,
+            Style::PanelSelected,
+            Style::PanelTitle,
+            Style::ReportTitle,
+            Style::ReportBody,
         ] {
             let (prefix, suffix) = style_codes(style);
             assert_eq!(prefix.is_empty(), suffix.is_empty(), "{style:?}");

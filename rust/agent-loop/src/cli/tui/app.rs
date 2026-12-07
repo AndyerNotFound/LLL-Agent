@@ -16,10 +16,24 @@
 //!
 //! Nothing else is shared, so there is no lock around the transcript and no way
 //! for a slow repaint to stall the model.
+//!
+//! # Completion
+//!
+//! Tab completes and then cycles, the way a chat prompt in Minecraft does: the
+//! list is fixed when the popup opens, the draft always shows the selected
+//! candidate, and Shift-Tab walks back. Any other key invalidates the list,
+//! because the text it was filtered from is about to change.
+//!
+//! The popup is drawn as an overlay on the last rows of the transcript rather
+//! than by shrinking it. Shrinking would rewrap the log and move text under the
+//! cursor every time a suggestion list appeared.
 
-use super::editor::Editor;
+use super::commands::{self, Invocation};
+use super::completion::{self, Popup};
+use super::editor::{Editor, Token, TokenKind};
 use super::key::Key;
-use super::transcript::{Entry, Transcript};
+use super::transcript::{Entry, Line, Style, Transcript};
+use super::world::{Report, World};
 use super::wrap;
 
 /// What the worker reports to the interface.
@@ -45,6 +59,12 @@ pub enum Update {
     Finished { status: String, output: String },
     /// The turn failed in a way the model could not recover from.
     Failed(String),
+    /// The answer to a `/command`.
+    Report(Report),
+    /// A fresh snapshot of the session, for completion and the header.
+    World(World),
+    /// The conversation restarted: drop the visible history.
+    ResetView,
 }
 
 /// The user's answer to an approval request.
@@ -63,6 +83,8 @@ pub enum Action {
     Submit(String),
     /// Answer the pending approval.
     Decide(Decision),
+    /// Run a `/command` the session has to answer.
+    Command(Invocation),
     /// Ask the worker to stop the current turn.
     Abort,
     /// Leave the program.
@@ -85,6 +107,10 @@ pub struct App {
     width: usize,
     /// Height of the transcript area, refreshed on resize.
     height: usize,
+    /// What the session is, for completion and the header.
+    world: World,
+    /// The open completion popup, if any.
+    popup: Option<Popup>,
 }
 
 impl App {
@@ -98,6 +124,8 @@ impl App {
             quit: false,
             width,
             height,
+            world: World::default(),
+            popup: None,
         }
     }
 
@@ -111,6 +139,15 @@ impl App {
         self.height = height;
         let (_, max_offset) = self.transcript.viewport(self.width, self.height);
         self.transcript.scroll_up(0, max_offset);
+    }
+
+    /// Replace the snapshot the interface works from.
+    pub fn set_world(&mut self, world: World) {
+        self.world = world;
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     pub fn transcript(&self) -> &Transcript {
@@ -142,6 +179,11 @@ impl App {
         self.quit
     }
 
+    /// The open completion popup, if any.
+    pub fn popup(&self) -> Option<&Popup> {
+        self.popup.as_ref()
+    }
+
     /// Handle one key.
     ///
     /// Approval and running are mutually exclusive modes: while a decision is
@@ -151,6 +193,29 @@ impl App {
         if self.pending_approval.is_some() {
             return self.handle_approval(key);
         }
+        match key {
+            Key::Tab => return self.complete(false),
+            Key::Backtab => return self.complete(true),
+            // While the list is open, Up and Down move through it. The list only
+            // exists after a Tab, so this cannot shadow history recall.
+            Key::Up if self.popup.is_some() => {
+                self.walk(true);
+                return Action::None;
+            }
+            Key::Down if self.popup.is_some() => {
+                self.walk(false);
+                return Action::None;
+            }
+            Key::Escape if self.popup.is_some() => {
+                // The first Escape closes the list; the next one clears the
+                // draft, so dismissing a suggestion never costs typing.
+                self.popup = None;
+                return Action::None;
+            }
+            _ => {}
+        }
+        // Every other key changes the text the candidates were filtered from.
+        self.popup = None;
         match key {
             Key::Interrupt => {
                 if self.busy {
@@ -172,6 +237,12 @@ impl App {
                 }
             }
             Key::Enter => {
+                // A command is answered before the busy check: `/help`, `/clear`
+                // and `/quit` are local, and refusing them mid-turn would be a
+                // lie about who is busy.
+                if let Some(action) = self.enter_command() {
+                    return action;
+                }
                 if self.busy {
                     // Refusing the send is better than dropping the text: the
                     // user can keep editing and press Enter again later.
@@ -253,10 +324,9 @@ impl App {
                 Action::None
             }
             Key::Redraw => Action::None,
-            Key::Tab => {
-                self.editor.insert_str("  ");
-                Action::None
-            }
+            // Tab and Backtab were answered above; these arms exist because the
+            // match has to be exhaustive.
+            Key::Tab | Key::Backtab => Action::None,
             Key::Escape => {
                 // Escape cancels an in-progress draft, which is the least
                 // destructive meaning available: it never loses a sent message.
@@ -296,6 +366,179 @@ impl App {
         }
     }
 
+    /// Open the completion popup, or move through the one that is open.
+    fn complete(&mut self, backwards: bool) -> Action {
+        if self.popup.is_some() {
+            self.walk(backwards);
+            return Action::None;
+        }
+        let Some(token) = self.editor.token() else {
+            // Nothing to complete. A Tab is still the two spaces it has always
+            // inserted, which is what someone indenting a draft expects.
+            self.editor.insert_str("  ");
+            return Action::None;
+        };
+        let candidates = self.candidates(&token);
+        let Some(popup) = Popup::new(token.kind.into(), token.query.clone(), candidates, token.span)
+        else {
+            // An empty list is a real answer. Typing spaces into a path instead
+            // would be a silent bug, so say what was searched for.
+            self.status = match token.kind {
+                TokenKind::Command => format!("no command matches /{}", token.query),
+                TokenKind::Argument => format!("no argument matches {}", token.query),
+                TokenKind::Mention => format!("no file matches @{}", token.query),
+            };
+            return Action::None;
+        };
+        self.popup = Some(popup);
+        self.apply_selection();
+        Action::None
+    }
+
+    /// Move the selection and put it in the draft.
+    fn walk(&mut self, previous: bool) {
+        if let Some(popup) = self.popup.as_mut() {
+            if previous {
+                popup.retreat();
+            } else {
+                popup.advance();
+            }
+        }
+        self.apply_selection();
+    }
+
+    /// Write the selected candidate into the editor.
+    ///
+    /// The draft always shows what Enter would send, which is why the selection
+    /// is applied on every move rather than on accept: a list that highlights one
+    /// thing while the input holds another is a trap.
+    fn apply_selection(&mut self) {
+        let selection = self.popup.as_ref().and_then(|popup| {
+            popup
+                .selected()
+                .map(|candidate| (candidate.insert.clone(), popup.span(), popup.kind()))
+        });
+        let Some((insert, span, kind)) = selection else {
+            self.popup = None;
+            return;
+        };
+        if !self.editor.replace_span(span, &insert) {
+            self.popup = None;
+            return;
+        }
+        // The accepted text has a different length, so the span the next Tab
+        // replaces is whatever the editor holds now. A different token kind means
+        // the completion moved on — a command name became an argument — and the
+        // list no longer describes the text.
+        let next = self
+            .editor
+            .token()
+            .filter(|token| completion::Kind::from(token.kind) == kind)
+            .map(|token| token.span);
+        match next {
+            Some(span) => {
+                if let Some(popup) = self.popup.as_mut() {
+                    popup.set_span(span);
+                }
+            }
+            None => self.popup = None,
+        }
+    }
+
+    /// The candidates for one token, already ranked.
+    fn candidates(&self, token: &Token) -> Vec<completion::Candidate> {
+        match token.kind {
+            TokenKind::Command => completion::rank(commands::candidates(), &token.query),
+            TokenKind::Argument => {
+                let Some(command) = token.command.as_deref() else {
+                    return Vec::new();
+                };
+                completion::rank(
+                    commands::argument_candidates(command, &self.world.routes, &self.world.tools),
+                    &token.query,
+                )
+            }
+            TokenKind::Mention => super::files::candidates(
+                &self.world.files,
+                &token.query,
+                completion::MAX_CANDIDATES,
+            ),
+        }
+    }
+
+    /// Act on a draft that is a `/` command, or `None` when it is a message.
+    fn enter_command(&mut self) -> Option<Action> {
+        let text = self.editor.text();
+        let trimmed = text.trim();
+        let rest = trimmed.strip_prefix('/')?;
+        let (name, argument) = match rest.find(char::is_whitespace) {
+            Some(index) => (&rest[..index], rest[index..].trim()),
+            None => (rest, ""),
+        };
+        if name.is_empty() {
+            // A bare slash is a request for the list, not an error.
+            self.editor.clear();
+            self.show(commands::help_report());
+            return Some(Action::None);
+        }
+        let Some(command) = commands::find(name) else {
+            if argument.is_empty() {
+                self.editor.clear();
+                self.status = format!("unknown command /{name} — /help lists them");
+                return Some(Action::None);
+            }
+            // More than one word after the slash: this is a path or a message,
+            // not a mistyped command, so it goes to the model untouched.
+            return None;
+        };
+        let name = command.name;
+        match name {
+            "help" => {
+                self.editor.clear();
+                self.show(commands::help_report());
+                Some(Action::None)
+            }
+            "clear" => {
+                self.editor.clear();
+                self.transcript = Transcript::new();
+                Some(Action::None)
+            }
+            "quit" => {
+                self.editor.clear();
+                self.quit = true;
+                Some(Action::Quit)
+            }
+            _ if self.busy => {
+                // The worker is inside a turn and cannot answer; saying so beats
+                // a command that appears to be ignored until the answer lands.
+                self.status = if command.mutates {
+                    format!("/{name} changes the session; wait for this turn or press Ctrl-C")
+                } else {
+                    format!("/{name} answers when this turn ends")
+                };
+                Some(Action::None)
+            }
+            _ => {
+                self.editor.clear();
+                self.popup = None;
+                Some(Action::Command(Invocation {
+                    name: name.to_owned(),
+                    argument: argument.to_owned(),
+                }))
+            }
+        }
+    }
+
+    /// Put a report in the transcript as one block.
+    fn show(&mut self, report: Report) {
+        self.transcript.push(Entry::Report {
+            title: report.title,
+            lines: report.lines,
+            failed: report.failed,
+        });
+        self.transcript.scroll_to_bottom();
+    }
+
     /// Apply one update from the worker.
     pub fn apply(&mut self, update: Update) {
         match update {
@@ -316,6 +559,12 @@ impl App {
                 self.transcript.finish_tool(&name, &output, is_error);
             }
             Update::Notice(text) => self.transcript.push(Entry::Notice(text)),
+            Update::Report(report) => self.show(report),
+            Update::World(world) => self.world = world,
+            Update::ResetView => {
+                self.transcript = Transcript::new();
+                self.popup = None;
+            }
             Update::Finished { status, output } => {
                 if status != "completed" {
                     self.transcript
@@ -367,6 +616,7 @@ impl App {
         let (cursor_line, cursor_column) =
             visual_cursor(&text, self.editor.byte_offset(), input_width);
         Frame {
+            header: self.header(),
             lines,
             input: input_lines,
             cursor_line,
@@ -374,8 +624,58 @@ impl App {
             status: self.status.clone(),
             pending: self.pending_approval.clone(),
             following: self.transcript.is_following(),
+            panel: self
+                .popup
+                .as_ref()
+                .map(|popup| popup.lines(self.width, self.panel_rows()))
+                .unwrap_or_default(),
         }
     }
+
+    /// Rows the popup may use.
+    ///
+    /// Two rows of conversation stay visible under the list, so a suggestion
+    /// list can never make the screen look like it has nothing to say.
+    fn panel_rows(&self) -> usize {
+        completion::MAX_ROWS.min(self.height.saturating_sub(2))
+    }
+
+    /// The title bar: what this session is bound to.
+    fn header(&self) -> String {
+        let marker = if self.busy { "●" } else { "○" };
+        let root = match self.world.workspace.as_deref() {
+            Some(path) => short_root(path),
+            None => "no workspace".to_owned(),
+        };
+        let left = format!("{marker} {} · {root}", self.world.model_name());
+        compose_header(&left, &self.world.conversation, self.width)
+    }
+}
+
+/// The last path component, or the whole path when there is none.
+///
+/// A title bar has one line and a full path can be most of it; the directory the
+/// session runs in is what a person recognises, not the route to it.
+fn short_root(path: &str) -> String {
+    match std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+    {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+/// Compose `left` and `right` into one line, right-aligning the second when both
+/// fit and dropping it when they do not.
+fn compose_header(left: &str, right: &str, width: usize) -> String {
+    let left_width = wrap::width(left);
+    let right_width = wrap::width(right);
+    if right.is_empty() || left_width + right_width + 2 > width {
+        return wrap::truncate(left, width);
+    }
+    let padding = width - left_width - right_width;
+    format!("{left}{}{right}", " ".repeat(padding))
 }
 
 /// Where the cursor sits after the input has been soft-wrapped.
@@ -418,13 +718,17 @@ fn visual_cursor(text: &str, offset: usize, width: usize) -> (usize, usize) {
 /// One frame, ready to draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
-    pub lines: Vec<super::transcript::Line>,
+    /// The title bar, truncated by the renderer.
+    pub header: String,
+    pub lines: Vec<Line>,
     pub input: Vec<String>,
     pub cursor_line: usize,
     pub cursor_column: usize,
     pub status: String,
     pub pending: Option<String>,
     pub following: bool,
+    /// Popup rows, drawn over the bottom of the transcript. Empty when closed.
+    pub panel: Vec<Line>,
 }
 
 /// Draw one frame.
@@ -432,14 +736,27 @@ pub struct Frame {
 /// The whole screen is redrawn rather than diffed. A terminal repaint of a few
 /// thousand characters is far cheaper than the bookkeeping needed to know which
 /// cells changed, and the input line moves the cursor anyway.
+///
+/// Every row is written exactly once, in order, except the popup: it is placed
+/// with absolute cursor moves after the rest of the screen, so it overlays the
+/// log instead of pushing it around.
 pub fn draw<W: std::io::Write>(
     out: &mut W,
     frame: &Frame,
     size: super::term::Size,
 ) -> std::io::Result<()> {
-    use super::term::{style_codes, VISIBLE_INPUT_LINES};
+    use super::term::{style_codes, HEADER_ROWS, VISIBLE_INPUT_LINES};
 
     out.write_all(b"\x1b[H")?;
+
+    // The title bar.
+    out.write_all(b"\x1b[2K")?;
+    let (prefix, suffix) = style_codes(Style::Header);
+    out.write_all(prefix.as_bytes())?;
+    out.write_all(wrap::truncate(&frame.header, size.columns).as_bytes())?;
+    out.write_all(suffix.as_bytes())?;
+    out.write_all(b"\r\n")?;
+
     for row in 0..size.transcript_rows() {
         out.write_all(b"\x1b[2K")?;
         if let Some(line) = frame.lines.get(row) {
@@ -488,11 +805,32 @@ pub fn draw<W: std::io::Write>(
     };
     out.write_all(wrap::truncate(&hint, size.columns).as_bytes())?;
 
+    // The popup covers the last rows of the log. Its row numbers are absolute,
+    // so nothing above it moves when it appears or disappears.
+    let visible = frame.panel.len().min(size.transcript_rows());
+    let first = HEADER_ROWS + size.transcript_rows() - visible;
+    for (offset, line) in frame.panel.iter().take(visible).enumerate() {
+        let row = first + offset;
+        out.write_all(format!("\x1b[{};1H", row + 1).as_bytes())?;
+        out.write_all(b"\x1b[2K")?;
+        let (prefix, suffix) = style_codes(line.style);
+        if !prefix.is_empty() {
+            out.write_all(prefix.as_bytes())?;
+        }
+        out.write_all(line.text.as_bytes())?;
+        if !suffix.is_empty() {
+            out.write_all(suffix.as_bytes())?;
+        }
+    }
+
     // Put the cursor back inside the box. The row is clamped to the visible
     // slice so a long draft cannot move the cursor onto the status line or past
     // the bottom of the screen.
     let cursor_row = frame.cursor_line.saturating_sub(first_visible);
-    let row = size.transcript_rows() + 1 + cursor_row.min(VISIBLE_INPUT_LINES - 1);
+    let row = HEADER_ROWS
+        + size.transcript_rows()
+        + 1
+        + cursor_row.min(VISIBLE_INPUT_LINES.saturating_sub(1));
     let column = 1 + frame.cursor_column;
     out.write_all(format!("\x1b[{};{}H", row + 1, column + 1).as_bytes())?;
     out.flush()
@@ -513,6 +851,19 @@ mod tests {
         }
     }
 
+    fn world() -> World {
+        World {
+            model: "fast".into(),
+            routes: vec!["fast".into(), "deep".into()],
+            tools: vec!["calc".into(), "echo".into()],
+            workspace: Some("/work/project".into()),
+            session: "cli".into(),
+            agent: "main".into(),
+            conversation: "run-1".into(),
+            files: vec!["src/main.rs".into(), "src/model.rs".into()],
+        }
+    }
+
     #[test]
     fn typing_reaches_the_editor() {
         let mut app = app();
@@ -524,7 +875,10 @@ mod tests {
     fn enter_submits_and_clears_the_editor() {
         let mut app = app();
         typed(&mut app, "hello");
-        assert_eq!(app.handle(Key::Enter), Action::Submit("hello".into()));
+        assert_eq!(
+            app.handle(Key::Enter),
+            Action::Submit("hello".to_owned())
+        );
         assert!(app.editor().is_empty());
         assert!(app.is_busy());
     }
@@ -749,7 +1103,7 @@ mod tests {
         typed(&mut app, "abcdefghijkl");
         let frame = app.frame();
         assert!(frame.input.len() > 1, "{:?}", frame.input);
-        // Twelve characters in a ten-column box: eight fit, four wrap.
+        // Twelve characters in an eight-column box: eight fit, four wrap.
         assert_eq!(frame.cursor_line, 1);
         assert_eq!(frame.cursor_column, 4);
     }
@@ -913,5 +1267,397 @@ mod tests {
         app.remember("one");
         app.handle(Key::Up);
         assert_eq!(app.editor().text(), "one");
+    }
+
+    #[test]
+    fn tab_completes_a_command_name() {
+        let mut app = app();
+        typed(&mut app, "/hel");
+        assert_eq!(app.handle(Key::Tab), Action::None);
+        assert_eq!(app.editor().text(), "/help");
+        assert!(app.popup().is_some());
+    }
+
+    #[test]
+    fn tab_opens_the_list_for_a_bare_slash() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        let popup = app.popup().unwrap();
+        assert_eq!(popup.candidates().len(), commands::COMMANDS.len());
+        assert_eq!(app.editor().text(), "/help", "the first command is applied");
+    }
+
+    #[test]
+    fn tab_again_cycles_to_the_next_candidate() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/help");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/new");
+        assert_eq!(app.popup().unwrap().selected_index(), 1);
+    }
+
+    #[test]
+    fn shift_tab_cycles_backwards() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        app.handle(Key::Backtab);
+        let last = commands::COMMANDS.last().unwrap().name;
+        assert_eq!(app.editor().text(), format!("/{last}"));
+    }
+
+    #[test]
+    fn cycling_wraps_back_to_the_first_candidate() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        for _ in 0..commands::COMMANDS.len() {
+            app.handle(Key::Tab);
+        }
+        assert_eq!(app.editor().text(), "/help");
+    }
+
+    #[test]
+    fn the_popup_keeps_the_span_after_the_text_changed_length() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        // `/help` is five characters; the second candidate must replace all of
+        // them, not the one character that was typed.
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/new");
+    }
+
+    #[test]
+    fn tab_on_plain_text_still_indents() {
+        let mut app = app();
+        typed(&mut app, "a");
+        assert_eq!(app.handle(Key::Tab), Action::None);
+        assert_eq!(app.editor().text(), "a  ");
+        assert!(app.popup().is_none());
+    }
+
+    #[test]
+    fn tab_with_no_match_explains_itself_and_keeps_the_draft() {
+        let mut app = app();
+        typed(&mut app, "/zzz");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/zzz");
+        assert!(app.popup().is_none());
+        assert!(app.status().contains("no command matches"), "{}", app.status());
+    }
+
+    #[test]
+    fn completing_a_command_with_an_argument_leaves_room_for_the_argument() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "/mode");
+        app.handle(Key::Tab);
+        // `/model` takes an argument, so accepting it also types the separating
+        // space and the list closes on the name it just finished.
+        assert_eq!(app.editor().text(), "/model ");
+        assert!(app.popup().is_none());
+    }
+
+    #[test]
+    fn tab_completes_a_command_argument() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "/model ");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/model fast");
+        assert_eq!(app.popup().unwrap().kind(), completion::Kind::Argument);
+    }
+
+    #[test]
+    fn two_tabs_take_a_command_and_its_argument() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "/mod");
+        app.handle(Key::Tab);
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/model fast");
+    }
+
+    #[test]
+    fn tab_completes_a_file_reference_from_the_index() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "look at @mai");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "look at @src/main.rs");
+        assert_eq!(app.popup().unwrap().kind(), completion::Kind::File);
+    }
+
+    #[test]
+    fn a_second_tab_cycles_between_two_files() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "@");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "@src/main.rs");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "@src/model.rs");
+    }
+
+    #[test]
+    fn typing_a_character_closes_the_popup() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        assert!(app.popup().is_some());
+        typed(&mut app, "x");
+        assert!(app.popup().is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_popup_before_clearing_the_draft() {
+        let mut app = app();
+        typed(&mut app, "/hel");
+        app.handle(Key::Tab);
+        app.handle(Key::Escape);
+        assert!(app.popup().is_none());
+        assert_eq!(app.editor().text(), "/help");
+        app.handle(Key::Escape);
+        assert!(app.editor().is_empty());
+    }
+
+    #[test]
+    fn arrow_keys_move_through_the_popup() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        app.handle(Key::Down);
+        assert_eq!(app.editor().text(), "/new");
+        app.handle(Key::Up);
+        assert_eq!(app.editor().text(), "/help");
+    }
+
+    #[test]
+    fn enter_runs_a_command_instead_of_sending_it() {
+        let mut app = app();
+        typed(&mut app, "/tools");
+        assert_eq!(
+            app.handle(Key::Enter),
+            Action::Command(Invocation {
+                name: "tools".into(),
+                argument: String::new(),
+            })
+        );
+        assert!(app.editor().is_empty());
+        assert!(!app.is_busy(), "a command is not a turn");
+    }
+
+    #[test]
+    fn an_alias_runs_the_canonical_command() {
+        let mut app = app();
+        typed(&mut app, "/exit");
+        assert_eq!(app.handle(Key::Enter), Action::Quit);
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn a_command_argument_reaches_the_invocation() {
+        let mut app = app();
+        typed(&mut app, "/model deep");
+        assert_eq!(
+            app.handle(Key::Enter),
+            Action::Command(Invocation {
+                name: "model".into(),
+                argument: "deep".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn help_is_answered_without_the_worker() {
+        let mut app = app();
+        typed(&mut app, "/help");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(matches!(
+            app.transcript().entries().first(),
+            Some(Entry::Report { title, .. }) if title == "commands"
+        ));
+    }
+
+    #[test]
+    fn a_bare_slash_lists_the_commands() {
+        let mut app = app();
+        typed(&mut app, "/");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(matches!(
+            app.transcript().entries().first(),
+            Some(Entry::Report { .. })
+        ));
+    }
+
+    #[test]
+    fn clear_empties_the_view_without_sending() {
+        let mut app = app();
+        app.apply(Update::Delta("earlier".into()));
+        typed(&mut app, "/clear");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(app.transcript().entries().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_command_is_reported_without_starting_a_turn() {
+        let mut app = app();
+        typed(&mut app, "/nope");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(app.status().contains("unknown command"));
+        assert!(!app.is_busy());
+        assert!(app.transcript().entries().is_empty());
+    }
+
+    #[test]
+    fn a_path_that_starts_with_a_slash_is_still_a_message() {
+        let mut app = app();
+        typed(&mut app, "/usr/local/bin is missing");
+        assert_eq!(
+            app.handle(Key::Enter),
+            Action::Submit("/usr/local/bin is missing".into())
+        );
+        assert!(app.is_busy());
+    }
+
+    #[test]
+    fn a_command_that_needs_the_worker_waits_for_the_turn_to_end() {
+        let mut app = app();
+        typed(&mut app, "hello");
+        app.handle(Key::Enter);
+        typed(&mut app, "/tools");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(app.status().contains("answers when this turn ends"));
+        assert_eq!(app.editor().text(), "/tools", "the draft is kept");
+    }
+
+    #[test]
+    fn help_still_works_while_a_turn_runs() {
+        let mut app = app();
+        typed(&mut app, "hello");
+        app.handle(Key::Enter);
+        typed(&mut app, "/help");
+        assert_eq!(app.handle(Key::Enter), Action::None);
+        assert!(app
+            .transcript()
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, Entry::Report { title, .. } if title == "commands")));
+    }
+
+    #[test]
+    fn a_report_update_lands_as_one_block() {
+        let mut app = app();
+        app.apply(Update::Report(Report::info("tools").with_lines(vec![
+            "  calc".into(),
+        ])));
+        assert!(matches!(
+            app.transcript().entries()[0],
+            Entry::Report { ref title, .. } if title == "tools"
+        ));
+    }
+
+    #[test]
+    fn a_world_update_replaces_the_header() {
+        let mut app = app();
+        app.set_world(world());
+        app.apply(Update::World(World {
+            model: "deep".into(),
+            ..world()
+        }));
+        assert!(app.frame().header.contains("deep"));
+    }
+
+    #[test]
+    fn a_reset_view_clears_the_transcript() {
+        let mut app = app();
+        app.apply(Update::Delta("old".into()));
+        app.apply(Update::ResetView);
+        assert!(app.transcript().entries().is_empty());
+    }
+
+    #[test]
+    fn the_header_names_the_model_and_the_root() {
+        let mut app = app();
+        app.set_world(world());
+        let header = app.frame().header;
+        assert!(header.contains("fast"), "{header}");
+        assert!(header.contains("project"), "{header}");
+        assert!(header.starts_with('○'), "{header}");
+    }
+
+    #[test]
+    fn the_header_marks_a_running_turn() {
+        let mut app = app();
+        app.set_world(world());
+        typed(&mut app, "x");
+        app.handle(Key::Enter);
+        assert!(app.frame().header.starts_with('●'));
+    }
+
+    #[test]
+    fn the_header_right_aligns_the_conversation_when_it_fits() {
+        assert_eq!(
+            compose_header("a", "b", 10),
+            format!("a{}{}", " ".repeat(8), "b")
+        );
+    }
+
+    #[test]
+    fn the_header_drops_the_conversation_when_it_does_not_fit() {
+        assert_eq!(compose_header("abcdef", "conversation", 8), "abcdef");
+    }
+
+    #[test]
+    fn a_long_root_is_shortened_to_its_last_component() {
+        assert_eq!(short_root("/home/user/work/project"), "project");
+        assert_eq!(short_root("/"), "/");
+    }
+
+    #[test]
+    fn drawing_places_the_popup_over_the_log() {
+        let size = super::super::term::Size {
+            columns: 40,
+            rows: 12,
+        };
+        let mut app = App::new(40, size.transcript_rows());
+        app.apply(Update::Delta("conversation".into()));
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        let frame = app.frame();
+        assert!(!frame.panel.is_empty());
+        let mut out = Vec::new();
+        draw(&mut out, &frame, size).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("/help"), "{text}");
+        // The popup is an overlay: it must not add a line to the screen.
+        assert_eq!(text.matches("\r\n").count(), size.rows - 1, "{text:?}");
+    }
+
+    #[test]
+    fn the_popup_never_covers_the_input_box() {
+        let mut app = App::new(40, 5);
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        let frame = app.frame();
+        assert!(frame.panel.len() >= 2, "{}", frame.panel.len());
+        assert!(
+            frame.panel.len() <= 3,
+            "two rows of log stay visible: {}",
+            frame.panel.len()
+        );
+    }
+
+    #[test]
+    fn a_tiny_terminal_still_completes_without_a_panel() {
+        let mut app = App::new(40, 1);
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/help");
+        assert!(app.frame().panel.is_empty());
     }
 }

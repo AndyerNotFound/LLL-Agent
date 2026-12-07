@@ -1092,6 +1092,25 @@ impl AgentLoop {
         &self.task_slot
     }
 
+    /// Select the route the next request goes to.
+    ///
+    /// A router resolves the route from `AgentConfig::model` on every request, so
+    /// switching here changes the next turn without touching the transcript. The
+    /// name is checked against the routes the client offers: a typo must not
+    /// silently send a turn to the default route, because that would answer with
+    /// a different model's output under a name the user thinks they chose.
+    ///
+    /// Returns whether the route was accepted. A client with no routes at all —
+    /// a single configured endpoint — refuses every name.
+    pub fn set_model(&mut self, name: &str) -> bool {
+        let routes = self.runtime.model().available_routes();
+        if !routes.iter().any(|route| route == name) {
+            return false;
+        }
+        self.config.model = name.to_owned();
+        true
+    }
+
     pub fn cancellation_token(&self) -> CancellationToken {
         self.cancellation.clone()
     }
@@ -1160,6 +1179,65 @@ mod tests {
 
     fn runtime_with(model: Arc<RecordingModel>, config: AgentConfig) -> AgentRuntime {
         AgentRuntime::new(config, model, ToolRegistry::new())
+    }
+
+    /// Records which route each request was asked to serve.
+    struct RouteModel {
+        routes: Vec<String>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl ModelClient for RouteModel {
+        fn available_routes(&self) -> Vec<String> {
+            self.routes.clone()
+        }
+
+        fn complete(
+            &self,
+            _: &[Message],
+            _: &[Value],
+            config: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            self.seen
+                .lock()
+                .expect("route model poisoned")
+                .push(config.model.clone());
+            Ok(Reply {
+                message: Message::assistant("ack"),
+                usage: Usage::default(),
+            })
+        }
+    }
+
+    #[test]
+    fn selecting_a_route_changes_the_next_request_and_an_unknown_route_is_refused() {
+        let model = Arc::new(RouteModel {
+            routes: vec!["fast".into(), "deep".into()],
+            seen: Mutex::new(Vec::new()),
+        });
+        let runtime = AgentRuntime::new(AgentConfig::default(), model.clone(), ToolRegistry::new());
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        let before = agent.config().model.clone();
+        assert!(!agent.set_model("missing"), "an unknown route is refused");
+        assert_eq!(agent.config().model, before);
+        assert!(agent.set_model("deep"));
+        let result = agent.run(Some("hi"));
+        assert_eq!(result.status, RunStatus::Completed);
+        let seen = model
+            .seen
+            .lock()
+            .expect("route model poisoned")
+            .clone();
+        assert_eq!(seen, vec!["deep".to_owned()]);
+    }
+
+    #[test]
+    fn a_client_without_routes_refuses_every_name() {
+        let runtime = runtime_with(Arc::new(RecordingModel::new()), AgentConfig::default());
+        let mut agent = runtime.new_loop("session", "parent", 0, true);
+        let before = agent.config().model.clone();
+        assert!(!agent.set_model("anything"));
+        assert_eq!(agent.config().model, before);
     }
 
     struct SchemaRecordingModel {

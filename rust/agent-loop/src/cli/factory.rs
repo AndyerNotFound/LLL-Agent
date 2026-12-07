@@ -23,6 +23,16 @@ pub(super) struct ReadyAgent {
     pub(super) agent: GenericAgent,
     pub(super) max_prompt_bytes: usize,
     pub(super) conversation: String,
+    /// The workspace this run registered tools for.
+    ///
+    /// Kept so an interactive session can report its base, index it for `@`
+    /// references, and swap it for another one without asking the registry what
+    /// it holds.
+    pub(super) workspace: Option<Arc<Workspace>>,
+    /// Base URL of the single-endpoint mode, for `/settings`.
+    pub(super) endpoint: Option<String>,
+    /// Streaming flags of the single-endpoint mode, for `/settings`.
+    pub(super) streaming: Option<(bool, bool)>,
 }
 
 /// Endpoint tools for both endpoint modes.
@@ -69,7 +79,7 @@ fn load_mcp(source: &AgentSource) -> Result<Option<McpConfig>, String> {
 ///
 /// `--deny-command` and `--allow-network` are appended to the document's rules, so
 /// a flag can only tighten or extend what the file already declared.
-fn open_workspace(
+pub(super) fn open_workspace(
     source: &AgentSource,
     strict: bool,
     base: WorkspaceConfig,
@@ -163,6 +173,9 @@ pub(super) fn build_with(
             .mcp(mcp)
             .task_list_state_dir(state_dir)
             .conversation(conversation.clone());
+        // Cloned before the move so the caller keeps a handle to the same
+        // workspace the tools were registered against.
+        let workspace_handle = workspace.clone();
         if let Some(workspace) = workspace {
             builder = builder.workspace(workspace);
         }
@@ -176,6 +189,9 @@ pub(super) fn build_with(
             agent,
             max_prompt_bytes,
             conversation,
+            workspace: workspace_handle,
+            endpoint: None,
+            streaming: None,
         });
     }
     let path = source
@@ -217,9 +233,15 @@ pub(super) fn build_with(
         .mcp(mcp)
         .task_list_state_dir(state_dir)
         .conversation(conversation.clone());
+    let workspace_handle = workspace.clone();
     if let Some(workspace) = workspace {
         builder = builder.workspace(workspace);
     }
+    let endpoint = Some(settings.base_url.clone());
+    let streaming = Some((
+        settings.stream_request && !source.buffered_request,
+        settings.stream_response,
+    ));
     if let Some(approval) = approval {
         builder = builder.approval_handler(approval);
     }
@@ -230,6 +252,9 @@ pub(super) fn build_with(
         agent,
         max_prompt_bytes,
         conversation,
+        workspace: workspace_handle,
+        endpoint,
+        streaming,
     })
 }
 
