@@ -179,7 +179,7 @@ pub fn plain_lines(text: &str) -> Vec<Vec<Span>> {
 }
 
 fn strip_newline(line: &str) -> &str {
-    line.trim_end_matches(|character| character == '\n' || character == '\r')
+    line.trim_end_matches(['\n', '\r'])
 }
 
 fn push_piece(spans: &mut Vec<Span>, piece: &str, attr: Attr) {
@@ -320,7 +320,10 @@ mod tests {
         let text = "fn main() {\n    println!(\"hi\");\n}\n";
         let lines = highlight(text, Some("rs"));
         assert_eq!(lines.len(), 3);
-        assert_eq!(text_of(&lines), vec!["fn main() {", "    println!(\"hi\");", "}"]);
+        assert_eq!(
+            text_of(&lines),
+            vec!["fn main() {", "    println!(\"hi\");", "}"]
+        );
     }
 
     #[test]

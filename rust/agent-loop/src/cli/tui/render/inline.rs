@@ -216,8 +216,8 @@ mod tests {
 
     #[test]
     fn nested_attributes_union() {
-        let attr = attr_of(&spans("**bold with *italic* inside**"), "italic")
-            .expect("the run exists");
+        let attr =
+            attr_of(&spans("**bold with *italic* inside**"), "italic").expect("the run exists");
         assert!(attr.bold && attr.italic, "{attr:?}");
     }
 

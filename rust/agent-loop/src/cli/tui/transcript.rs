@@ -777,7 +777,9 @@ mod tests {
             .count();
         assert_eq!(body, MAX_TOOL_OUTPUT_LINES);
         assert!(
-            lines.iter().any(|line| line.text().contains("8 more lines")),
+            lines
+                .iter()
+                .any(|line| line.text().contains("8 more lines")),
             "{lines:?}"
         );
     }

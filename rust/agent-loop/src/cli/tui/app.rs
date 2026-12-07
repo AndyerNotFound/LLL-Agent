@@ -328,9 +328,9 @@ impl App {
                 Action::None
             }
             Key::PageUp => {
-                let (_, max_offset) = self
-                    .transcript
-                    .viewport_with(self.width, self.height, self.rich);
+                let (_, max_offset) =
+                    self.transcript
+                        .viewport_with(self.width, self.height, self.rich);
                 self.transcript.scroll_up(self.height, max_offset);
                 Action::None
             }
@@ -547,8 +547,7 @@ impl App {
                         self.editor.clear();
                         self.popup = None;
                         self.rich = rich;
-                        self.status =
-                            format!("rich rendering {}", if rich { "on" } else { "off" });
+                        self.status = format!("rich rendering {}", if rich { "on" } else { "off" });
                     }
                     None => self.status = "/render takes on or off".into(),
                 }
@@ -1843,10 +1842,7 @@ mod tests {
         let mut app = app();
         app.apply(Update::Delta("a **bold** word".into()));
         let frame = app.frame();
-        assert!(frame
-            .lines
-            .iter()
-            .any(|line| line.text() == "a bold word"));
+        assert!(frame.lines.iter().any(|line| line.text() == "a bold word"));
         assert!(frame
             .lines
             .iter()

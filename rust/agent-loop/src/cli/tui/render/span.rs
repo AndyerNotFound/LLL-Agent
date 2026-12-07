@@ -252,11 +252,7 @@ fn to_spans(characters: Vec<(char, Attr)>) -> Vec<Span> {
 }
 
 /// Wrap one paragraph, mirroring `wrap::wrap_one` rule for rule.
-fn wrap_paragraph(
-    characters: &[(char, Attr)],
-    max: usize,
-    out: &mut Vec<Vec<(char, Attr)>>,
-) {
+fn wrap_paragraph(characters: &[(char, Attr)], max: usize, out: &mut Vec<Vec<(char, Attr)>>) {
     if characters.is_empty() {
         out.push(Vec::new());
         return;
@@ -362,7 +358,10 @@ mod tests {
 
     #[test]
     fn wrapping_breaks_a_word_longer_than_the_line() {
-        assert_eq!(text_of(&wrap_text("abcdefghij", 4)), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(
+            text_of(&wrap_text("abcdefghij", 4)),
+            vec!["abcd", "efgh", "ij"]
+        );
     }
 
     #[test]
@@ -471,7 +470,9 @@ mod tests {
         let cut = truncate_spans(&spans, 4);
         assert_eq!(spans_width(&cut), 3);
         assert_eq!(
-            cut.iter().map(|span| span.text.as_str()).collect::<String>(),
+            cut.iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>(),
             "你…"
         );
     }
@@ -517,9 +518,9 @@ mod tests {
     fn verbatim_wrapping_keeps_attributes() {
         let spans = vec![Span::new("abcdef", Attr::bold())];
         let lines = wrap_verbatim(&spans, 3);
-        assert!(lines.iter().all(|line| line
+        assert!(lines
             .iter()
-            .all(|span| span.attr.bold)));
+            .all(|line| line.iter().all(|span| span.attr.bold)));
     }
 
     #[test]

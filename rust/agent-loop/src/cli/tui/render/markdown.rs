@@ -417,7 +417,7 @@ impl Renderer {
             if self.hang > 0 {
                 spans.push(Span::plain(hang.clone()));
             }
-            for column in 0..columns {
+            for (column, column_width) in widths.iter().enumerate() {
                 if column > 0 {
                     spans.push(separator.clone());
                 }
@@ -432,7 +432,7 @@ impl Renderer {
                 } else {
                     cell.clone()
                 };
-                let width = widths[column];
+                let width = *column_width;
                 let content = truncate_spans(&cell, width);
                 let padding = width.saturating_sub(spans_width(&content));
                 let alignment = table
@@ -692,9 +692,7 @@ impl Renderer {
             Event::InlineMath(text) => self.push_text(&format!("${text}$"), math_attr()),
             Event::DisplayMath(text) => self.push_text(&format!("$${text}$$"), math_attr()),
             Event::Html(text) | Event::InlineHtml(text) => self.push_text(&text, html_attr()),
-            Event::FootnoteReference(label) => {
-                self.push_text(&format!("[^{label}]"), url_attr())
-            }
+            Event::FootnoteReference(label) => self.push_text(&format!("[^{label}]"), url_attr()),
             Event::SoftBreak => self.push_text(" ", Attr::NONE),
             Event::HardBreak => self.flush(),
             Event::Rule => {
@@ -780,7 +778,10 @@ mod tests {
         let lines = prose("# Title\n\nbody", 40);
         assert_eq!(lines[0].text(), "Title");
         assert!(lines[0].spans.iter().all(|span| span.attr.bold));
-        assert!(lines[0].spans[0].attr.underline, "the top heading stands out");
+        assert!(
+            lines[0].spans[0].attr.underline,
+            "the top heading stands out"
+        );
     }
 
     #[test]
@@ -811,7 +812,10 @@ mod tests {
     fn a_link_shows_its_destination_because_a_terminal_cannot_follow_one() {
         let lines = prose("see [the docs](http://example.com)", 60);
         assert_eq!(lines[0].text(), "see the docs (http://example.com)");
-        assert_eq!(attr_of(&lines, "the docs").unwrap().color, Some(Color::Blue));
+        assert_eq!(
+            attr_of(&lines, "the docs").unwrap().color,
+            Some(Color::Blue)
+        );
         assert!(attr_of(&lines, "http://example.com").unwrap().dim);
     }
 
@@ -963,7 +967,10 @@ mod tests {
     #[test]
     fn reasoning_quotes_every_line_and_drops_colour() {
         let lines = render("a **bold** run\n\n- item\n", 40, Mode::Reasoning);
-        assert!(lines.iter().all(|line| line.text().starts_with("> ")), "{lines:?}");
+        assert!(
+            lines.iter().all(|line| line.text().starts_with("> ")),
+            "{lines:?}"
+        );
         assert!(lines.iter().all(|line| line.style == Style::Reasoning));
         for line in &lines {
             for span in &line.spans {
