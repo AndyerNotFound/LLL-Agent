@@ -330,7 +330,7 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
         for name in [
             "calc",
             "dispatch_sub_agent",
-            "query_sub_agent",
+            "inspect",
             "control_sub_agent",
         ] {
             assert!(names.iter().any(|value| value == name));
@@ -383,7 +383,7 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
                 .filter_map(|tool| tool.pointer("/function/name").and_then(Value::as_str))
                 .collect();
             assert!(names.contains(&"dispatch_sub_agent"));
-            assert!(names.contains(&"query_sub_agent"));
+            assert!(names.contains(&"inspect"));
             assert!(names.contains(&"control_sub_agent"));
             assert!(!names.contains(&"query_task"));
         }

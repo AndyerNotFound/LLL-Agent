@@ -536,7 +536,7 @@ impl Inbox {
 
     /// Consume only the pushed status updates for one task addressed to one parent agent.
     ///
-    /// `query_task` uses this so that querying a single task never discards the pending
+    /// `inspect` uses this so that reading a single task never discards the pending
     /// progress of other tasks.
     pub fn drain_status_for_task(
         &self,

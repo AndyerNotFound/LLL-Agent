@@ -23,7 +23,7 @@ impl TaskKind {
 /// Routing shape of a background task.
 ///
 /// `Poll` keeps a single replaceable progress snapshot that the parent pulls with
-/// `query_task`; `Linear` pushes every state change to the parent status feed. Both
+/// `inspect`; `Linear` pushes every state change to the parent status feed. Both
 /// publish an ordinary inbox message once they reach a terminal state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -1,7 +1,7 @@
 //! Scripted demo for the agent loop.
 //!
 //! The parent dispatches one background and one foreground sub-agent, lists them through
-//! `query_sub_agent`, and reports. Three rules keep the script honest:
+//! `inspect`, and reports. Three rules keep the script honest:
 //!
 //! * sub-agent turns are answered by the *content* of their prompt, not from the parent's
 //!   script. A child runs on its own thread, so a positional script would race with the
@@ -16,7 +16,7 @@ use lll_agent_loop::model::{
 };
 use lll_agent_loop::tools::{
     BackgroundTaskTool, CalculatorTool, ControlSubAgentTool, DispatchSubAgentTool, EchoTool,
-    QuerySubAgentTool, QueryTaskTool, WaitTaskTool,
+    InspectTool,
 };
 use lll_agent_loop::{AgentConfig, AgentRuntime, ToolRegistry};
 use serde_json::{json, Value};
@@ -71,7 +71,7 @@ impl ModelClient for DemoModel {
                 // settled state without any polling loop.
                 json!({"task": "check the numbers", "name": "verifier", "background": false}),
             ),
-            2 => call("list-1", "query_sub_agent", json!({})),
+            2 => call("list-1", "inspect", json!({})),
             _ => Message::assistant("Both sub-agents are done; reporting."),
         }))
     }
@@ -105,11 +105,9 @@ fn main() {
     // Generic background tasks stay available next to the sub-agent protocol; the two
     // identities are separate, so a task uid is never a sub-agent uid.
     tools.register(BackgroundTaskTool);
-    tools.register(QueryTaskTool);
     tools.register(DispatchSubAgentTool);
-    tools.register(QuerySubAgentTool);
+    tools.register(InspectTool);
     tools.register(ControlSubAgentTool);
-    tools.register(WaitTaskTool);
     let runtime = AgentRuntime::new(AgentConfig::default(), Arc::new(DemoModel::new()), tools);
     let mut agent = runtime.new_loop("demo", "main", 0, true);
     let result = agent.run(Some("Delegate a small task, then report."));

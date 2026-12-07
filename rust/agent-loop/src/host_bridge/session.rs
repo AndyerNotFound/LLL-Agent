@@ -203,9 +203,8 @@ impl Session {
         // a child runs in this process and asks the host for its model, so the
         // whole hierarchy stays on one side of the bridge.
         registry.register(crate::tools::DispatchSubAgentTool);
-        registry.register(crate::tools::QuerySubAgentTool);
+        registry.register(crate::tools::InspectTool);
         registry.register(crate::tools::ControlSubAgentTool);
-        registry.register(crate::tools::WaitTaskTool);
         registry.register(crate::tools::UpdateTaskListTool);
 
         let mut workspace_tools = Vec::new();

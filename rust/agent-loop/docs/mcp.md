@@ -24,10 +24,9 @@ before or after the endpoint option. `--mcp-config` on its own is not an endpoin
 is rejected. The path is made absolute before the document is read, so a relative path
 is resolved against the directory the command was started in.
 
-One CLI detail follows from the modes below: the CLI registers `query_task` only when
-`--mcp-config` is present, because that is the only way the CLI can produce a
-`background_poll` task. Without the option `query_task` stays unregistered and
-`daemon status` reports the old tool list.
+One CLI detail follows from the modes below: `inspect` is always registered, and the
+CLI produces a `background_poll` task only through MCP, so `daemon status` lists the
+same read tool with or without `--mcp-config`.
 
 The document is read before any socket is opened. A document that is missing, larger
 than 4 MiB, or invalid fails startup with `could not load a valid MCP configuration`;
@@ -183,7 +182,7 @@ inside the request body and cannot change local scheduling or HTTP headers.
 | Value | Behaviour |
 | --- | --- |
 | `foreground` | The call runs inside the current step; its output is that step's tool result. |
-| `background_poll` | The call returns a task UID at once and keeps one replaceable snapshot that the parent pulls with `query_task`. |
+| `background_poll` | The call returns a task UID at once and keeps one replaceable snapshot that the parent pulls with `inspect`. |
 | `background_linear` | The call returns a task UID at once and pushes each in-flight state change to the parent's status feed. |
 
 Both background shapes deliver their terminal result as one ordinary inbox message, so a

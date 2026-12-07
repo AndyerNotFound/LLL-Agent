@@ -26,9 +26,9 @@ Daemon startup assembles the root with the existing factory before publishing a
 socket. Configuration, credential, network, and model diagnostics are withheld
 from generic CLI errors.
 
-Both endpoint modes register `calc`, `echo`, `dispatch_sub_agent`,
-`query_sub_agent`, and `control_sub_agent`. They also register `query_task` when
-`--mcp-config` is supplied for MCP background tools; otherwise it stays unregistered.
+Both endpoint modes register `calc`, `dispatch_sub_agent`, `inspect`, and
+`control_sub_agent`, plus `update_task_list`. `--mcp-config` only adds the tools
+the configured servers name.
 Provider mode permits `--model` only for a host-registered route. Single-endpoint
 mode rejects model selection through the runtime. Tool restrictions can only
 reduce the parent's registered tools.

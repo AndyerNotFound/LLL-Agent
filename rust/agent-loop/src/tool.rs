@@ -160,7 +160,7 @@ impl ToolResult {
 /// Where a tool call runs.
 ///
 /// * `Foreground` — inline; the output is this step's tool result and nothing is queued.
-/// * `BackgroundPoll` — a task with one replaceable snapshot pulled via `query_task`.
+/// * `BackgroundPoll` — a task with one replaceable snapshot pulled via `inspect`.
 /// * `BackgroundLinear` — a task that pushes in-flight progress to the parent status feed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolExecutionMode {
@@ -253,6 +253,15 @@ pub trait Tool: Send + Sync {
     /// wait behind queued work.
     fn outbox_policy(&self) -> OutboxPolicy {
         OutboxPolicy::default()
+    }
+
+    /// Per-call form of [`Tool::outbox_policy`].
+    ///
+    /// A tool whose lane requirement depends on its arguments decides here: `inspect`
+    /// bypasses the lane only when `wait_ms` asks it to block, because that wait must not
+    /// hold the only permit the child needs to produce the result.
+    fn outbox_policy_for(&self, _call: &ToolCall) -> OutboxPolicy {
+        self.outbox_policy()
     }
 
     /// Run the tool inline. Called only when `execution_mode` resolves to `Foreground`.
