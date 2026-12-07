@@ -71,24 +71,14 @@ impl Supervisor {
         for uid in targets {
             let outcome = match request.action {
                 ControlAction::Cancel => {
-                    let pending = self
-                        .state
-                        .lock()
-                        .map_err(|_| "sub-agent supervisor unavailable")?
-                        .entries
-                        .get(&uid)
-                        .is_some_and(|entry| entry.snapshot.status == SubAgentStatus::InPending);
-                    if pending {
-                        self.cancel_tree(
-                            runtime,
-                            session,
-                            &uid,
-                            request.reason.as_deref().unwrap_or("canceled by parent"),
-                        )
-                        .map(|changed| (!changed, None))
-                    } else {
-                        Ok((true, None))
-                    }
+                    // An idle ancestor can still own running descendants.
+                    self.cancel_tree(
+                        runtime,
+                        session,
+                        &uid,
+                        request.reason.as_deref().unwrap_or("canceled by parent"),
+                    )
+                    .map(|changed| (!changed, None))
                 }
                 ControlAction::SendMessage => self
                     .send_message(

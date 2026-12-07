@@ -135,6 +135,11 @@ impl HostSubAgents {
             if !visited.insert(parent.clone()) || visited.len() > 4096 {
                 continue;
             }
+            // The host owns the root loop; managed ancestors must also wake when
+            // a descendant finishes after they have already become idle.
+            if parent != self.root {
+                let _ = self.runtime.wake_subagent_mail(&parent);
+            }
             let Ok(agents) = self.runtime.query_subagents(&self.session, &parent, None) else {
                 continue;
             };

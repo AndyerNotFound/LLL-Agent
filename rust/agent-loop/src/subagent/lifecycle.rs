@@ -205,6 +205,10 @@ impl Supervisor {
                     .inbox()
                     .pending_feedback_for(&session, uid)
                     .is_empty()
+                && runtime
+                    .inbox()
+                    .pending_messages_for(&session, uid)
+                    .is_empty()
             {
                 return Ok(());
             }

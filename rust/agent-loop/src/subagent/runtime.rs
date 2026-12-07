@@ -48,6 +48,11 @@ impl AgentRuntime {
             .unwrap_or_default())
     }
 
+    /// Host supervisors poll this after result publication, including idle ancestors.
+    pub(crate) fn wake_subagent_mail(&self, uid: &str) -> Result<(), String> {
+        self.subagent_supervisor().wake_if_idle(self, uid)
+    }
+
     /// Read only direct children of this session/parent. Query never consumes mail.
     pub fn query_subagents(
         &self,
