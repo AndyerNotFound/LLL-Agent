@@ -1,9 +1,11 @@
 mod args;
+mod chat;
 mod daemon;
 mod factory;
 mod protocol;
 mod settings;
 mod task;
+mod tui;
 
 use args::{Command, RunArgs};
 use lll_agent_loop::agent::GenericAgent;
@@ -27,6 +29,20 @@ fn main() -> ExitCode {
             .write_all(args::HELP.as_bytes())
             .map_err(output_error),
         Command::PrintDefaultConfig => print_default_config(&mut output),
+        Command::Bridge => {
+            // The bridge owns stdout for its protocol; anything the loop would
+            // otherwise print must not interleave with a frame.
+            drop(output);
+            let end = lll_agent_loop::host_bridge::serve_stdio();
+            return match end {
+                lll_agent_loop::host_bridge::SessionEnd::Shutdown
+                | lll_agent_loop::host_bridge::SessionEnd::Closed => ExitCode::SUCCESS,
+                lll_agent_loop::host_bridge::SessionEnd::Rejected(detail) => {
+                    eprintln!("lll-agent: bridge rejected the session: {detail}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Command::Run(args) => run(args, &mut output),
         Command::Daemon(args) => daemon::run(args),
         Command::Client(args) => daemon::client(args, &mut output),
@@ -52,11 +68,76 @@ fn run(mut args: RunArgs, output: &mut impl Write) -> Result<(), String> {
     if args.source.conversation.is_none() {
         args.source.conversation = Some(format!("run-{:016x}", fastrand::u64(..)));
     }
+    // A prompt argument or piped stdin means one turn: there is nothing to
+    // interact with, and entering raw mode would fight the pipe. Only an
+    // interactive terminal with no prompt starts the interface.
+    let interactive = !args.plain && args.prompt.is_none() && io::stdin().is_terminal();
+    if interactive {
+        return run_interactive(&args.source);
+    }
     let mut ready = factory::build(&args.source)?;
     let prompt = read_prompt(args.prompt, ready.max_prompt_bytes)?;
     let result = run_agent(&mut ready.agent, &prompt, output);
     ready.agent.runtime().cancel_all_subagents();
     result
+}
+
+/// Serve turns through the interactive interface until the user leaves.
+fn run_interactive(source: &args::AgentSource) -> Result<(), String> {
+    let mut chat = chat::Chat::start(source)?;
+    // Taken before the host borrows `chat` mutably: the interface owns the
+    // update channel for the session, and `poll_tools` needs `&mut chat`.
+    let updates = chat.take_updates();
+    let stdin = io::stdin();
+    // The interface owns the screen; a failure here means the terminal refused
+    // raw mode, which is worth reporting plainly rather than drawing garbage.
+    let result = tui::run(
+        ChatHost { chat: &mut chat },
+        updates,
+        io::BufReader::new(stdin),
+    );
+    chat.shutdown();
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(format!(
+            "{error}; run with --plain for the line-oriented mode"
+        )),
+        Err(error) => Err(format!("the interface stopped: {error}")),
+    }
+}
+
+/// The interface's host, forwarding to the worker and the shared runtime.
+///
+/// It exists because the TUI must not know about `Chat`: the interface reports
+/// intent, and this adapter decides whether that means a channel message, a
+/// cancellation token, or draining the inbox.
+struct ChatHost<'a> {
+    chat: &'a mut chat::Chat,
+}
+
+impl tui::Host for ChatHost<'_> {
+    fn submit(&mut self, message: String) {
+        self.chat.host().submit(message);
+    }
+
+    fn abort(&mut self) {
+        // The worker is inside the turn and cannot read a message, so the token
+        // is the only prompt path. The message is still sent so an idle worker
+        // stops too.
+        self.chat.abort();
+        self.chat.host().abort();
+    }
+
+    fn decide(&mut self, decision: tui::Decision) {
+        self.chat.host().decide(decision);
+    }
+
+    fn poll(&mut self) -> Vec<tui::Update> {
+        // Tool results arrive on the runtime's inbox, not on the update channel:
+        // the loop reports text and nothing else, so without this the interface
+        // would show a model answering from tools the user never saw run.
+        self.chat.poll_tools()
+    }
 }
 
 fn run_agent(

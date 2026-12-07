@@ -113,6 +113,19 @@ fn open_workspace(
 /// An absent MCP document is the empty configuration, so both endpoint paths attach MCP
 /// unconditionally and there is no second code path for the MCP-free case.
 pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
+    build_with(source, None)
+}
+
+/// Assemble the root agent with an optional approval policy.
+///
+/// `GenericAgent` installs its approval handler during construction and has no
+/// way to replace it later, so an interactive session has to pass its handler
+/// here. A `None` keeps the historical `AutoApprove`, which is what the one-shot
+/// and daemon paths want: they have no terminal to ask.
+pub(super) fn build_with(
+    source: &AgentSource,
+    approval: Option<Arc<dyn lll_agent_loop::tool::ApprovalHandler>>,
+) -> Result<ReadyAgent, String> {
     let mcp_config = load_mcp(source)?;
     let tools = cli_tools(mcp_config.is_some());
     let mcp = mcp_config.unwrap_or_default();
@@ -152,6 +165,9 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
             .conversation(conversation.clone());
         if let Some(workspace) = workspace {
             builder = builder.workspace(workspace);
+        }
+        if let Some(approval) = approval.clone() {
+            builder = builder.approval_handler(approval);
         }
         let agent = builder
             .build()
@@ -203,6 +219,9 @@ pub(super) fn build(source: &AgentSource) -> Result<ReadyAgent, String> {
         .conversation(conversation.clone());
     if let Some(workspace) = workspace {
         builder = builder.workspace(workspace);
+    }
+    if let Some(approval) = approval {
+        builder = builder.approval_handler(approval);
     }
     let agent = builder
         .build()

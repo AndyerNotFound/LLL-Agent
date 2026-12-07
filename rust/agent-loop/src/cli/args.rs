@@ -13,6 +13,7 @@ use lll_agent_loop::task_list::TaskStatus;
 pub(super) const HELP: &str = "\
 Usage: lll-agent --config PATH [--buffered-request] [--state-dir PATH] [--conversation ID] [--workspace PATH|--no-workspace] [PROMPT]
        lll-agent --providers PATH [--state-dir PATH] [--conversation ID] [--workspace PATH|--no-workspace] [PROMPT]
+       lll-agent bridge
        lll-agent daemon --config PATH|--providers PATH [--socket PATH] [--state-dir PATH] [--conversation ID]
        lll-agent daemon status|shutdown [--socket PATH]
        lll-agent task list|add|status|remove|remind [OPTIONS]
@@ -32,6 +33,14 @@ apply_patch, run_command and workspace_map. --workspace sets the root (default:
 the working directory) and --no-workspace leaves those five tools out.
 Missing prompts are read from piped stdin. Use -- before a positional prompt
 beginning with a hyphen.
+
+Bridge mode:
+  bridge                  Serve the loop over stdin/stdout as LF-terminated JSON
+                          for a host process that owns credentials, HTTP and
+                          platform tools. Takes no options: the host sends
+                          `open`, `run`, `abort` and `shutdown`, and answers the
+                          bridge's `model_request`, `tool_request` and
+                          `approval_request` frames. See docs/host-bridge.md.
 
 Endpoint options:
   --config PATH           One OpenAI-compatible endpoint in JSON.
@@ -91,6 +100,9 @@ See docs/subagents-cli.md for protocol limits and lifecycle/security details.
 pub(super) enum Command {
     Help,
     PrintDefaultConfig,
+    /// Serve the loop over stdin/stdout for a host process that owns the
+    /// transport, credentials and platform tools.
+    Bridge,
     Run(RunArgs),
     Daemon(DaemonArgs),
     Client(ClientArgs),
@@ -121,6 +133,11 @@ pub(super) struct AgentSource {
 pub(super) struct RunArgs {
     pub(super) source: AgentSource,
     pub(super) prompt: Option<String>,
+    /// Use the line-oriented mode instead of the interactive interface.
+    ///
+    /// Automatic when stdout is not a terminal, so piping still works without a
+    /// flag; explicit for a terminal that cannot do raw mode.
+    pub(super) plain: bool,
 }
 
 pub(super) struct DaemonArgs {
@@ -203,6 +220,14 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
                 Err("--print-default-config is a standalone option")
             };
         }
+        Some("bridge") => {
+            args.next();
+            return if args.next().is_none() {
+                Ok(Command::Bridge)
+            } else {
+                Err("bridge takes no options; it speaks the protocol on stdin/stdout")
+            };
+        }
         Some("subagent") => {
             args.next();
             return subagent::parse(args);
@@ -242,6 +267,7 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     let mut deny_commands: Vec<String> = Vec::new();
     let mut socket = None;
     let mut prompt = None;
+    let mut plain = false;
     let mut positional_only = false;
     let mut seen = BTreeSet::new();
     while let Some(arg) = args.next() {
@@ -300,6 +326,11 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
                     deny_commands.push(text_value(&mut args)?);
                     continue;
                 }
+                Some("--plain") if !daemon => {
+                    unique(&mut seen, "plain")?;
+                    plain = true;
+                    continue;
+                }
                 Some("--socket") if daemon => {
                     unique(&mut seen, "socket")?;
                     socket = Some(path_value(&mut args)?);
@@ -339,7 +370,11 @@ fn parse_source(mut args: Arguments, daemon: bool) -> Result<Command, &'static s
     if daemon {
         Ok(Command::Daemon(DaemonArgs { source, socket }))
     } else {
-        Ok(Command::Run(RunArgs { source, prompt }))
+        Ok(Command::Run(RunArgs {
+            source,
+            prompt,
+            plain,
+        }))
     }
 }
 

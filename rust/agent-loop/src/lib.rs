@@ -28,6 +28,7 @@ pub mod config;
 pub mod context_compactor;
 pub mod feedback;
 pub mod harness;
+pub mod host_bridge;
 pub mod inbox;
 pub mod mcp;
 pub mod model;
