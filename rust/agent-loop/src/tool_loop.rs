@@ -367,7 +367,8 @@ impl ToolLoop {
                     task_context.session_id.as_str(),
                     task_context.agent_id.as_str(),
                 );
-                let _permit = if tool_for_task.outbox_policy_for(&task_call) == OutboxPolicy::Bypass {
+                let _permit = if tool_for_task.outbox_policy_for(&task_call) == OutboxPolicy::Bypass
+                {
                     Some(task_context.runtime.outbox().bypass(request))
                 } else {
                     match task_context

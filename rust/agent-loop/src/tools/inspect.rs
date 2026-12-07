@@ -223,8 +223,7 @@ impl Tool for InspectTool {
                 to_content_json(INSPECT_TOOL, &outcome)?,
             ));
         };
-        let deadline =
-            Instant::now().checked_add(Duration::from_millis(wait_ms.min(MAX_WAIT_MS)));
+        let deadline = Instant::now().checked_add(Duration::from_millis(wait_ms.min(MAX_WAIT_MS)));
         // A wait must not drop what it drains: every intermediate observation contributes
         // its progress to the answer the caller finally sees.
         let mut drained: Vec<Progress> = Vec::new();
@@ -337,8 +336,7 @@ impl InspectTool {
             .tasks
             .get(task_uid)
             .filter(|task| {
-                task.session_id == context.session_id
-                    && task.parent_agent_id == context.agent_id
+                task.session_id == context.session_id && task.parent_agent_id == context.agent_id
             })
             .ok_or_else(|| {
                 format!("{INSPECT_TOOL}: task not found or not accessible to this parent agent")
@@ -362,11 +360,10 @@ impl InspectTool {
         let mut inspection = Inspection::new("task");
         inspection.terminal = task.state.is_terminal();
         inspection.completed = task.state == TaskState::Completed;
-        inspection.round = context.runtime.subagent_round_number(
-            &context.session_id,
-            &context.agent_id,
-            task_uid,
-        );
+        inspection.round =
+            context
+                .runtime
+                .subagent_round_number(&context.session_id, &context.agent_id, task_uid);
         match task.mode {
             TaskMode::Poll => {
                 if let Some(snapshot) =
@@ -440,12 +437,9 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_rejected_without_echoing_values() {
-        let error = strict_request::<Args>(
-            &call(json!({"poll": "do-not-echo"})),
-            INSPECT_TOOL,
-            FIELDS,
-        )
-        .expect_err("unknown fields are rejected");
+        let error =
+            strict_request::<Args>(&call(json!({"poll": "do-not-echo"})), INSPECT_TOOL, FIELDS)
+                .expect_err("unknown fields are rejected");
         assert!(error.contains("unknown field `poll`"), "{error}");
         assert!(!error.contains("do-not-echo"), "{error}");
     }

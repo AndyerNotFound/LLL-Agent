@@ -799,10 +799,7 @@ fn duplicate_request_fields_are_rejected_before_any_work_is_admitted() {
             "dispatch_sub_agent",
             r#"{"task":"first-value","task":"second-value"}"#,
         ),
-        (
-            "inspect",
-            r#"{"uid":"first-value","uid":"second-value"}"#,
-        ),
+        ("inspect", r#"{"uid":"first-value","uid":"second-value"}"#),
         (
             "control_sub_agent",
             r#"{"action":"cancel","action":"cancel"}"#,
