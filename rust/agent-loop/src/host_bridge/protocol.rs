@@ -322,7 +322,7 @@ pub enum BridgeFrame {
     /// Sent once, before anything else, after `Open` is accepted.
     Ready(ReadyNotice),
     SubAgentReply(super::subagents::SubAgentReply),
-    SubAgentEvent(super::subagents::SubAgentEvent),
+    SubAgentEvent(Box<super::subagents::SubAgentEvent>),
     /// The loop needs a completion. Exactly one `model_reply` answers it, and
     /// any number of `model_delta` frames may precede it.
     ModelRequest(ModelRequest),

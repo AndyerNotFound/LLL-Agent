@@ -85,7 +85,10 @@ impl HostSubAgents {
                 let result = self
                     .runtime
                     .control_subagents_as_user(&self.session, &parent, request)
-                    .and_then(|_| {
+                    .and_then(|results| {
+                        if let Some(error) = results.into_iter().find_map(|result| result.error) {
+                            return Err(error);
+                        }
                         self.runtime
                             .query_subagents(&self.session, &parent, uid.as_deref())
                     });
@@ -151,10 +154,10 @@ impl HostSubAgents {
                     Vec::new()
                 };
                 if channel
-                    .send(&BridgeFrame::SubAgentEvent(SubAgentEvent {
+                    .send(&BridgeFrame::SubAgentEvent(Box::new(SubAgentEvent {
                         agent: agent.clone(),
                         messages,
-                    }))
+                    })))
                     .is_ok()
                 {
                     self.seen.insert(agent.uid.clone(), encoded);

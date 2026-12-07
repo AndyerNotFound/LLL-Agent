@@ -38,7 +38,7 @@ impl Supervisor {
                 &context.session_id,
                 &context.agent_id,
                 "dispatch_sub_agent",
-                &serde_json::to_value(&request).map_err(|_| "could not encode dispatch")?,
+                &serde_json::json!({ "request": &request, "host_preset": &host }),
             );
             let existing = {
                 let state = self
