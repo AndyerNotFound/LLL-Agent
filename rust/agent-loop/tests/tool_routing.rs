@@ -281,19 +281,11 @@ fn different_background_arguments_create_distinct_tasks() {
 
     let first = ToolLoop::execute_one(
         &context,
-        &call(
-            "c1",
-            "demo_background",
-            json!({"label": "a", "millis": 30}),
-        ),
+        &call("c1", "demo_background", json!({"label": "a", "millis": 30})),
     );
     let second = ToolLoop::execute_one(
         &context,
-        &call(
-            "c2",
-            "demo_background",
-            json!({"label": "b", "millis": 30}),
-        ),
+        &call("c2", "demo_background", json!({"label": "b", "millis": 30})),
     );
 
     assert_ne!(first.task_uid, second.task_uid);

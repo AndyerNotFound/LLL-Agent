@@ -87,15 +87,15 @@ impl ControlArgs {
                 "{CONTROL_TOOL}: supply `uid` for one sub-agent, or `all: true` to act on every direct child"
             ));
         }
-        if self
-            .uid
-            .as_deref()
-            .is_some_and(|uid| uid.trim().is_empty())
-        {
+        if self.uid.as_deref().is_some_and(|uid| uid.trim().is_empty()) {
             return Err(format!("{CONTROL_TOOL}: field `uid` must not be empty"));
         }
         if self.action == ControlAction::SendMessage {
-            if self.message.as_deref().is_none_or(|text| text.trim().is_empty()) {
+            if self
+                .message
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty())
+            {
                 return Err(format!(
                     "{CONTROL_TOOL}: action `send_message` requires a non-empty `message`"
                 ));
