@@ -1,7 +1,7 @@
 #!/bin/sh
 # Standalone verified installer. Never sources receipts or invokes a compiler.
 set -eu
-VERSION=0.1.0-preview.3
+VERSION=0.1.0-preview.4
 SHELL=${SHELL:-}
 OWNER=AndyerNotFound/LLL-Agent
 DIR=

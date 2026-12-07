@@ -83,7 +83,7 @@ class DistributionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             expected = ['lll-agent-' + target + ('.zip' if 'windows' in target else '.tar.gz') for target in ASSEMBLE.TARGETS]
-            expected += ['lll-agent-x86_64-pc-windows-msvc.msi', 'lll-agent_0.1.0-preview.3_aarch64.deb']
+            expected += ['lll-agent-x86_64-pc-windows-msvc.msi', 'lll-agent_0.1.0-preview.4_aarch64.deb']
             for name in expected:
                 (output / name).write_bytes(b'test fixture, not an actual release')
             with patch.object(sys, 'argv', ['assemble.py', str(output)]), contextlib.redirect_stdout(io.StringIO()):
