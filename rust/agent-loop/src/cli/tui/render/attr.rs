@@ -367,11 +367,16 @@ mod tests {
             Style::ReportTitle,
             Style::ReportBody,
         ] {
-            // A style that claims to be visible must be, and the assistant body
-            // must stay unstyled: colouring every line would make the user's own
-            // messages compete with the answer.
+            // A style that claims to be visible must be, and the two bare ones
+            // must stay bare: colouring the assistant's prose would make the
+            // user's own messages compete with the answer, and a tool's
+            // highlighted output carries its own colours.
             let attr = style.attr();
-            assert_eq!(attr.is_none(), style == Style::Assistant, "{style:?}");
+            assert_eq!(
+                attr.is_none(),
+                matches!(style, Style::Assistant | Style::ToolOutput),
+                "{style:?}"
+            );
             assert_eq!(attr.is_none(), attr.sgr().is_empty(), "{style:?}");
         }
     }

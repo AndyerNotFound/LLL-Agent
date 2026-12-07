@@ -32,7 +32,7 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Par
 use super::super::wrap;
 use super::attr::{Attr, Color, Style};
 use super::highlight;
-use super::span::{spans_width, truncate_spans, wrap_spans, Line, Span};
+use super::span::{spans_width, truncate_spans, wrap_spans, wrap_verbatim, Line, Span};
 
 /// How a document is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +273,15 @@ impl Renderer {
     }
 
     /// Emit a line, cutting it if it would overflow the terminal.
+    ///
+    /// Empty runs are dropped on the way in: a hanging indent of zero columns is
+    /// still a span, and a span that draws nothing would make a caller who
+    /// inspects the line's runs believe the line is styled when it is not.
     fn emit(&mut self, spans: Vec<Span>) {
+        let spans: Vec<Span> = spans
+            .into_iter()
+            .filter(|span| !span.text.is_empty())
+            .collect();
         let line = Line::new(self.style, spans);
         if line.width() > self.width {
             self.out.push(line.truncate(self.width));
@@ -334,7 +342,9 @@ impl Renderer {
         let prefix = self.prefix.clone();
         let hang = " ".repeat(self.hang);
         for content in highlight::highlight(&code.text, code.token.as_deref()) {
-            for wrapped in wrap_spans(&content, available) {
+            // Code is wrapped verbatim: a prose wrapper would collapse the
+            // indentation that makes the block readable.
+            for wrapped in wrap_verbatim(&content, available) {
                 let mut spans = prefix.clone();
                 if self.hang > 0 {
                     spans.push(Span::plain(hang.clone()));

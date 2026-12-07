@@ -28,7 +28,7 @@
 use std::cell::RefCell;
 
 use super::render::markdown::{self, Mode as MarkdownMode};
-use super::render::{highlight, wrap_spans};
+use super::render::{highlight, wrap_spans, wrap_verbatim};
 use super::wrap;
 
 pub use super::render::{Attr, Color, Line, Span, Style};
@@ -486,7 +486,7 @@ fn render_tool(tool: &ToolEntry, width: usize, rich: bool, lines: &mut Vec<Line>
         {
             let mut spans = vec![Span::plain(if index == 0 { "  " } else { "    " })];
             spans.extend(content);
-            lines.push(Line::new(Style::Tool, spans));
+            push_bounded(lines, Line::new(Style::Tool, spans), width);
         }
     } else {
         let header = format!("{marker} {}{}", tool.name, arguments);
@@ -494,14 +494,18 @@ fn render_tool(tool: &ToolEntry, width: usize, rich: bool, lines: &mut Vec<Line>
             .into_iter()
             .enumerate()
         {
-            lines.push(Line::plain(
-                Style::Tool,
-                if index == 0 {
-                    format!("  {line}")
-                } else {
-                    format!("    {line}")
-                },
-            ));
+            push_bounded(
+                lines,
+                Line::plain(
+                    Style::Tool,
+                    if index == 0 {
+                        format!("  {line}")
+                    } else {
+                        format!("    {line}")
+                    },
+                ),
+                width,
+            );
         }
     }
 
@@ -526,7 +530,8 @@ fn render_tool(tool: &ToolEntry, width: usize, rich: bool, lines: &mut Vec<Line>
         let head = format!("{}\n", output_lines[..shown].join("\n"));
         let available = rich_body_width(width);
         for content in highlight::highlight(&head, token.as_deref()) {
-            for wrapped in wrap_spans(&content, available) {
+            // Verbatim, so a tool that prints indented text keeps its shape.
+            for wrapped in wrap_verbatim(&content, available) {
                 let mut spans = tool_body_prefix(true);
                 spans.extend(wrapped);
                 push_bounded(lines, Line::new(Style::ToolOutput, spans), width);

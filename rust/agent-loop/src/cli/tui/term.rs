@@ -376,11 +376,16 @@ mod tests {
             Style::ReportTitle,
             Style::ReportBody,
         ] {
-            // The assistant body is unstyled on purpose: colouring every line
-            // would make the user's own messages compete with the answer. Every
-            // other style has to be visible.
+            // The assistant body and a tool's output are unstyled on purpose:
+            // colouring every line would make the user's own messages compete
+            // with the answer, and highlighted output carries its own colours.
+            // Every other style has to be visible.
             let attr = style.attr();
-            assert_eq!(attr.is_none(), style == Style::Assistant, "{style:?}");
+            assert_eq!(
+                attr.is_none(),
+                matches!(style, Style::Assistant | Style::ToolOutput),
+                "{style:?}"
+            );
             assert_eq!(attr.is_none(), attr.sgr().is_empty(), "{style:?}");
         }
     }

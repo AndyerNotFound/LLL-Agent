@@ -33,7 +33,7 @@ pub mod markdown;
 pub mod span;
 
 pub use attr::{Attr, Color, Style};
-pub use span::{spans_width, truncate_spans, wrap_spans, Line, Span};
+pub use span::{wrap_spans, wrap_verbatim, Line, Span};
 
 /// The environment variable that turns rich rendering off.
 pub const RENDER_ENV: &str = "LLL_AGENT_RENDER";

@@ -1120,8 +1120,10 @@ mod tests {
     #[test]
     fn a_resize_reclamps_the_scroll() {
         let mut app = App::new(40, 20);
+        // One paragraph per delta, so the entry is long in both modes: rich
+        // rendering folds consecutive lines of one paragraph into one block.
         for index in 0..30 {
-            app.apply(Update::Delta(format!("line {index}\n")));
+            app.apply(Update::Delta(format!("line {index}\n\n")));
         }
         let (_, max_offset) = app.transcript().viewport_with(40, 20, app.is_rich());
         app.transcript_mut().scroll_up(1000, max_offset);

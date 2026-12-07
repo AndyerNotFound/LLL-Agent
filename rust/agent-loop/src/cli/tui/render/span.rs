@@ -137,18 +137,25 @@ pub fn truncate_spans(spans: &[Span], max: usize) -> Vec<Span> {
     let budget = max - 1;
     let mut out: Vec<Span> = Vec::new();
     let mut used = 0;
-    'outer: for span in spans {
+    for span in spans {
         let mut taken = String::new();
+        let mut full = false;
         for character in span.text.chars() {
             let next = used + wrap::char_width(character);
             if next > budget {
-                break 'outer;
+                full = true;
+                break;
             }
             taken.push(character);
             used = next;
         }
+        // What was taken before the budget ran out still belongs on screen;
+        // dropping it here is how a cut loses its last characters.
         if !taken.is_empty() {
             out.push(Span::new(taken, span.attr));
+        }
+        if full {
+            break;
         }
     }
     match out.last_mut() {
@@ -156,6 +163,43 @@ pub fn truncate_spans(spans: &[Span], max: usize) -> Vec<Span> {
         None => out.push(Span::plain("…")),
     }
     out
+}
+
+/// Wrap a run of spans without touching its whitespace.
+///
+/// [`wrap_spans`] is a prose wrapper: it breaks on spaces and collapses runs of
+/// them, which is right for a sentence and wrong for code, where the indentation
+/// *is* the content. This one keeps every character and breaks only at the
+/// column boundary, so a code block survives being narrower than it is.
+pub fn wrap_verbatim(spans: &[Span], max: usize) -> Vec<Vec<Span>> {
+    if max == 0 {
+        return Vec::new();
+    }
+    let characters = flatten(spans);
+    let mut lines: Vec<Vec<(char, Attr)>> = Vec::new();
+    let mut current: Vec<(char, Attr)> = Vec::new();
+    let mut current_width = 0;
+    for (character, attr) in characters {
+        if character == '\n' {
+            lines.push(std::mem::take(&mut current));
+            current_width = 0;
+            continue;
+        }
+        let character_width = wrap::char_width(character);
+        if current_width + character_width > max && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+            current_width = 0;
+        }
+        current.push((character, attr));
+        current_width += character_width;
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(Vec::new());
+    }
+    lines.into_iter().map(to_spans).collect()
 }
 
 /// Wrap a run of spans to a column budget, breaking on whitespace where
@@ -437,6 +481,50 @@ mod tests {
         let spans = vec![Span::new("abcdef", Attr::italic())];
         let cut = truncate_spans(&spans, 3);
         assert!(cut.iter().all(|span| span.attr.italic));
+    }
+
+    #[test]
+    fn verbatim_wrapping_keeps_indentation_and_runs_of_spaces() {
+        let spans = vec![Span::plain("    indented")];
+        assert_eq!(text_of(&wrap_verbatim(&spans, 20)), vec!["    indented"]);
+        let spans = vec![Span::plain("a  b")];
+        assert_eq!(text_of(&wrap_verbatim(&spans, 20)), vec!["a  b"]);
+    }
+
+    #[test]
+    fn verbatim_wrapping_breaks_only_at_the_column_boundary() {
+        let spans = vec![Span::plain("abcdefgh")];
+        assert_eq!(text_of(&wrap_verbatim(&spans, 3)), vec!["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn verbatim_wrapping_keeps_every_character() {
+        for sample in ["", "a", "    x  y  ", "你好世界", "a\nb"] {
+            let joined: String = text_of(&wrap_verbatim(&[Span::plain(sample)], 3)).join("");
+            let expected: String = sample.chars().filter(|c| *c != '\n').collect();
+            assert_eq!(joined, expected, "sample {sample:?}");
+        }
+    }
+
+    #[test]
+    fn verbatim_wrapping_never_exceeds_the_budget() {
+        for line in wrap_verbatim(&[Span::plain("    a rather long line of code")], 5) {
+            assert!(spans_width(&line) <= 5, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn verbatim_wrapping_keeps_attributes() {
+        let spans = vec![Span::new("abcdef", Attr::bold())];
+        let lines = wrap_verbatim(&spans, 3);
+        assert!(lines.iter().all(|line| line
+            .iter()
+            .all(|span| span.attr.bold)));
+    }
+
+    #[test]
+    fn verbatim_wrapping_to_zero_yields_nothing() {
+        assert!(wrap_verbatim(&[Span::plain("abc")], 0).is_empty());
     }
 
     #[test]
