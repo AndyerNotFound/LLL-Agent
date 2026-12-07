@@ -223,13 +223,7 @@ impl Popup {
         } else {
             self.selected + 1 - visible
         };
-        for (index, candidate) in self
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(visible)
-        {
+        for (index, candidate) in self.candidates.iter().enumerate().skip(first).take(visible) {
             let selected = index == self.selected;
             let marker = if selected { "› " } else { "  " };
             let detail = if candidate.detail.is_empty() {

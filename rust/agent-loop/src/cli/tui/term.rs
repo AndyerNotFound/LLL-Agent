@@ -46,9 +46,7 @@ impl Size {
     /// scrolls the alternate screen, which shifts every line and leaves the top
     /// of the log unreachable.
     pub fn transcript_rows(self) -> usize {
-        self.rows
-            .saturating_sub(HEADER_ROWS + INPUT_ROWS)
-            .max(1)
+        self.rows.saturating_sub(HEADER_ROWS + INPUT_ROWS).max(1)
     }
 }
 

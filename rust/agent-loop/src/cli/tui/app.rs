@@ -379,8 +379,12 @@ impl App {
             return Action::None;
         };
         let candidates = self.candidates(&token);
-        let Some(popup) = Popup::new(token.kind.into(), token.query.clone(), candidates, token.span)
-        else {
+        let Some(popup) = Popup::new(
+            token.kind.into(),
+            token.query.clone(),
+            candidates,
+            token.span,
+        ) else {
             // An empty list is a real answer. Typing spaces into a path instead
             // would be a silent bug, so say what was searched for.
             self.status = match token.kind {
@@ -875,10 +879,7 @@ mod tests {
     fn enter_submits_and_clears_the_editor() {
         let mut app = app();
         typed(&mut app, "hello");
-        assert_eq!(
-            app.handle(Key::Enter),
-            Action::Submit("hello".to_owned())
-        );
+        assert_eq!(app.handle(Key::Enter), Action::Submit("hello".to_owned()));
         assert!(app.editor().is_empty());
         assert!(app.is_busy());
     }
@@ -1347,19 +1348,23 @@ mod tests {
         app.handle(Key::Tab);
         assert_eq!(app.editor().text(), "/zzz");
         assert!(app.popup().is_none());
-        assert!(app.status().contains("no command matches"), "{}", app.status());
+        assert!(
+            app.status().contains("no command matches"),
+            "{}",
+            app.status()
+        );
     }
 
     #[test]
-    fn completing_a_command_with_an_argument_leaves_room_for_the_argument() {
+    fn completing_a_command_name_leaves_the_word_whole() {
         let mut app = app();
         app.set_world(world());
         typed(&mut app, "/mode");
         app.handle(Key::Tab);
-        // `/model` takes an argument, so accepting it also types the separating
-        // space and the list closes on the name it just finished.
-        assert_eq!(app.editor().text(), "/model ");
-        assert!(app.popup().is_none());
+        // No trailing space: the word the list completes stays the word the
+        // cursor is in, so the next Tab keeps cycling the command names.
+        assert_eq!(app.editor().text(), "/model");
+        assert_eq!(app.popup().unwrap().kind(), completion::Kind::Command);
     }
 
     #[test]
@@ -1373,11 +1378,13 @@ mod tests {
     }
 
     #[test]
-    fn two_tabs_take_a_command_and_its_argument() {
+    fn a_space_then_tab_takes_a_command_and_its_argument() {
         let mut app = app();
         app.set_world(world());
         typed(&mut app, "/mod");
         app.handle(Key::Tab);
+        assert_eq!(app.editor().text(), "/model");
+        app.handle(Key::Char(' '));
         app.handle(Key::Tab);
         assert_eq!(app.editor().text(), "/model fast");
     }
@@ -1552,9 +1559,9 @@ mod tests {
     #[test]
     fn a_report_update_lands_as_one_block() {
         let mut app = app();
-        app.apply(Update::Report(Report::info("tools").with_lines(vec![
-            "  calc".into(),
-        ])));
+        app.apply(Update::Report(
+            Report::info("tools").with_lines(vec!["  calc".into()]),
+        ));
         assert!(matches!(
             app.transcript().entries()[0],
             Entry::Report { ref title, .. } if title == "tools"

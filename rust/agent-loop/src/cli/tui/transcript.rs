@@ -374,6 +374,17 @@ fn render_entry(entry: &Entry, width: usize, lines: &mut Vec<Line>) {
                 text: wrap::truncate(title, width),
             });
             for line in body {
+                // A report is usually a table, and `wrap` collapses runs of
+                // spaces, which would destroy the columns. Short rows are drawn
+                // as written; only a row that does not fit is wrapped.
+                let indented = format!("  {line}");
+                if wrap::width(&indented) <= width {
+                    lines.push(Line {
+                        style: Style::ReportBody,
+                        text: indented,
+                    });
+                    continue;
+                }
                 for wrapped in wrap::wrap(line, width.saturating_sub(2)) {
                     lines.push(Line {
                         style: Style::ReportBody,

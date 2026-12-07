@@ -75,8 +75,9 @@ Three kinds of token are completed:
 | `/name <arg>` | the routes the client offers, or the registered tool names |
 | `@path` | the workspace file index |
 
-A command that takes an argument inserts its trailing space, so `/mo<Tab><Tab>`
-reaches `/model fast` in two keystrokes.
+A name is inserted exactly as written, so cycling past `/model` does not end the
+list. Type the space yourself and Tab again to complete an argument:
+`/mod<Tab>` gives `/model`, `/model <Tab>` gives `/model fast`.
 
 `@` completion matches, in this order: the file name, the end of the path,
 anywhere in the path, and finally a subsequence (`@srs` finds `src/model.rs`).

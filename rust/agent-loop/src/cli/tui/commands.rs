@@ -164,20 +164,20 @@ pub fn parse(text: &str) -> Option<(String, String)> {
 
 /// Every command, as completion candidates.
 ///
-/// A command that takes an argument inserts a trailing space: accepting `/model`
-/// then leaves the cursor where the route name goes, which is what makes
-/// `/mo<Tab><Tab>` reach a route in two keystrokes.
+/// A name is inserted exactly as written, with no trailing space. Adding one
+/// would end the word the list is completing, so cycling past a command that
+/// takes an argument would dump the user into argument completion and the rest
+/// of the list would be unreachable. The space is the user's to type, which is
+/// also what a Minecraft prompt does.
 pub fn candidates() -> Vec<Candidate> {
     COMMANDS
         .iter()
         .map(|command| {
-            let name = format!("/{}", command.name);
-            let insert = if command.argument == Argument::None {
-                name.clone()
-            } else {
-                format!("{name} ")
-            };
-            Candidate::labeled(name, insert, command.summary, Kind::Command)
+            Candidate::new(
+                format!("/{}", command.name),
+                command.summary,
+                Kind::Command,
+            )
         })
         .collect()
 }
@@ -232,7 +232,10 @@ mod tests {
     #[test]
     fn every_named_command_is_findable() {
         for command in COMMANDS {
-            assert_eq!(find(command.name).map(|found| found.name), Some(command.name));
+            assert_eq!(
+                find(command.name).map(|found| found.name),
+                Some(command.name)
+            );
         }
     }
 
@@ -255,7 +258,12 @@ mod tests {
 
     #[test]
     fn a_message_that_merely_starts_with_a_slash_is_not_a_command() {
-        assert_eq!(parse("/usr/local is missing"), Some(("/usr".into(), "local is missing".into())));
+        // The first word is `usr/local`, so no command matches it and the
+        // remaining words make it a message rather than a typo.
+        assert_eq!(
+            parse("/usr/local is missing"),
+            Some(("usr/local".into(), "is missing".into()))
+        );
         assert_eq!(parse("hello"), None);
         assert_eq!(parse(" /help"), Some(("help".into(), String::new())));
     }
@@ -270,7 +278,9 @@ mod tests {
         let candidates = candidates();
         assert_eq!(candidates.len(), COMMANDS.len());
         assert_eq!(candidates[0].display, "/help");
-        assert!(candidates.iter().all(|candidate| !candidate.detail.is_empty()));
+        assert!(candidates
+            .iter()
+            .all(|candidate| !candidate.detail.is_empty()));
     }
 
     #[test]
@@ -290,18 +300,21 @@ mod tests {
         assert_eq!(report.lines.len(), COMMANDS.len());
         assert!(!report.failed);
         // Every summary starts at the same column because the usage column is
-        // padded to the widest entry. The indent is two spaces, so the gap after
-        // the usage begins at the first double space past it.
-        let columns = report
-            .lines
+        // padded to the widest entry: two spaces of indent, the usage, two
+        // spaces of gap.
+        let width = COMMANDS
             .iter()
-            .map(|line| line[2..].find("  ").map(|index| index + 2).unwrap_or(0))
-            .collect::<Vec<_>>();
-        assert!(columns.iter().all(|column| *column > 2), "{columns:?}");
-        assert!(
-            columns.windows(2).all(|pair| pair[0] == pair[1]),
-            "{columns:?}"
-        );
+            .map(|command| command.usage.len())
+            .max()
+            .unwrap_or(0);
+        for (line, command) in report.lines.iter().zip(COMMANDS) {
+            assert!(line.starts_with("  "), "{line}");
+            assert!(
+                line[2 + width + 2..].starts_with(command.summary),
+                "{line} does not carry {:?} at the summary column",
+                command.summary
+            );
+        }
     }
 
     #[test]

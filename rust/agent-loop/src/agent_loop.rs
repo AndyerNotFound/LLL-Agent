@@ -1223,11 +1223,7 @@ mod tests {
         assert!(agent.set_model("deep"));
         let result = agent.run(Some("hi"));
         assert_eq!(result.status, RunStatus::Completed);
-        let seen = model
-            .seen
-            .lock()
-            .expect("route model poisoned")
-            .clone();
+        let seen = model.seen.lock().expect("route model poisoned").clone();
         assert_eq!(seen, vec!["deep".to_owned()]);
     }
 

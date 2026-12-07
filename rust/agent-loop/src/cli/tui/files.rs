@@ -95,10 +95,7 @@ pub fn scan(root: &Path, limit: usize) -> Vec<String> {
         // A reference is written with forward slashes on every platform, which
         // is also what the model sees in tool output.
         let normalized = text.replace(std::path::MAIN_SEPARATOR, "/");
-        if normalized
-            .split('/')
-            .any(|part| IGNORED.contains(&part))
-        {
+        if normalized.split('/').any(|part| IGNORED.contains(&part)) {
             continue;
         }
         files.push(normalized);
@@ -213,7 +210,11 @@ pub fn render(message: &str, attachments: &[Attachment]) -> String {
 /// `Ok(None)` means the file exists but is not text this program will send: a
 /// body with a NUL byte, or bytes that are not UTF-8 after truncation. That is a
 /// normal outcome, not an error — the caller reports it as a skipped reference.
-pub fn read(workspace: &Workspace, reference: &str, budget: usize) -> Result<Option<Attachment>, String> {
+pub fn read(
+    workspace: &Workspace,
+    reference: &str,
+    budget: usize,
+) -> Result<Option<Attachment>, String> {
     if budget == 0 {
         return Err(format!("@{reference}: attachment budget is used up"));
     }
@@ -221,7 +222,8 @@ pub fn read(workspace: &Workspace, reference: &str, budget: usize) -> Result<Opt
         .resolve(reference)
         .map_err(|_| format!("@{reference}: is not a file inside the workspace"))?;
     let limit = budget.min(MAX_FILE_BYTES);
-    let file = std::fs::File::open(&path).map_err(|_| format!("@{reference}: could not be opened"))?;
+    let file =
+        std::fs::File::open(&path).map_err(|_| format!("@{reference}: could not be opened"))?;
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
@@ -451,9 +453,14 @@ mod tests {
     #[test]
     fn a_file_is_read_through_the_workspace_jail() {
         let root = tree();
-        let workspace =
-            Workspace::open(WorkspaceConfig { root: Some(root.clone()), ..Default::default() }, false)
-                .expect("open workspace");
+        let workspace = Workspace::open(
+            WorkspaceConfig {
+                root: Some(root.clone()),
+                ..Default::default()
+            },
+            false,
+        )
+        .expect("open workspace");
         let attachment = read(&workspace, "src/main.rs", MAX_TOTAL_BYTES)
             .expect("no error")
             .expect("a text file");
@@ -466,9 +473,14 @@ mod tests {
     fn a_binary_file_is_skipped_rather_than_sent() {
         let root = tree();
         fs::write(root.join("blob.bin"), [0u8, 1, 2, 3]).expect("write blob");
-        let workspace =
-            Workspace::open(WorkspaceConfig { root: Some(root.clone()), ..Default::default() }, false)
-                .expect("open workspace");
+        let workspace = Workspace::open(
+            WorkspaceConfig {
+                root: Some(root.clone()),
+                ..Default::default()
+            },
+            false,
+        )
+        .expect("open workspace");
         assert_eq!(read(&workspace, "blob.bin", MAX_TOTAL_BYTES), Ok(None));
         let _ = fs::remove_dir_all(root);
     }
@@ -478,13 +490,22 @@ mod tests {
         let root = tree();
         let long = "x".repeat(MAX_FILE_BYTES * 2);
         fs::write(root.join("long.txt"), &long).expect("write long");
-        let workspace =
-            Workspace::open(WorkspaceConfig { root: Some(root.clone()), ..Default::default() }, false)
-                .expect("open workspace");
+        let workspace = Workspace::open(
+            WorkspaceConfig {
+                root: Some(root.clone()),
+                ..Default::default()
+            },
+            false,
+        )
+        .expect("open workspace");
         let attachment = read(&workspace, "long.txt", MAX_TOTAL_BYTES)
             .expect("no error")
             .expect("a text file");
-        assert!(attachment.content.contains("truncated"), "{}", attachment.content);
+        assert!(
+            attachment.content.contains("truncated"),
+            "{}",
+            attachment.content
+        );
         assert!(attachment.content.len() < MAX_FILE_BYTES + 200);
         let _ = fs::remove_dir_all(root);
     }
@@ -492,10 +513,18 @@ mod tests {
     #[test]
     fn an_attachment_cannot_exceed_the_remaining_budget() {
         let root = tree();
-        let workspace =
-            Workspace::open(WorkspaceConfig { root: Some(root.clone()), ..Default::default() }, false)
-                .expect("open workspace");
-        assert_eq!(read(&workspace, "src/main.rs", 0), Err("@src/main.rs: attachment budget is used up".into()));
+        let workspace = Workspace::open(
+            WorkspaceConfig {
+                root: Some(root.clone()),
+                ..Default::default()
+            },
+            false,
+        )
+        .expect("open workspace");
+        assert_eq!(
+            read(&workspace, "src/main.rs", 0),
+            Err("@src/main.rs: attachment budget is used up".into())
+        );
         let _ = fs::remove_dir_all(root);
     }
 }
