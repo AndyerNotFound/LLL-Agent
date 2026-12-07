@@ -77,6 +77,8 @@ impl Tool for HostTool {
         );
         let frame = BridgeFrame::ToolRequest(ToolRequest {
             id: id.clone(),
+            agent_uid: context.agent_id.clone(),
+            depth: context.depth,
             call_id: call.id.clone(),
             name: self.spec.name.clone(),
             arguments,

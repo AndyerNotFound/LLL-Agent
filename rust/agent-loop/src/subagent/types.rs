@@ -178,3 +178,13 @@ pub struct SubAgentRound {
     pub error: Option<String>,
     pub updated_at_millis: u128,
 }
+
+/// Trusted platform preset. Only IPC hosts may supply this; the model dispatch
+/// schema deliberately has no prompt, history, or arbitrary route fields.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostPreset {
+    pub system_prompt: String,
+    pub messages: Vec<crate::Message>,
+    pub model: Option<String>,
+}

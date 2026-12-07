@@ -52,7 +52,7 @@ use serde_json::{Map, Value};
 
 /// Protocol revision. A host and a bridge that disagree refuse to run rather
 /// than misinterpret a field.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Largest single tool argument or result body the bridge carries, in bytes.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -76,6 +76,14 @@ pub enum HostFrame {
     Abort,
     /// Stop the process after the current turn.
     Shutdown,
+    Dispatch {
+        request_id: String,
+        parent_uid: Option<String>,
+        request: crate::subagent::DispatchRequest,
+        preset: crate::subagent::HostPreset,
+    },
+    Query { request_id: String, parent_uid: Option<String>, uid: Option<String> },
+    Control { request_id: String, parent_uid: Option<String>, request: crate::subagent::ControlRequest },
 }
 
 /// Equality for the control family only.
@@ -124,6 +132,25 @@ pub fn parse_host_frame(value: Value) -> Result<HostFrame, String> {
         "shutdown" => {
             reject_unknown(&body, &[])?;
             Ok(HostFrame::Shutdown)
+        }
+        "dispatch" => {
+            reject_unknown(&body, &["request_id", "parent_uid", "request", "preset"])?;
+            let request_id = command_id(&mut body)?;
+            let parent_uid = optional_string(&mut body, "parent_uid")?;
+            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?).map_err(|e| format!("invalid dispatch: {e}"))?;
+            let preset = serde_json::from_value(body.remove("preset").unwrap_or_else(|| serde_json::json!({}))).map_err(|e| format!("invalid preset: {e}"))?;
+            Ok(HostFrame::Dispatch { request_id, parent_uid, request, preset })
+        }
+        "query" => {
+            reject_unknown(&body, &["request_id", "parent_uid", "uid"])?;
+            Ok(HostFrame::Query { request_id: command_id(&mut body)?, parent_uid: optional_string(&mut body, "parent_uid")?, uid: optional_string(&mut body, "uid")? })
+        }
+        "control" => {
+            reject_unknown(&body, &["request_id", "parent_uid", "request"])?;
+            let request_id = command_id(&mut body)?;
+            let parent_uid = optional_string(&mut body, "parent_uid")?;
+            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?).map_err(|e| format!("invalid control: {e}"))?;
+            Ok(HostFrame::Control { request_id, parent_uid, request })
         }
         other => Err(format!("unknown control frame `{other}`")),
     }
@@ -248,6 +275,18 @@ pub fn parse_answer(value: Value) -> Result<HostAnswer, String> {
     parsed.map_err(|error| format!("malformed `{kind}` answer: {error}"))
 }
 
+fn optional_string(body: &mut Map<String, Value>, key: &str) -> Result<Option<String>, String> {
+    match body.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value)),
+        _ => Err(format!("{key} must be a nonempty string")),
+    }
+}
+
+fn command_id(body: &mut Map<String, Value>) -> Result<String, String> {
+    optional_string(body, "request_id")?.filter(|id| id.len() <= 256).ok_or_else(|| "request_id must contain 1..256 bytes".into())
+}
+
 fn into_object(value: Value, what: &str) -> Result<Map<String, Value>, String> {
     match value {
         Value::Object(map) => Ok(map),
@@ -282,6 +321,8 @@ fn reject_unknown(body: &Map<String, Value>, allowed: &[&str]) -> Result<(), Str
 pub enum BridgeFrame {
     /// Sent once, before anything else, after `Open` is accepted.
     Ready(ReadyNotice),
+    SubAgentReply(super::subagents::SubAgentReply),
+    SubAgentEvent(super::subagents::SubAgentEvent),
     /// The loop needs a completion. Exactly one `model_reply` answers it, and
     /// any number of `model_delta` frames may precede it.
     ModelRequest(ModelRequest),
@@ -413,6 +454,17 @@ impl PartialEq for WorkspaceRequest {
 #[serde(deny_unknown_fields)]
 pub struct LoopLimits {
     #[serde(default)]
+    pub enable_subagents: Option<bool>,
+    /// Host dispatch is enabled, but model-facing delegation is supplied by the host.
+    #[serde(default)]
+    pub host_subagents_only: Option<bool>,
+    #[serde(default)]
+    pub max_agent_depth: Option<usize>,
+    #[serde(default)]
+    pub max_subagent_parallelism: Option<usize>,
+    #[serde(default)]
+    pub subagent_tool_approval: Option<bool>,
+    #[serde(default)]
     pub max_steps: Option<usize>,
     #[serde(default)]
     pub max_tool_parallelism: Option<usize>,
@@ -458,6 +510,8 @@ pub struct ModelRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolRequest {
+    pub agent_uid: String,
+    pub depth: usize,
     /// Correlates the answer.
     pub id: String,
     /// The model's call id, so the host can match its own UI state.
@@ -472,6 +526,7 @@ pub struct ToolRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalRequest {
+    pub agent_uid: String,
     pub id: String,
     /// The model's call id, when the loop still knows it. The approval hook runs
     /// inside the tool layer, which addresses the call by name and arguments, so
@@ -583,7 +638,7 @@ mod tests {
     fn an_open_frame_needs_only_the_identity_fields() {
         let frame = parse_host_frame(json!({
             "type": "open",
-            "protocol": 1,
+            "protocol": PROTOCOL_VERSION,
             "session_id": "s",
             "agent_id": "a"
         }))
@@ -591,7 +646,7 @@ mod tests {
         let HostFrame::Open(open) = frame else {
             panic!("expected an open frame");
         };
-        assert_eq!(open.protocol, 1);
+        assert_eq!(open.protocol, PROTOCOL_VERSION);
         assert!(open.workspace.is_none());
         assert!(open.tools.is_empty());
         assert!(open.system_prompt.is_empty());
@@ -601,7 +656,7 @@ mod tests {
     fn an_open_frame_with_an_unknown_field_is_refused() {
         let error = parse_host_frame(json!({
             "type": "open",
-            "protocol": 1,
+            "protocol": PROTOCOL_VERSION,
             "session_id": "s",
             "agent_id": "a",
             "tool": []

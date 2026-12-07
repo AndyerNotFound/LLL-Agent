@@ -17,6 +17,22 @@ impl AgentRuntime {
         self.subagent_supervisor().dispatch(self, context, request)
     }
 
+    /// Trusted host admission. Tool/model requests cannot construct this preset.
+    pub fn dispatch_host_subagent(
+        &self,
+        context: &ToolContext,
+        request: DispatchRequest,
+        preset: super::HostPreset,
+    ) -> Result<SubAgentSnapshot, String> {
+        self.subagent_supervisor().dispatch_with_preset(self, context, request, Some(preset))
+    }
+
+    pub fn subagent_transcript(&self, session: &str, parent: &str, uid: &str) -> Result<Vec<crate::Message>, String> {
+        self.query_subagents(session, parent, Some(uid))?;
+        let state = self.subagent_supervisor().state.lock().map_err(|_| "sub-agent supervisor unavailable")?;
+        Ok(state.entries.get(uid).and_then(|entry| entry.checkpoint.as_ref()).map(|checkpoint| checkpoint.messages.clone()).unwrap_or_default())
+    }
+
     /// Read only direct children of this session/parent. Query never consumes mail.
     pub fn query_subagents(
         &self,

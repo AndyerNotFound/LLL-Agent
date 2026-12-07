@@ -422,6 +422,8 @@ mod tests {
         let answer = channel
             .request(
                 &BridgeFrame::ToolRequest(ToolRequest {
+                    agent_uid: "a".into(),
+                    depth: 0,
                     id: "t1".into(),
                     call_id: "c1".into(),
                     name: "echo".into(),

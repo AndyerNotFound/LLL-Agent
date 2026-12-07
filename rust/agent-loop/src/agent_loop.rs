@@ -860,7 +860,7 @@ pub struct RunResult {
 /// supervisor. Only fully committed exchanges are shared with reroll.
 #[derive(Clone)]
 pub(crate) struct LoopCheckpoint {
-    messages: Vec<Message>,
+    pub(crate) messages: Vec<Message>,
     pending: VecDeque<Message>,
     deferred_input: bool,
     has_system_prompt: bool,
@@ -1009,6 +1009,10 @@ impl AgentLoop {
     /// The first verified achievement of the current goal, if any.
     pub fn goal_report(&self) -> Option<&GoalReport> {
         self.optimizer.as_ref().and_then(Optimizer::report)
+    }
+
+    pub(crate) fn append_preset_messages(&mut self, messages: Vec<Message>) {
+        self.messages.extend(messages);
     }
 
     pub fn messages(&self) -> &[Message] {

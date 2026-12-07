@@ -36,6 +36,7 @@ impl ApprovalHandler for HostApprovalHandler {
         let id = format!("approval-{}", self.sequence.fetch_add(1, Ordering::Relaxed));
         let frame = BridgeFrame::ApprovalRequest(ApprovalRequest {
             id: id.clone(),
+            agent_uid: request.agent_id.clone(),
             call_id: None,
             tool_name: request.tool_name.clone(),
             arguments: request.arguments.clone(),

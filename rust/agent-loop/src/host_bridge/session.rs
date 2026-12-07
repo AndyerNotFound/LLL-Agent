@@ -114,6 +114,9 @@ fn frame_name(frame: &HostFrame) -> &'static str {
         HostFrame::Run { .. } => "run",
         HostFrame::Abort => "abort",
         HostFrame::Shutdown => "shutdown",
+        HostFrame::Dispatch { .. } => "dispatch",
+        HostFrame::Query { .. } => "query",
+        HostFrame::Control { .. } => "control",
     }
 }
 
@@ -185,6 +188,8 @@ struct Session {
     /// Set by the control thread when the host wants the process to stop.
     shutdown: Arc<AtomicBool>,
     turn_id: u64,
+    enable_subagents: bool,
+    checkpoint: Option<crate::agent_loop::LoopCheckpoint>,
 }
 
 impl Session {
@@ -202,10 +207,14 @@ impl Session {
         // Sub-agent and task-list tools are part of the loop, not the platform:
         // a child runs in this process and asks the host for its model, so the
         // whole hierarchy stays on one side of the bridge.
-        registry.register(crate::tools::DispatchSubAgentTool);
-        registry.register(crate::tools::InspectTool);
-        registry.register(crate::tools::ControlSubAgentTool);
-        registry.register(crate::tools::UpdateTaskListTool);
+        if open.limits.enable_subagents.unwrap_or(true) && !open.limits.host_subagents_only.unwrap_or(false) {
+            registry.register(crate::tools::DispatchSubAgentTool);
+            registry.register(crate::tools::InspectTool);
+            registry.register(crate::tools::ControlSubAgentTool);
+        }
+        if !open.limits.host_subagents_only.unwrap_or(false) {
+            registry.register(crate::tools::UpdateTaskListTool);
+        }
 
         let mut workspace_tools = Vec::new();
         if let Some(request) = &open.workspace {
@@ -225,10 +234,10 @@ impl Session {
             .tools
             .iter()
             .map(|spec| spec.name.as_str())
-            .find(|name| workspace_tools.iter().any(|built_in| built_in == name))
+            .find(|name| registry.get(name).is_some())
         {
             return Err(format!(
-                "host tool `{name}` would replace a built-in workspace tool"
+                "host tool `{name}` would replace a built-in tool"
             ));
         }
 
@@ -281,6 +290,8 @@ impl Session {
             runs: Arc::new(RunQueue::default()),
             shutdown: Arc::new(AtomicBool::new(false)),
             turn_id: 0,
+            enable_subagents: open.limits.enable_subagents.unwrap_or(true),
+            checkpoint: None,
         })
     }
 
@@ -291,6 +302,7 @@ impl Session {
             Arc::clone(&self.token),
             Arc::clone(&self.runs),
             Arc::clone(&self.shutdown),
+            super::subagents::HostSubAgents::new(self.runtime.clone(), self.session_id.clone(), self.agent_id.clone(), self.enable_subagents),
         );
         let end = loop {
             if self.shutdown.load(Ordering::Acquire) {
@@ -328,7 +340,9 @@ impl Session {
             true,
             self.token.current(),
         );
-        if !self.system_prompt.is_empty() {
+        if let Some(checkpoint) = self.checkpoint.take() {
+            agent.restore_checkpoint(checkpoint);
+        } else if !self.system_prompt.is_empty() {
             agent.set_system_prompt(self.system_prompt.clone());
         }
         // The sink stays empty on purpose: the host produced the text it is
@@ -337,6 +351,7 @@ impl Session {
         // is what lets the host paint before the reply is complete.
         let result =
             agent.run_with_events((!input.is_empty()).then_some(input), &mut |_event| Ok(()));
+        self.checkpoint = Some(agent.checkpoint());
         TurnEnd {
             turn_id: turn,
             status: status_name(result.status).to_owned(),
@@ -374,7 +389,9 @@ fn agent_config(limits: &LoopLimits) -> AgentConfig {
     // A host-driven agent is never itself a sub-agent: depth, model selection
     // and child approval routing belong to the runtime, not the host config.
     config.subagent_model_selection = true;
-    config.subagent_tool_approval = true;
+    config.subagent_tool_approval = limits.subagent_tool_approval.unwrap_or(true);
+    if let Some(depth) = limits.max_agent_depth { config.max_agent_depth = depth.max(1); }
+    if let Some(parallelism) = limits.max_subagent_parallelism { config.max_subagent_parallelism = parallelism.max(1); }
     config
 }
 
@@ -422,6 +439,7 @@ impl ControlThread {
         token: Arc<LiveToken>,
         runs: Arc<RunQueue>,
         shutdown: Arc<AtomicBool>,
+        mut subagents: super::subagents::HostSubAgents,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
@@ -432,6 +450,7 @@ impl ControlThread {
                     if channel.is_closed() {
                         break;
                     }
+                    subagents.publish(&channel);
                     match channel.next_control(CONTROL_POLL) {
                         Some(HostFrame::Run { input }) => runs.push(input),
                         Some(HostFrame::Abort) => token.cancel(),
@@ -448,6 +467,7 @@ impl ControlThread {
                             "a session is already open on this bridge",
                             false,
                         ),
+                        Some(command) => subagents.command(&channel, command),
                         None => {}
                     }
                 }
@@ -486,6 +506,7 @@ mod tests {
             max_tool_parallelism: Some(0),
             tool_timeout_millis: Some(1234),
             context_token_limit: Some(4096),
+            ..LoopLimits::default()
         });
         assert_eq!(config.max_steps, 1);
         assert_eq!(config.max_tool_parallelism, 1);

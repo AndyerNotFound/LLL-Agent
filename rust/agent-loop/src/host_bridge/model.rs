@@ -39,18 +39,14 @@ type DeltaSink<'a> = &'a mut dyn FnMut(&str) -> io::Result<()>;
 
 pub struct HostModelClient {
     channel: Arc<Channel>,
-    /// Route name the host is expected to serve. Advisory: the host may keep
-    /// its own route and report the upstream model back in the reply.
-    route: String,
     /// Monotonic per-session id source, so two turns never collide.
     sequence: AtomicU64,
 }
 
 impl HostModelClient {
-    pub fn new(channel: Arc<Channel>, route: impl Into<String>) -> Self {
+    pub fn new(channel: Arc<Channel>, _route: impl Into<String>) -> Self {
         Self {
             channel,
-            route: route.into(),
             sequence: AtomicU64::new(1),
         }
     }
@@ -59,15 +55,15 @@ impl HostModelClient {
         format!("model-{}", self.sequence.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn build_request(&self, id: &str, messages: &[Message], tools: &[Value]) -> BridgeFrame {
+    fn build_request(&self, id: &str, messages: &[Message], tools: &[Value], route: &str) -> BridgeFrame {
         BridgeFrame::ModelRequest(ModelRequest {
             id: id.to_owned(),
             messages: messages.to_vec(),
             tools: tools.to_vec(),
-            model: if self.route.trim().is_empty() {
+            model: if route.trim().is_empty() {
                 UNNAMED_ROUTE.to_owned()
             } else {
-                self.route.clone()
+                route.to_owned()
             },
             stream: true,
         })
@@ -83,9 +79,10 @@ impl HostModelClient {
         messages: &[Message],
         tools: &[Value],
         on_delta: Option<DeltaSink<'_>>,
+        route: &str,
     ) -> Result<ModelCompletion, ModelFailure> {
         let id = self.next_id();
-        let frame = self.build_request(&id, messages, tools);
+        let frame = self.build_request(&id, messages, tools, route);
         let mut sink_failed = false;
         let mut on_delta = on_delta;
         let answer = self
@@ -125,9 +122,9 @@ impl ModelClient for HostModelClient {
         &self,
         messages: &[Message],
         tools: &[Value],
-        _config: &AgentConfig,
+        config: &AgentConfig,
     ) -> Result<Reply, ModelFailure> {
-        self.ask(messages, tools, None)
+        self.ask(messages, tools, None, &config.model)
             .map(|completion| completion.reply)
     }
 
@@ -139,10 +136,10 @@ impl ModelClient for HostModelClient {
         &self,
         messages: &[Message],
         tools: &[Value],
-        _config: &AgentConfig,
+        config: &AgentConfig,
         _context: &ModelContext<'_>,
     ) -> Result<ModelCompletion, ModelFailure> {
-        self.ask(messages, tools, None)
+        self.ask(messages, tools, None, &config.model)
     }
 
     /// Forward the host's deltas as they arrive.
@@ -154,11 +151,11 @@ impl ModelClient for HostModelClient {
         &self,
         messages: &[Message],
         tools: &[Value],
-        _config: &AgentConfig,
+        config: &AgentConfig,
         _context: &ModelContext<'_>,
         on_delta: &mut dyn FnMut(&str) -> io::Result<()>,
     ) -> Result<ModelCompletion, ModelFailure> {
-        self.ask(messages, tools, Some(on_delta))
+        self.ask(messages, tools, Some(on_delta), &config.model)
     }
 }
 

@@ -21,6 +21,7 @@ pub(crate) struct AgentPreset {
     pub parent: Option<String>,
     pub depth: usize,
     pub lifetime: CancellationToken,
+    pub messages: Vec<crate::Message>,
 }
 
 pub(super) struct Entry {
@@ -69,6 +70,7 @@ impl Supervisor {
                 parent: None,
                 depth,
                 lifetime: cancellation.clone(),
+                messages: Vec::new(),
             });
         // A host may create a fresh root loop for the same address. Do not bind
         // that loop's descendants to the previous root's canceled token.
@@ -308,6 +310,7 @@ impl Supervisor {
                 parent: Some(context.agent_id.clone()),
                 depth: parent.depth + 1,
                 lifetime: parent.lifetime.child(),
+                messages: Vec::new(),
             },
             approver,
         ))
