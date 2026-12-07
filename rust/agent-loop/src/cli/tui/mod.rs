@@ -56,10 +56,8 @@ pub mod wrap;
 
 pub use app::{draw, Action, App, Decision, Frame, Update};
 pub use commands::Invocation;
-pub use editor::Editor;
-pub use key::{decode, Decoded, Key};
+pub use key::{decode, Key};
 pub use term::{Size, Terminal};
-pub use transcript::{Entry, Line, Style, ToolEntry, ToolState, Transcript};
 pub use world::{Report, World};
 
 use std::io::BufRead;
@@ -230,7 +228,7 @@ pub fn run(
     updates: Receiver<Update>,
     input: impl BufRead + Send + 'static,
 ) -> std::io::Result<()> {
-    let mut terminal = Terminal::enter()?;
+    let terminal = Terminal::enter()?;
     let mut session = Session::new(host, terminal.size());
 
     let (key_tx, key_rx) = mpsc::channel::<Key>();
@@ -302,6 +300,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    use super::transcript::Entry;
     use super::*;
     use std::sync::mpsc;
 

@@ -195,7 +195,7 @@ impl Session {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| open.agent_id.clone());
 
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         // Sub-agent and task-list tools are part of the loop, not the platform:
         // a child runs in this process and asks the host for its model, so the
         // whole hierarchy stays on one side of the bridge.

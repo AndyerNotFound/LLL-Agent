@@ -271,7 +271,12 @@ mod tests {
             model: None,
             error: None,
         });
-        let failure = into_completion(answer).unwrap_err();
+        // `unwrap_err` needs the success type to be `Debug`, and a model
+        // completion deliberately is not: it carries a whole reply.
+        let failure = match into_completion(answer) {
+            Ok(_) => panic!("this answer must be refused"),
+            Err(failure) => failure,
+        };
         assert_eq!(failure.kind, ModelFailureKind::Fatal);
     }
 
@@ -296,7 +301,12 @@ mod tests {
             content: "x".into(),
             error: false,
         });
-        let failure = into_completion(answer).unwrap_err();
+        // `unwrap_err` needs the success type to be `Debug`, and a model
+        // completion deliberately is not: it carries a whole reply.
+        let failure = match into_completion(answer) {
+            Ok(_) => panic!("this answer must be refused"),
+            Err(failure) => failure,
+        };
         assert_eq!(failure.kind, ModelFailureKind::Fatal);
     }
 

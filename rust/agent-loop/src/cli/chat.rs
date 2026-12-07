@@ -331,7 +331,7 @@ impl Worker {
         }
         let Some(workspace) = self.ready.workspace.as_ref() else {
             self.report(Report::failure(
-                "this run has no workspace, so @ references are inactive".into(),
+                "this run has no workspace, so @ references are inactive",
             ));
             return message.to_owned();
         };
@@ -454,7 +454,7 @@ impl Worker {
     fn set_workspace(&mut self, argument: &str) {
         let Some(current) = self.ready.workspace.clone() else {
             self.report(Report::failure(
-                "this run has no workspace; start it without --no-workspace".into(),
+                "this run has no workspace; start it without --no-workspace",
             ));
             return;
         };
@@ -480,7 +480,7 @@ impl Worker {
                 self.report(workspace_report(&workspace));
                 self.publish();
             }
-            Ok(None) => self.report(Report::failure("that run has no workspace".into())),
+            Ok(None) => self.report(Report::failure("that run has no workspace")),
             Err(error) => self.report(Report::failure(error)),
         }
     }
@@ -574,7 +574,7 @@ fn settings_report(facts: Facts<'_>) -> Report {
 fn providers_report(world: &World) -> Report {
     if world.routes.is_empty() {
         return Report::failure(
-            "this endpoint serves one fixed model; --providers configures routes".into(),
+            "this endpoint serves one fixed model; --providers configures routes",
         );
     }
     Report::info("routes").with_lines(route_lines(world))
@@ -605,7 +605,7 @@ fn route_lines(world: &World) -> Vec<String> {
 
 fn tools_report(world: &World) -> Report {
     if world.tools.is_empty() {
-        return Report::failure("no tools are registered".into());
+        return Report::failure("no tools are registered");
     }
     Report::info(format!("{} tools", world.tools.len()))
         .with_lines(world.tools.iter().map(|tool| format!("  {tool}")).collect())

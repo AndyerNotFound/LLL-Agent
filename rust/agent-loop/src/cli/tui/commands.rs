@@ -240,7 +240,7 @@ mod tests {
     fn aliases_resolve_to_the_canonical_name() {
         assert_eq!(find("?").map(|command| command.name), Some("help"));
         assert_eq!(find("exit").map(|command| command.name), Some("quit"));
-        assert_eq!(find("nope"), None);
+        assert!(find("nope").is_none());
     }
 
     #[test]
