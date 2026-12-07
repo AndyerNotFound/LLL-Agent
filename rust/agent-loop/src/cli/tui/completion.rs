@@ -140,7 +140,7 @@ pub struct Popup {
 
 impl Popup {
     /// Open a popup, or return `None` when there is nothing to offer.
-    pub fn new(kind: Kind, query: String, candidates: Vec<Candidate>, span: Span) -> Option<Self> {
+    pub fn open(kind: Kind, query: String, candidates: Vec<Candidate>, span: Span) -> Option<Self> {
         if candidates.is_empty() {
             return None;
         }
@@ -294,12 +294,12 @@ mod tests {
 
     #[test]
     fn a_popup_needs_a_candidate_to_exist() {
-        assert!(Popup::new(Kind::Command, String::new(), Vec::new(), Span::new(0, 0)).is_none());
+        assert!(Popup::open(Kind::Command, String::new(), Vec::new(), Span::new(0, 0)).is_none());
     }
 
     #[test]
     fn advancing_wraps_from_the_last_candidate_to_the_first() {
-        let mut popup = Popup::new(
+        let mut popup = Popup::open(
             Kind::Command,
             String::new(),
             vec![command("a"), command("b")],
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn retreating_wraps_from_the_first_candidate_to_the_last() {
-        let mut popup = Popup::new(
+        let mut popup = Popup::open(
             Kind::Command,
             String::new(),
             vec![command("a"), command("b")],
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn the_header_counts_the_selection_and_names_the_kind() {
-        let popup = Popup::new(
+        let popup = Popup::open(
             Kind::File,
             "src".into(),
             vec![Candidate::new("@src/a.rs", "src/", Kind::File)],
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn the_selected_row_is_marked_and_styled() {
-        let popup = Popup::new(
+        let popup = Popup::open(
             Kind::Command,
             String::new(),
             vec![command("help"), command("model")],
@@ -362,7 +362,7 @@ mod tests {
     fn a_long_list_scrolls_to_keep_the_selection_visible() {
         let candidates = (0..10).map(|index| command(&format!("c{index}"))).collect();
         let mut popup =
-            Popup::new(Kind::Command, String::new(), candidates, Span::new(0, 0)).unwrap();
+            Popup::open(Kind::Command, String::new(), candidates, Span::new(0, 0)).unwrap();
         for _ in 0..9 {
             popup.advance();
         }
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_popup_too_short_for_a_header_draws_nothing() {
-        let popup = Popup::new(
+        let popup = Popup::open(
             Kind::Command,
             String::new(),
             vec![command("help")],
@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn rows_are_truncated_to_the_terminal_width() {
-        let popup = Popup::new(
+        let popup = Popup::open(
             Kind::Command,
             String::new(),
             vec![command("a-very-long-command-name")],

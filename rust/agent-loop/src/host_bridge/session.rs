@@ -216,7 +216,7 @@ impl Session {
             workspace_tools = builtin_workspace_tool_names()
                 .iter()
                 .copied()
-                .filter(|name| registry.get(*name).is_some())
+                .filter(|name| registry.get(name).is_some())
                 .map(str::to_owned)
                 .collect();
             workspace_tools.sort();

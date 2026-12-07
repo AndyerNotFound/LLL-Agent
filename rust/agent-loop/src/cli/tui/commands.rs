@@ -172,13 +172,7 @@ pub fn parse(text: &str) -> Option<(String, String)> {
 pub fn candidates() -> Vec<Candidate> {
     COMMANDS
         .iter()
-        .map(|command| {
-            Candidate::new(
-                format!("/{}", command.name),
-                command.summary,
-                Kind::Command,
-            )
-        })
+        .map(|command| Candidate::new(format!("/{}", command.name), command.summary, Kind::Command))
         .collect()
 }
 

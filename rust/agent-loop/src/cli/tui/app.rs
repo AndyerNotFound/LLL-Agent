@@ -379,7 +379,7 @@ impl App {
             return Action::None;
         };
         let candidates = self.candidates(&token);
-        let Some(popup) = Popup::new(
+        let Some(popup) = Popup::open(
             token.kind.into(),
             token.query.clone(),
             candidates,
