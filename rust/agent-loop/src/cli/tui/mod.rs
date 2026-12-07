@@ -42,6 +42,16 @@
 //! keys and updates and returns a [`Control`] value. [`run`] is a thin driver
 //! around it, so the loop's behaviour is covered by ordinary unit tests with a
 //! recording host and no pseudo-terminal.
+//!
+//! # Why dead code is allowed here
+//!
+//! This module is a binary crate's private library: `lll-agent` has no external
+//! consumer, so every accessor that only the tests drive — `Session::app`,
+//! `App::status`, `Editor::cursor_column`, `Terminal::move_to` — reads as dead
+//! code to rustc. They are the vocabulary the tests are written in, and the
+//! alternative is annotating twenty items with `cfg(test)` twins of themselves.
+//! The allow covers this module only; the rest of the crate keeps the lint.
+#![allow(dead_code)]
 
 pub mod app;
 pub mod commands;

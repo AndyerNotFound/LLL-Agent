@@ -46,6 +46,36 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+/// The parts of the live conversation the interface reaches into.
+///
+/// `/new` replaces the agent, and with it the runtime and the cancellation token
+/// the agent reports through. The interface is the side that drains tool results
+/// and aborts a turn while the worker is blocked inside one, so it has to follow
+/// the current pair rather than the pair the session started with.
+struct Live {
+    runtime: AgentRuntime,
+    cancellation: CancellationToken,
+}
+
+/// One slot, shared by the interface and the worker.
+///
+/// The alternative — teaching the update channel to carry a runtime — would make
+/// [`Update`] non-comparable and non-cloneable for the sake of one assignment
+/// per conversation. The lock is taken once per frame and never contended.
+type SharedLive = Arc<Mutex<Live>>;
+
+/// Lock the live slot, ignoring poisoning.
+///
+/// A panicked holder leaves the value structurally valid — the runtime is
+/// handles and channels — so refusing to read it would take the interface down
+/// over a panic that has nothing to do with it.
+fn lock_live(shared: &SharedLive) -> std::sync::MutexGuard<'_, Live> {
+    match shared.lock() {
+        Ok(live) => live,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// The worker's handle on the interface.
 struct Bridge {
     updates: Sender<Update>,
@@ -95,13 +125,11 @@ pub struct Chat {
     host: Box<dyn Host>,
     /// Progress from the worker.
     updates: Receiver<Update>,
-    /// The shared runtime, polled for tool results.
-    runtime: AgentRuntime,
+    /// The runtime and cancellation token of the live conversation.
+    live: SharedLive,
     session_id: String,
     agent_id: String,
     conversation: String,
-    /// Cancels the live turn without needing the worker's mutable borrow.
-    cancellation: CancellationToken,
     /// The worker thread, joined when the interface exits.
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -127,14 +155,15 @@ impl Chat {
         });
 
         let ready = super::factory::build_with(source, Some(Arc::clone(&approval)))?;
-        let runtime = ready.agent.runtime().clone();
         let session_id = ready.agent.agent().session_id().to_owned();
         let agent_id = ready.agent.agent().agent_id().to_owned();
         let conversation = ready.conversation.clone();
-        // Cloned before the move so the interface can abort a turn the worker is
-        // blocked inside: `GenericAgent::abort` needs `&self`, which the worker
-        // no longer shares.
-        let cancellation = ready.agent.agent().cancellation_token();
+        // Taken before the move: `GenericAgent::abort` and its inbox need
+        // `&self`, which the worker no longer shares.
+        let live: SharedLive = Arc::new(Mutex::new(Live {
+            runtime: ready.agent.runtime().clone(),
+            cancellation: ready.agent.agent().cancellation_token(),
+        }));
 
         let mut worker = Worker {
             files: Vec::new(),
@@ -142,6 +171,7 @@ impl Chat {
             source: source.clone(),
             approval,
             bridge: Arc::clone(&bridge),
+            live: Arc::clone(&live),
         };
         worker.files = index_files(&worker.ready);
 
@@ -169,11 +199,10 @@ impl Chat {
                 decisions: decision_tx,
             }),
             updates: update_rx,
-            runtime,
+            live,
             session_id,
             agent_id,
             conversation,
-            cancellation,
             handle: Some(handle),
         })
     }
@@ -188,15 +217,20 @@ impl Chat {
 
     /// What the interface needs before the worker has said anything.
     ///
-    /// The shared runtime answers live, so a `/model` or `/workspace` change made
-    /// by the worker is visible here on the next read. The file index and the
-    /// workspace base are not part of the runtime; they arrive with
-    /// [`Update::World`] from the worker.
+    /// This is a seed for the first frame, not the live view: the route here is
+    /// the one the session started with, because the loop that can change it
+    /// belongs to the worker. The workspace base and the file index are not
+    /// reachable from the interface at all. All three arrive with
+    /// [`Update::World`], which the worker publishes at startup and after every
+    /// command.
     pub fn world(&self) -> World {
+        // `routes` and `tools` are shared state, so they are live; only the
+        // route name and the paths lag behind until the next publish.
+        let live = lock_live(&self.live);
         World {
-            model: self.runtime.config().model.clone(),
-            routes: self.runtime.model().available_routes(),
-            tools: self.runtime.tools().names(),
+            model: live.runtime.config().model.clone(),
+            routes: live.runtime.model().available_routes(),
+            tools: live.runtime.tools().names(),
             workspace: None,
             session: self.session_id.clone(),
             agent: self.agent_id.clone(),
@@ -219,7 +253,7 @@ impl Chat {
 
     /// Cancel the live turn.
     pub fn abort(&self) {
-        self.cancellation.cancel();
+        lock_live(&self.live).cancellation.cancel();
     }
 
     /// Collect tool results the worker produced since the last call.
@@ -227,10 +261,12 @@ impl Chat {
     /// Speech takes are skipped: the same text already arrived as deltas, and
     /// showing both would duplicate every answer.
     pub fn poll_tools(&self) -> Vec<Update> {
-        let takes = self
-            .runtime
-            .inbox()
-            .drain_takes_for(&self.session_id, &self.agent_id);
+        let takes = {
+            let live = lock_live(&self.live);
+            live.runtime
+                .inbox()
+                .drain_takes_for(&self.session_id, &self.agent_id)
+        };
         takes
             .into_iter()
             .filter(|take| take.kind == TakeKind::ToolResult)
@@ -253,7 +289,7 @@ impl Chat {
     /// Called after the interface exits so a half-written file is finished
     /// before the process goes away.
     pub fn shutdown(&mut self) {
-        self.cancellation.cancel();
+        self.abort();
         if let Some(handle) = self.handle.take() {
             // The worker only leaves its receive loop once the sender is gone,
             // so the host is replaced before joining. `Drop` calls this again
@@ -280,6 +316,8 @@ struct Worker {
     /// Held so a rebuilt agent installs the same interactive approval handler.
     approval: Arc<dyn ApprovalHandler>,
     bridge: Arc<Bridge>,
+    /// The slot the interface reads; kept current across `/new`.
+    live: SharedLive,
     /// Workspace-relative paths, for `@` completion and attachment lookup.
     files: Vec<String>,
 }
@@ -287,8 +325,12 @@ struct Worker {
 impl Worker {
     /// The current state of the session, as the interface sees it.
     fn world(&self) -> World {
+        // The loop owns the route it will actually request, not the runtime:
+        // `set_model` writes the loop's copy, and the loop is what builds the
+        // outgoing request. Reading the runtime here would report the route the
+        // session started with for the rest of its life.
         World {
-            model: self.ready.agent.runtime().config().model.clone(),
+            model: self.ready.agent.agent().config().model.clone(),
             routes: self.ready.agent.runtime().model().available_routes(),
             tools: self.ready.agent.runtime().tools().names(),
             workspace: self
@@ -301,6 +343,18 @@ impl Worker {
             conversation: self.ready.conversation.clone(),
             files: self.files.clone(),
         }
+    }
+
+    /// Point the interface at the agent that is now live.
+    fn share_live(&self) {
+        let runtime = self.ready.agent.runtime().clone();
+        let cancellation = self.ready.agent.agent().cancellation_token();
+        let mut live = match self.live.lock() {
+            Ok(live) => live,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        live.runtime = runtime;
+        live.cancellation = cancellation;
     }
 
     fn publish(&self) {
@@ -363,7 +417,7 @@ impl Worker {
             "refresh" => self.refresh(),
             "settings" => {
                 let world = self.world();
-                let config = self.ready.agent.runtime().config();
+                let config = self.ready.agent.agent().config();
                 let report = settings_report(Facts {
                     model: world.model.as_str(),
                     endpoint: self.ready.endpoint.as_deref(),
@@ -405,6 +459,7 @@ impl Worker {
             Ok(ready) => {
                 self.source = source;
                 self.ready = ready;
+                self.share_live();
                 self.files = index_files(&self.ready);
                 let _ = self.bridge.updates.send(Update::ResetView);
                 self.report(Report::info(format!(
@@ -464,7 +519,7 @@ impl Worker {
         }
         let mut source = self.source.clone();
         source.workspace = Some(Some(PathBuf::from(argument)));
-        let strict = self.ready.agent.runtime().config().network.strict_security;
+        let strict = self.ready.agent.agent().config().network.strict_security;
         // The current policy is the base, so a switch keeps the deny rules, the
         // limits and the masking the session was started with.
         let base: WorkspaceConfig = current.config().clone();
