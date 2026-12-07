@@ -21,6 +21,8 @@
 
 use std::io::{self, Write};
 
+use super::render::Line;
+
 /// How the terminal is left when the program exits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -200,31 +202,35 @@ const ALT_SCREEN_LEAVE: &str = "\x1b[?1049l";
 const HIDE_CURSOR: &str = "\x1b[?25l";
 const SHOW_CURSOR: &str = "\x1b[?25h";
 
-/// Colour for a style, as an SGR prefix and its reset.
+/// Write one line, opening and closing the attributes its spans ask for.
 ///
-/// Sixteen-colour codes only: a terminal without 256-colour support still gets a
-/// readable distinction, and a user's own palette is respected.
-pub fn style_codes(style: super::transcript::Style) -> (&'static str, &'static str) {
-    use super::transcript::Style;
-    match style {
-        Style::User => ("\x1b[1;36m", RESET),
-        Style::Assistant => ("", ""),
-        Style::Reasoning => ("\x1b[2m", RESET),
-        Style::Tool => ("\x1b[33m", RESET),
-        Style::ToolOutput => ("\x1b[2;37m", RESET),
-        Style::Notice => ("\x1b[35m", RESET),
-        Style::Error => ("\x1b[1;31m", RESET),
-        // Chrome is dim; content is bright. That is the whole hierarchy, and it
-        // works in a sixteen-colour terminal without asking for a palette.
-        Style::Header => ("\x1b[2m", RESET),
-        Style::Panel => ("\x1b[2m", RESET),
-        Style::PanelTitle => ("\x1b[2;37m", RESET),
-        // Reverse video marks the row Tab would take, and reads as a selection
-        // even on a terminal whose colours are all the same shade.
-        Style::PanelSelected => ("\x1b[7m", RESET),
-        Style::ReportTitle => ("\x1b[1;36m", RESET),
-        Style::ReportBody => ("\x1b[2m", RESET),
+/// The line style is the floor every span inherits, so a dimmed reasoning block
+/// stays dimmed where it contains a highlighted code block, and a selected popup
+/// row stays reversed where it contains a bold candidate.
+///
+/// Each run is written with a full attribute sequence rather than a delta from
+/// the previous one. A delta is fewer bytes and one more way to be wrong; the
+/// whole screen is a few thousand characters and is repainted anyway.
+pub fn write_line<W: Write>(out: &mut W, line: &Line) -> io::Result<()> {
+    let floor = line.style.attr();
+    let mut open = false;
+    for span in &line.spans {
+        let attr = floor.merge(span.attr);
+        if attr.is_none() {
+            if open {
+                out.write_all(RESET.as_bytes())?;
+                open = false;
+            }
+        } else {
+            out.write_all(attr.sgr().as_bytes())?;
+            open = true;
+        }
+        out.write_all(span.text.as_bytes())?;
     }
+    if open {
+        out.write_all(RESET.as_bytes())?;
+    }
+    Ok(())
 }
 
 const RESET: &str = "\x1b[0m";
@@ -255,6 +261,7 @@ fn set_termios(termios: &libc::termios) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::render::{Attr, Span, Style};
     use super::*;
 
     #[test]
@@ -304,8 +311,56 @@ mod tests {
     }
 
     #[test]
-    fn every_style_has_a_matching_reset() {
-        use super::super::transcript::Style;
+    fn an_unstyled_line_writes_no_escape_sequence_at_all() {
+        let line = Line::plain(Style::Assistant, "plain");
+        let mut out = Vec::new();
+        write_line(&mut out, &line).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "plain");
+    }
+
+    #[test]
+    fn a_styled_line_opens_its_attributes_and_closes_them() {
+        let line = Line::new(Style::Tool, vec![Span::new("x", Attr::bold())]);
+        let mut out = Vec::new();
+        write_line(&mut out, &line).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("\x1b["), "{text}");
+        assert!(text.ends_with(RESET), "{text}");
+        assert!(text.contains('x'));
+    }
+
+    #[test]
+    fn a_run_that_turns_an_attribute_off_is_reset_first() {
+        let line = Line::new(
+            Style::Assistant,
+            vec![Span::new("a", Attr::bold()), Span::plain("b")],
+        );
+        let mut out = Vec::new();
+        write_line(&mut out, &line).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[1ma\x1b[0mb");
+    }
+
+    #[test]
+    fn the_line_style_is_the_floor_every_span_inherits() {
+        // Reasoning is dimmed and italic by its line style; a bold span inside
+        // it must add to that rather than replace it.
+        let line = Line::new(Style::Reasoning, vec![Span::new("x", Attr::bold())]);
+        let mut out = Vec::new();
+        write_line(&mut out, &line).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\x1b[1;2;3m"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_line_writes_nothing() {
+        let line = Line::plain(Style::Header, "");
+        let mut out = Vec::new();
+        write_line(&mut out, &line).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn every_style_round_trips_through_its_attribute() {
         for style in [
             Style::User,
             Style::Assistant,
@@ -321,21 +376,12 @@ mod tests {
             Style::ReportTitle,
             Style::ReportBody,
         ] {
-            let (prefix, suffix) = style_codes(style);
-            assert_eq!(prefix.is_empty(), suffix.is_empty(), "{style:?}");
+            // The assistant body is unstyled on purpose: colouring every line
+            // would make the user's own messages compete with the answer. Every
+            // other style has to be visible.
+            let attr = style.attr();
+            assert_eq!(attr.is_none(), style == Style::Assistant, "{style:?}");
+            assert_eq!(attr.is_none(), attr.sgr().is_empty(), "{style:?}");
         }
-    }
-
-    #[test]
-    fn a_style_prefix_is_always_closed_by_its_reset() {
-        use super::super::transcript::Style;
-        for style in [Style::User, Style::Tool, Style::Error] {
-            let (prefix, suffix) = style_codes(style);
-            assert!(!prefix.is_empty(), "{style:?} must be visible");
-            assert_eq!(suffix, RESET, "{style:?} must restore the default");
-        }
-        // The assistant body is unstyled on purpose: colouring every line would
-        // make the user's own messages compete with the answer.
-        assert_eq!(style_codes(Style::Assistant), ("", ""));
     }
 }

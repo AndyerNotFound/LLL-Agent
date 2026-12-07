@@ -211,10 +211,10 @@ impl Popup {
             self.selected + 1,
             self.candidates.len()
         );
-        let mut lines = vec![Line {
-            style: Style::PanelTitle,
-            text: wrap::truncate(&title, width),
-        }];
+        let mut lines = vec![Line::plain(
+            Style::PanelTitle,
+            wrap::truncate(&title, width),
+        )];
         let visible = max_rows - 1;
         // Keep the selection inside the window without scrolling the log: the
         // popup is an overlay, so it must fit in the rows it was given.
@@ -232,14 +232,14 @@ impl Popup {
                 format!("  {}", candidate.detail)
             };
             let text = format!("{marker}{}{detail}", candidate.display);
-            lines.push(Line {
-                style: if selected {
+            lines.push(Line::plain(
+                if selected {
                     Style::PanelSelected
                 } else {
                     Style::Panel
                 },
-                text: wrap::truncate(&text, width),
-            });
+                wrap::truncate(&text, width),
+            ));
         }
         lines
     }
@@ -336,9 +336,9 @@ mod tests {
         )
         .unwrap();
         let lines = popup.lines(40, 4);
-        assert!(lines[0].text.contains("files"), "{:?}", lines[0]);
-        assert!(lines[0].text.contains("1/1"), "{:?}", lines[0]);
-        assert!(lines[1].text.contains("@src/a.rs"), "{:?}", lines[1]);
+        assert!(lines[0].text().contains("files"), "{:?}", lines[0]);
+        assert!(lines[0].text().contains("1/1"), "{:?}", lines[0]);
+        assert!(lines[1].text().contains("@src/a.rs"), "{:?}", lines[1]);
         assert_eq!(lines.len(), 2);
     }
 
@@ -353,9 +353,9 @@ mod tests {
         .unwrap();
         let lines = popup.lines(40, 4);
         assert_eq!(lines[1].style, Style::PanelSelected);
-        assert!(lines[1].text.starts_with("› "));
+        assert!(lines[1].text().starts_with("› "));
         assert_eq!(lines[2].style, Style::Panel);
-        assert!(lines[2].text.starts_with("  "));
+        assert!(lines[2].text().starts_with("  "));
     }
 
     #[test]
@@ -369,8 +369,8 @@ mod tests {
         let lines = popup.lines(40, 4);
         // Header plus three visible candidates; the tenth is on screen.
         assert_eq!(lines.len(), 4);
-        assert!(lines[3].text.contains("/c9"), "{:?}", lines[3]);
-        assert!(lines[3].text.starts_with("› "), "{:?}", lines[3]);
+        assert!(lines[3].text().contains("/c9"), "{:?}", lines[3]);
+        assert!(lines[3].text().starts_with("› "), "{:?}", lines[3]);
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod tests {
         )
         .unwrap();
         for line in popup.lines(10, 4) {
-            assert!(wrap::width(&line.text) <= 10, "{line:?}");
+            assert!(wrap::width(&line.text()) <= 10, "{line:?}");
         }
     }
 }

@@ -17,6 +17,7 @@ httpdate = "=1.0.3"
 ignore = "=0.4.35"
 ipnet = { version = "=2.11.0", features = ["serde"] }
 libc = "=0.2.191"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 regex = "=1.13.2"
 reqwest = { version = "=0.12.15", default-features = false, features = ["rustls-tls", "socks"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "372577232ebb7402d6de132cb3c8e26a7f5cf483", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client"] }
@@ -26,6 +27,15 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.140"
 serde_yaml_ng = "=0.10.0"
 sse-stream = "=0.2.4"
+# Pure-Rust regex engine on purpose: `default-onig` would build and link the
+# Oniguruma C library, which is exactly the kind of dependency that fails on a
+# phone. `html`, `plist-load` and `yaml-load` are left out: the bundled syntax
+# and theme dumps need none of them.
+syntect = { version = "=5.3.0", default-features = false, features = [
+    "default-syntaxes",
+    "default-themes",
+    "regex-fancy",
+] }
 threadpool = "=1.8.1"
 tokio = { version = "=1.53.3", features = ["rt-multi-thread", "sync", "time", "net", "process", "io-util"] }
 zeroize = "=1.8.2"

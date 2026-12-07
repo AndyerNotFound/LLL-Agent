@@ -32,6 +32,7 @@ use super::commands::{self, Invocation};
 use super::completion::{self, Popup};
 use super::editor::{Editor, Token, TokenKind};
 use super::key::Key;
+use super::render::{inline, wrap_spans};
 use super::transcript::{Entry, Line, Style, Transcript};
 use super::world::{Report, World};
 use super::wrap;
@@ -111,6 +112,10 @@ pub struct App {
     world: World,
     /// The open completion popup, if any.
     popup: Option<Popup>,
+    /// Whether Markdown, syntax highlighting and the input box's inline styles
+    /// are drawn. `/render` and `LLL_AGENT_RENDER=plain` turn them off, which
+    /// falls back to the wrapper the interface had before any of this existed.
+    rich: bool,
 }
 
 impl App {
@@ -126,7 +131,17 @@ impl App {
             height,
             world: World::default(),
             popup: None,
+            rich: true,
         }
+    }
+
+    /// Turn rich rendering on or off.
+    pub fn set_rich(&mut self, rich: bool) {
+        self.rich = rich;
+    }
+
+    pub fn is_rich(&self) -> bool {
+        self.rich
     }
 
     /// Apply a new terminal size.
@@ -137,7 +152,9 @@ impl App {
     pub fn resize(&mut self, width: usize, height: usize) {
         self.width = width.max(1);
         self.height = height;
-        let (_, max_offset) = self.transcript.viewport(self.width, self.height);
+        let (_, max_offset) = self
+            .transcript
+            .viewport_with(self.width, self.height, self.rich);
         self.transcript.scroll_up(0, max_offset);
     }
 
@@ -311,7 +328,9 @@ impl App {
                 Action::None
             }
             Key::PageUp => {
-                let (_, max_offset) = self.transcript.viewport(self.width, self.height);
+                let (_, max_offset) = self
+                    .transcript
+                    .viewport_with(self.width, self.height, self.rich);
                 self.transcript.scroll_up(self.height, max_offset);
                 Action::None
             }
@@ -512,6 +531,29 @@ impl App {
                 self.transcript = Transcript::new();
                 Some(Action::None)
             }
+            "render" => {
+                // A view setting, so it is answered even while a turn runs: the
+                // one thing the user may want mid-answer is to read the answer
+                // as plain text. The draft is kept when the argument is wrong,
+                // because refusing is not worth losing what was typed.
+                let wanted = match argument {
+                    "on" | "rich" => Some(true),
+                    "off" | "plain" => Some(false),
+                    "" => Some(!self.rich),
+                    _ => None,
+                };
+                match wanted {
+                    Some(rich) => {
+                        self.editor.clear();
+                        self.popup = None;
+                        self.rich = rich;
+                        self.status =
+                            format!("rich rendering {}", if rich { "on" } else { "off" });
+                    }
+                    None => self.status = "/render takes on or off".into(),
+                }
+                Some(Action::None)
+            }
             "quit" => {
                 self.editor.clear();
                 self.quit = true;
@@ -619,10 +661,26 @@ impl App {
 
     /// The frame to draw, as styled lines plus where to put the cursor.
     pub fn frame(&self) -> Frame {
-        let (lines, _) = self.transcript.viewport(self.width, self.height);
+        let (lines, _) = self
+            .transcript
+            .viewport_with(self.width, self.height, self.rich);
         let input_width = self.width.saturating_sub(2).max(1);
         let text = self.editor.text();
-        let input_lines = wrap::wrap(&text, input_width);
+        // The draft is wrapped with the same rules the cursor is placed by, so
+        // the two can never disagree about where a row starts. In rich mode the
+        // spans carry the inline styles; either way the text of every row is
+        // what `wrap::wrap` would have produced.
+        let input: Vec<Line> = if self.rich {
+            wrap_spans(&inline::spans(&text), input_width)
+                .into_iter()
+                .map(|spans| Line::new(Style::Assistant, spans))
+                .collect()
+        } else {
+            wrap::wrap(&text, input_width)
+                .into_iter()
+                .map(|line| Line::plain(Style::Assistant, line))
+                .collect()
+        };
         // The cursor is placed by its position in the *wrapped* text, not by
         // counting newlines: the box soft-wraps, so a long line occupies several
         // visual rows and a newline count would put the cursor on the wrong one.
@@ -631,7 +689,7 @@ impl App {
         Frame {
             header: self.header(),
             lines,
-            input: input_lines,
+            input,
             cursor_line,
             cursor_column,
             status: self.status.clone(),
@@ -734,7 +792,9 @@ pub struct Frame {
     /// The title bar, truncated by the renderer.
     pub header: String,
     pub lines: Vec<Line>,
-    pub input: Vec<String>,
+    /// The draft, wrapped and styled. Its text is what the cursor is placed
+    /// against, so the rows must break exactly where `wrap::wrap` breaks.
+    pub input: Vec<Line>,
     pub cursor_line: usize,
     pub cursor_column: usize,
     pub status: String,
@@ -758,29 +818,22 @@ pub fn draw<W: std::io::Write>(
     frame: &Frame,
     size: super::term::Size,
 ) -> std::io::Result<()> {
-    use super::term::{style_codes, HEADER_ROWS, VISIBLE_INPUT_LINES};
+    use super::term::{write_line, HEADER_ROWS, VISIBLE_INPUT_LINES};
 
     out.write_all(b"\x1b[H")?;
 
     // The title bar.
     out.write_all(b"\x1b[2K")?;
-    let (prefix, suffix) = style_codes(Style::Header);
-    out.write_all(prefix.as_bytes())?;
-    out.write_all(wrap::truncate(&frame.header, size.columns).as_bytes())?;
-    out.write_all(suffix.as_bytes())?;
+    write_line(
+        out,
+        &Line::plain(Style::Header, wrap::truncate(&frame.header, size.columns)),
+    )?;
     out.write_all(b"\r\n")?;
 
     for row in 0..size.transcript_rows() {
         out.write_all(b"\x1b[2K")?;
         if let Some(line) = frame.lines.get(row) {
-            let (prefix, suffix) = style_codes(line.style);
-            if !prefix.is_empty() {
-                out.write_all(prefix.as_bytes())?;
-            }
-            out.write_all(line.text.as_bytes())?;
-            if !suffix.is_empty() {
-                out.write_all(suffix.as_bytes())?;
-            }
+            write_line(out, line)?;
         }
         out.write_all(b"\r\n")?;
     }
@@ -801,7 +854,7 @@ pub fn draw<W: std::io::Write>(
         out.write_all(b"\x1b[2K")?;
         if let Some(line) = frame.input.get(first_visible + offset) {
             out.write_all(b" ")?;
-            out.write_all(line.as_bytes())?;
+            write_line(out, line)?;
         }
         out.write_all(b"\r\n")?;
     }
@@ -826,14 +879,7 @@ pub fn draw<W: std::io::Write>(
         let row = first + offset;
         out.write_all(format!("\x1b[{};1H", row + 1).as_bytes())?;
         out.write_all(b"\x1b[2K")?;
-        let (prefix, suffix) = style_codes(line.style);
-        if !prefix.is_empty() {
-            out.write_all(prefix.as_bytes())?;
-        }
-        out.write_all(line.text.as_bytes())?;
-        if !suffix.is_empty() {
-            out.write_all(suffix.as_bytes())?;
-        }
+        write_line(out, line)?;
     }
 
     // Put the cursor back inside the box. The row is clamped to the visible
@@ -1077,11 +1123,11 @@ mod tests {
         for index in 0..30 {
             app.apply(Update::Delta(format!("line {index}\n")));
         }
-        let (_, max_offset) = app.transcript().viewport(40, 20);
+        let (_, max_offset) = app.transcript().viewport_with(40, 20, app.is_rich());
         app.transcript_mut().scroll_up(1000, max_offset);
         assert!(app.transcript().scroll() > 0);
         app.resize(40, 100);
-        let (_, new_max) = app.transcript().viewport(40, 100);
+        let (_, new_max) = app.transcript().viewport_with(40, 100, app.is_rich());
         assert!(app.transcript().scroll() <= new_max);
     }
 
@@ -1104,7 +1150,35 @@ mod tests {
         let frame = app.frame();
         assert_eq!(frame.cursor_line, 0);
         assert_eq!(frame.cursor_column, 3);
-        assert_eq!(frame.input, vec!["abc"]);
+        assert_eq!(
+            frame.input.iter().map(Line::text).collect::<Vec<_>>(),
+            vec!["abc".to_owned()]
+        );
+    }
+
+    #[test]
+    fn the_draft_is_styled_in_place_without_changing_its_text() {
+        let mut app = app();
+        typed(&mut app, "say **this** now");
+        let frame = app.frame();
+        assert_eq!(
+            frame.input.iter().map(Line::text).collect::<Vec<_>>(),
+            vec!["say **this** now".to_owned()],
+            "the markers stay on screen, so the cursor arithmetic is untouched"
+        );
+        assert!(frame.input[0]
+            .spans
+            .iter()
+            .any(|span| span.attr.bold && span.text.contains("this")));
+    }
+
+    #[test]
+    fn plain_rendering_leaves_the_draft_unstyled() {
+        let mut app = app();
+        app.set_rich(false);
+        typed(&mut app, "say **this** now");
+        let frame = app.frame();
+        assert!(frame.input[0].spans.iter().all(|span| span.attr.is_none()));
     }
 
     #[test]
@@ -1213,7 +1287,7 @@ mod tests {
         assert!(frame
             .lines
             .iter()
-            .any(|line| line.style == Style::Assistant && line.text == "theirs"));
+            .any(|line| line.style == Style::Assistant && line.text() == "theirs"));
     }
 
     #[test]
@@ -1695,5 +1769,86 @@ mod tests {
         app.handle(Key::Tab);
         assert_eq!(app.editor().text(), "/help");
         assert!(app.frame().panel.is_empty());
+    }
+
+    #[test]
+    fn render_is_on_by_default() {
+        assert!(app().is_rich());
+    }
+
+    #[test]
+    fn the_render_command_toggles_the_mode() {
+        let mut app = app();
+        typed(&mut app, "/render");
+        app.handle(Key::Enter);
+        assert!(!app.is_rich(), "the first use turns rich rendering off");
+        assert!(app.editor().is_empty());
+        typed(&mut app, "/render");
+        app.handle(Key::Enter);
+        assert!(app.is_rich(), "the second use turns it back on");
+    }
+
+    #[test]
+    fn the_render_command_takes_an_explicit_state() {
+        let mut app = app();
+        typed(&mut app, "/render off");
+        app.handle(Key::Enter);
+        assert!(!app.is_rich());
+        typed(&mut app, "/render on");
+        app.handle(Key::Enter);
+        assert!(app.is_rich());
+    }
+
+    #[test]
+    fn a_render_argument_that_is_not_a_state_keeps_the_draft() {
+        let mut app = app();
+        typed(&mut app, "/render maybe");
+        app.handle(Key::Enter);
+        assert!(app.is_rich(), "nothing changed");
+        assert_eq!(app.editor().text(), "/render maybe");
+        assert!(app.status().contains("on or off"));
+    }
+
+    #[test]
+    fn the_render_command_answers_while_a_turn_runs() {
+        let mut app = app();
+        typed(&mut app, "hello");
+        app.handle(Key::Enter);
+        assert!(app.is_busy());
+        typed(&mut app, "/render off");
+        app.handle(Key::Enter);
+        assert!(!app.is_rich(), "a view setting is not a session change");
+    }
+
+    #[test]
+    fn plain_rendering_leaves_the_answer_unstyled() {
+        let mut app = app();
+        app.set_rich(false);
+        app.apply(Update::Delta("a **bold** word".into()));
+        let frame = app.frame();
+        assert!(frame
+            .lines
+            .iter()
+            .all(|line| line.spans.iter().all(|span| span.attr.is_none())));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.text().contains("**bold**")));
+    }
+
+    #[test]
+    fn rich_rendering_draws_the_answer_as_markdown() {
+        let mut app = app();
+        app.apply(Update::Delta("a **bold** word".into()));
+        let frame = app.frame();
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.text() == "a bold word"));
+        assert!(frame
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| span.attr.bold));
     }
 }

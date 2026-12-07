@@ -6,11 +6,11 @@
 //!
 //! # Who runs a command
 //!
-//! `help`, `clear` and `quit` are local: they change the view or the process and
-//! need nothing from the agent. Everything else is an [`Invocation`] forwarded to
-//! the worker, because the answer lives with the session — the model route, the
-//! workspace, the tool registry — and a copy in the interface would be a second
-//! truth that drifts.
+//! `help`, `clear`, `render` and `quit` are local: they change the view or the
+//! process and need nothing from the agent. Everything else is an
+//! [`Invocation`] forwarded to the worker, because the answer lives with the
+//! session — the model route, the workspace, the tool registry — and a copy in
+//! the interface would be a second truth that drifts.
 
 use super::completion::{Candidate, Kind};
 use super::world::Report;
@@ -26,6 +26,8 @@ pub enum Argument {
     None,
     /// A provider route, as `/model <route>`.
     Route,
+    /// `on` or `off`, as `/render on`.
+    Toggle,
 }
 
 /// One entry of the table.
@@ -125,6 +127,14 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
     },
     Command {
+        name: "render",
+        aliases: &[],
+        usage: "/render [on|off]",
+        summary: "turn rich rendering on or off",
+        argument: Argument::Toggle,
+        mutates: false,
+    },
+    Command {
         name: "quit",
         aliases: &["exit"],
         usage: "/quit",
@@ -189,6 +199,10 @@ pub fn argument_candidates(command: &str, routes: &[String]) -> Vec<Candidate> {
             .iter()
             .map(|route| Candidate::new(route.clone(), "route", Kind::Argument))
             .collect(),
+        Argument::Toggle => vec![
+            Candidate::new("on", "rich text", Kind::Argument),
+            Candidate::new("off", "plain text", Kind::Argument),
+        ],
     }
 }
 
@@ -282,6 +296,18 @@ mod tests {
         assert_eq!(argument_candidates("model", &routes).len(), 2);
         assert!(argument_candidates("tools", &routes).is_empty());
         assert!(argument_candidates("nope", &routes).is_empty());
+    }
+
+    #[test]
+    fn the_render_command_offers_the_two_states_it_accepts() {
+        let candidates = argument_candidates("render", &[]);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.insert.as_str())
+                .collect::<Vec<_>>(),
+            vec!["on", "off"]
+        );
     }
 
     #[test]

@@ -59,6 +59,7 @@ pub mod completion;
 pub mod editor;
 pub mod files;
 pub mod key;
+pub mod render;
 pub mod term;
 pub mod transcript;
 pub mod world;
@@ -147,6 +148,11 @@ impl<H: Host> Session<H> {
 
     pub fn app(&self) -> &App {
         &self.app
+    }
+
+    /// Turn rich rendering on or off for the whole session.
+    pub fn set_rich(&mut self, rich: bool) {
+        self.app.set_rich(rich);
     }
 
     /// Apply one update directly, bypassing the channel.
@@ -240,6 +246,10 @@ pub fn run(
 ) -> std::io::Result<()> {
     let terminal = Terminal::enter()?;
     let mut session = Session::new(host, terminal.size());
+    // `LLL_AGENT_RENDER=plain` is the way out for a terminal that cannot do
+    // italics or whose palette fights the syntax colours. `/render` says the
+    // same thing from inside the interface.
+    session.set_rich(render::rich_from_env());
 
     let (key_tx, key_rx) = mpsc::channel::<Key>();
     let mut reader = input;
