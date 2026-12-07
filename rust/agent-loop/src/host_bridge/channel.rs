@@ -424,7 +424,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn an_explicit_deadline_does_not_use_the_channel_default() {
         let (bridge_side, mut host_side) = pipe_pair();
         let channel = Channel::start_with_timeout(
@@ -450,6 +449,7 @@ mod tests {
         worker.join().unwrap();
     }
 
+    #[test]
     fn a_matching_answer_reaches_the_waiter() {
         let (bridge_side, mut host_side) = pipe_pair();
         let channel = Channel::start_with_timeout(
