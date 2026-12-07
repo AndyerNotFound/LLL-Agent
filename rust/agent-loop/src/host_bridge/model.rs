@@ -55,7 +55,13 @@ impl HostModelClient {
         format!("model-{}", self.sequence.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn build_request(&self, id: &str, messages: &[Message], tools: &[Value], route: &str) -> BridgeFrame {
+    fn build_request(
+        &self,
+        id: &str,
+        messages: &[Message],
+        tools: &[Value],
+        route: &str,
+    ) -> BridgeFrame {
         BridgeFrame::ModelRequest(ModelRequest {
             id: id.to_owned(),
             messages: messages.to_vec(),

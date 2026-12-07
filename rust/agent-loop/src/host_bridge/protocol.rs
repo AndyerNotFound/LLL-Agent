@@ -82,8 +82,16 @@ pub enum HostFrame {
         request: crate::subagent::DispatchRequest,
         preset: crate::subagent::HostPreset,
     },
-    Query { request_id: String, parent_uid: Option<String>, uid: Option<String> },
-    Control { request_id: String, parent_uid: Option<String>, request: crate::subagent::ControlRequest },
+    Query {
+        request_id: String,
+        parent_uid: Option<String>,
+        uid: Option<String>,
+    },
+    Control {
+        request_id: String,
+        parent_uid: Option<String>,
+        request: crate::subagent::ControlRequest,
+    },
 }
 
 /// Equality for the control family only.
@@ -137,20 +145,39 @@ pub fn parse_host_frame(value: Value) -> Result<HostFrame, String> {
             reject_unknown(&body, &["request_id", "parent_uid", "request", "preset"])?;
             let request_id = command_id(&mut body)?;
             let parent_uid = optional_string(&mut body, "parent_uid")?;
-            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?).map_err(|e| format!("invalid dispatch: {e}"))?;
-            let preset = serde_json::from_value(body.remove("preset").unwrap_or_else(|| serde_json::json!({}))).map_err(|e| format!("invalid preset: {e}"))?;
-            Ok(HostFrame::Dispatch { request_id, parent_uid, request, preset })
+            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?)
+                .map_err(|e| format!("invalid dispatch: {e}"))?;
+            let preset = serde_json::from_value(
+                body.remove("preset")
+                    .unwrap_or_else(|| serde_json::json!({})),
+            )
+            .map_err(|e| format!("invalid preset: {e}"))?;
+            Ok(HostFrame::Dispatch {
+                request_id,
+                parent_uid,
+                request,
+                preset,
+            })
         }
         "query" => {
             reject_unknown(&body, &["request_id", "parent_uid", "uid"])?;
-            Ok(HostFrame::Query { request_id: command_id(&mut body)?, parent_uid: optional_string(&mut body, "parent_uid")?, uid: optional_string(&mut body, "uid")? })
+            Ok(HostFrame::Query {
+                request_id: command_id(&mut body)?,
+                parent_uid: optional_string(&mut body, "parent_uid")?,
+                uid: optional_string(&mut body, "uid")?,
+            })
         }
         "control" => {
             reject_unknown(&body, &["request_id", "parent_uid", "request"])?;
             let request_id = command_id(&mut body)?;
             let parent_uid = optional_string(&mut body, "parent_uid")?;
-            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?).map_err(|e| format!("invalid control: {e}"))?;
-            Ok(HostFrame::Control { request_id, parent_uid, request })
+            let request = serde_json::from_value(body.remove("request").ok_or("missing request")?)
+                .map_err(|e| format!("invalid control: {e}"))?;
+            Ok(HostFrame::Control {
+                request_id,
+                parent_uid,
+                request,
+            })
         }
         other => Err(format!("unknown control frame `{other}`")),
     }
@@ -284,7 +311,9 @@ fn optional_string(body: &mut Map<String, Value>, key: &str) -> Result<Option<St
 }
 
 fn command_id(body: &mut Map<String, Value>) -> Result<String, String> {
-    optional_string(body, "request_id")?.filter(|id| id.len() <= 256).ok_or_else(|| "request_id must contain 1..256 bytes".into())
+    optional_string(body, "request_id")?
+        .filter(|id| id.len() <= 256)
+        .ok_or_else(|| "request_id must contain 1..256 bytes".into())
 }
 
 fn into_object(value: Value, what: &str) -> Result<Map<String, Value>, String> {
