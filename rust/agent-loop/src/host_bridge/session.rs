@@ -207,7 +207,9 @@ impl Session {
         // Sub-agent and task-list tools are part of the loop, not the platform:
         // a child runs in this process and asks the host for its model, so the
         // whole hierarchy stays on one side of the bridge.
-        if open.limits.enable_subagents.unwrap_or(true) && !open.limits.host_subagents_only.unwrap_or(false) {
+        if open.limits.enable_subagents.unwrap_or(true)
+            && !open.limits.host_subagents_only.unwrap_or(false)
+        {
             registry.register(crate::tools::DispatchSubAgentTool);
             registry.register(crate::tools::InspectTool);
             registry.register(crate::tools::ControlSubAgentTool);
@@ -236,9 +238,7 @@ impl Session {
             .map(|spec| spec.name.as_str())
             .find(|name| registry.get(name).is_some())
         {
-            return Err(format!(
-                "host tool `{name}` would replace a built-in tool"
-            ));
+            return Err(format!("host tool `{name}` would replace a built-in tool"));
         }
 
         let timeout = open
@@ -302,7 +302,12 @@ impl Session {
             Arc::clone(&self.token),
             Arc::clone(&self.runs),
             Arc::clone(&self.shutdown),
-            super::subagents::HostSubAgents::new(self.runtime.clone(), self.session_id.clone(), self.agent_id.clone(), self.enable_subagents),
+            super::subagents::HostSubAgents::new(
+                self.runtime.clone(),
+                self.session_id.clone(),
+                self.agent_id.clone(),
+                self.enable_subagents,
+            ),
         );
         let end = loop {
             if self.shutdown.load(Ordering::Acquire) {
@@ -390,8 +395,12 @@ fn agent_config(limits: &LoopLimits) -> AgentConfig {
     // and child approval routing belong to the runtime, not the host config.
     config.subagent_model_selection = true;
     config.subagent_tool_approval = limits.subagent_tool_approval.unwrap_or(true);
-    if let Some(depth) = limits.max_agent_depth { config.max_agent_depth = depth.max(1); }
-    if let Some(parallelism) = limits.max_subagent_parallelism { config.max_subagent_parallelism = parallelism.max(1); }
+    if let Some(depth) = limits.max_agent_depth {
+        config.max_agent_depth = depth.max(1);
+    }
+    if let Some(parallelism) = limits.max_subagent_parallelism {
+        config.max_subagent_parallelism = parallelism.max(1);
+    }
     config
 }
 

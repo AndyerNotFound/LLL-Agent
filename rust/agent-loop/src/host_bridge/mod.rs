@@ -46,8 +46,8 @@ pub mod frame;
 pub mod model;
 pub mod protocol;
 pub mod session;
-pub mod tool;
 mod subagents;
+pub mod tool;
 
 pub use approval::HostApprovalHandler;
 pub use channel::{Channel, ChannelError, DEFAULT_REQUEST_TIMEOUT};

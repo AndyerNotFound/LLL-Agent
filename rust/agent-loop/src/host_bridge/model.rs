@@ -315,7 +315,7 @@ mod tests {
             std::time::Duration::from_millis(10),
         );
         let client = HostModelClient::new(channel, "   ");
-        let frame = client.build_request("m1", &[], &[json!({"type": "function"})]);
+        let frame = client.build_request("m1", &[], &[json!({"type": "function"})], "   ");
         match frame {
             BridgeFrame::ModelRequest(request) => {
                 assert_eq!(request.model, UNNAMED_ROUTE);

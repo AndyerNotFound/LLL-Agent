@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 use lll_agent_loop::host_bridge::{serve, Channel, SessionEnd, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -14,6 +13,7 @@ pub struct Host {
     handle: std::thread::JoinHandle<SessionEnd>,
 }
 
+#[allow(dead_code)]
 impl Host {
     /// Start a bridge on a fresh in-memory pipe pair.
     pub fn start() -> Self {

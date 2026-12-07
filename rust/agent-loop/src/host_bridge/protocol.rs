@@ -510,6 +510,7 @@ pub struct ModelRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolRequest {
+    pub model: String,
     pub agent_uid: String,
     pub depth: usize,
     /// Correlates the answer.

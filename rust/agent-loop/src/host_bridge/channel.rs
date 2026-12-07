@@ -422,6 +422,7 @@ mod tests {
         let answer = channel
             .request(
                 &BridgeFrame::ToolRequest(ToolRequest {
+                    model: "host".into(),
                     agent_uid: "a".into(),
                     depth: 0,
                     id: "t1".into(),
