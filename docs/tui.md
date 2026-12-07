@@ -72,7 +72,7 @@ Three kinds of token are completed:
 | Token | Source |
 |---|---|
 | `/name` | the command table in `commands.rs` |
-| `/name <arg>` | the routes the client offers, or the registered tool names |
+| `/name <arg>` | the routes the client offers, for `/model` |
 | `@path` | the workspace file index |
 
 A name is inserted exactly as written, so cycling past `/model` does not end the

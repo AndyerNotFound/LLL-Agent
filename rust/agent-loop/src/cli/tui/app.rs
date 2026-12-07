@@ -389,6 +389,11 @@ impl App {
             // would be a silent bug, so say what was searched for.
             self.status = match token.kind {
                 TokenKind::Command => format!("no command matches /{}", token.query),
+                // Nothing after a command name is not a failed search: the
+                // command simply has nothing to offer here.
+                TokenKind::Argument if token.query.is_empty() => {
+                    "this command has nothing to complete".to_owned()
+                }
                 TokenKind::Argument => format!("no argument matches {}", token.query),
                 TokenKind::Mention => format!("no file matches @{}", token.query),
             };
@@ -458,7 +463,7 @@ impl App {
                     return Vec::new();
                 };
                 completion::rank(
-                    commands::argument_candidates(command, &self.world.routes, &self.world.tools),
+                    commands::argument_candidates(command, &self.world.routes),
                     &token.query,
                 )
             }
@@ -554,6 +559,10 @@ impl App {
             Update::ApprovalRequested { name } => {
                 self.transcript.request_approval(&name);
                 self.pending_approval = Some(name);
+                // The keyboard belongs to the decision now: a list of
+                // suggestions under a blocking question is a lie about what Tab
+                // would do.
+                self.popup = None;
             }
             Update::ToolFinished {
                 name,
@@ -1554,6 +1563,26 @@ mod tests {
             .entries()
             .iter()
             .any(|entry| matches!(entry, Entry::Report { title, .. } if title == "commands")));
+    }
+
+    #[test]
+    fn an_approval_request_dismisses_an_open_popup() {
+        let mut app = app();
+        typed(&mut app, "/");
+        app.handle(Key::Tab);
+        assert!(app.popup().is_some());
+        app.apply(Update::ApprovalRequested {
+            name: "write_file".into(),
+        });
+        assert!(app.popup().is_none());
+    }
+
+    #[test]
+    fn a_command_with_nothing_to_complete_says_so_without_a_trailing_space() {
+        let mut app = app();
+        typed(&mut app, "/tools ");
+        app.handle(Key::Tab);
+        assert_eq!(app.status(), "this command has nothing to complete");
     }
 
     #[test]

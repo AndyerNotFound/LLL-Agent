@@ -17,13 +17,15 @@ use super::world::Report;
 use super::wrap;
 
 /// What a command accepts after its name, for argument completion.
+///
+/// Only arguments that change what the command does are listed. `/tools` reads
+/// no argument, so it offers none: a completion that fills in a word the command
+/// ignores is a promise the command does not keep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Argument {
     None,
     /// A provider route, as `/model <route>`.
     Route,
-    /// A registered tool name.
-    Tool,
 }
 
 /// One entry of the table.
@@ -103,7 +105,7 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         usage: "/tools",
         summary: "list the registered tools",
-        argument: Argument::Tool,
+        argument: Argument::None,
         mutates: false,
     },
     Command {
@@ -177,7 +179,7 @@ pub fn candidates() -> Vec<Candidate> {
 }
 
 /// The candidates for a command's argument, given what the session knows.
-pub fn argument_candidates(command: &str, routes: &[String], tools: &[String]) -> Vec<Candidate> {
+pub fn argument_candidates(command: &str, routes: &[String]) -> Vec<Candidate> {
     let Some(command) = find(command) else {
         return Vec::new();
     };
@@ -186,10 +188,6 @@ pub fn argument_candidates(command: &str, routes: &[String], tools: &[String]) -
         Argument::Route => routes
             .iter()
             .map(|route| Candidate::new(route.clone(), "route", Kind::Argument))
-            .collect(),
-        Argument::Tool => tools
-            .iter()
-            .map(|tool| Candidate::new(tool.clone(), "tool", Kind::Argument))
             .collect(),
     }
 }
@@ -280,11 +278,10 @@ mod tests {
     #[test]
     fn only_commands_that_take_an_argument_offer_candidates() {
         let routes = vec!["fast".to_owned(), "deep".to_owned()];
-        let tools = vec!["calc".to_owned()];
-        assert_eq!(argument_candidates("help", &routes, &tools).len(), 0);
-        assert_eq!(argument_candidates("model", &routes, &tools).len(), 2);
-        assert_eq!(argument_candidates("tools", &routes, &tools).len(), 1);
-        assert_eq!(argument_candidates("nope", &routes, &tools).len(), 0);
+        assert!(argument_candidates("help", &routes).is_empty());
+        assert_eq!(argument_candidates("model", &routes).len(), 2);
+        assert!(argument_candidates("tools", &routes).is_empty());
+        assert!(argument_candidates("nope", &routes).is_empty());
     }
 
     #[test]
