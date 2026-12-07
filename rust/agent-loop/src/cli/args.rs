@@ -34,6 +34,11 @@ the working directory) and --no-workspace leaves those five tools out.
 Missing prompts are read from piped stdin. Use -- before a positional prompt
 beginning with a hyphen.
 
+Interactive mode:
+  With no prompt and a terminal on stdin, lll-agent opens a full-screen chat
+  interface. --plain keeps the line-oriented mode, which is also chosen
+  automatically when stdin or stdout is not a terminal. See docs/tui.md.
+
 Bridge mode:
   bridge                  Serve the loop over stdin/stdout as LF-terminated JSON
                           for a host process that owns credentials, HTTP and
