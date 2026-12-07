@@ -295,16 +295,16 @@ pub fn has_inline_secret(settings: &ProvidersConfig) -> bool {
             .network
             .modules
             .values()
-            .any(|module| module.proxy.as_ref().is_some_and(&proxy_secret))
+            .any(|module| module.proxy.as_ref().is_some_and(proxy_secret))
     {
         return true;
     }
     settings.providers.iter().any(|provider| {
         !provider.headers.is_empty()
-            || provider.proxy.as_ref().is_some_and(&proxy_secret)
+            || provider.proxy.as_ref().is_some_and(proxy_secret)
             || provider.keys.iter().any(|key| {
                 matches!(key.secret, SecretSource::Inline { .. })
-                    || key.proxy.as_ref().is_some_and(&proxy_secret)
+                    || key.proxy.as_ref().is_some_and(proxy_secret)
             })
     })
 }

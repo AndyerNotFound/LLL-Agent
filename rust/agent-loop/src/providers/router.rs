@@ -304,7 +304,7 @@ impl ProviderRouter {
             && self.credentials[candidate.provider][candidate.key].is_some()
             && (target.keys.is_empty() || target.keys.contains(&key.id))
             && health.in_flight < key.max_in_flight
-            && !health.cooldown_until.is_some_and(|until| until > now)
+            && health.cooldown_until.is_none_or(|until| until <= now)
             && !group_cooling
     }
 
@@ -571,7 +571,6 @@ impl ProviderRouter {
                             return Err(error.with_retries(retries));
                         }
                         let reply = decoder.finish_with_sink(&mut emit);
-                        drop(emit);
                         if sink_failed {
                             return Err(ModelFailure::delta_sink());
                         }

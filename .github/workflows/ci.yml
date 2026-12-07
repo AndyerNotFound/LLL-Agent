@@ -89,12 +89,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.88.0'
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/agent-loop -> target
       - name: Check declared minimum Rust version
         working-directory: rust/agent-loop
         run: cargo check --locked --all-targets
+      - name: Lint declared minimum Rust version
+        working-directory: rust/agent-loop
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   rust-macos-tls:
     name: Rust TLS and provider routing (macOS)
