@@ -19,8 +19,8 @@
 //! The live turn's cancellation token is shared through a mutex, so an `abort`
 //! meant for turn *n* can never cancel turn *n+1*.
 
-use super::channel::{Channel, DEFAULT_REQUEST_TIMEOUT};
 use super::approval::HostApprovalHandler;
+use super::channel::{Channel, DEFAULT_REQUEST_TIMEOUT};
 use super::model::HostModelClient;
 use super::protocol::{
     BridgeFrame, HostFrame, LoopLimits, OpenRequest, ReadyNotice, TurnEnd, WorkspaceRequest,
@@ -81,7 +81,10 @@ pub fn serve(channel: Arc<Channel>) -> SessionEnd {
             return SessionEnd::Rejected(detail);
         }
     };
-    if channel.send(&BridgeFrame::Ready(session.ready.clone())).is_err() {
+    if channel
+        .send(&BridgeFrame::Ready(session.ready.clone()))
+        .is_err()
+    {
         return SessionEnd::Closed;
     }
     session.run(channel)
@@ -195,14 +198,13 @@ impl Session {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| open.agent_id.clone());
 
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         // Sub-agent and task-list tools are part of the loop, not the platform:
         // a child runs in this process and asks the host for its model, so the
         // whole hierarchy stays on one side of the bridge.
         registry.register(crate::tools::DispatchSubAgentTool);
-        registry.register(crate::tools::QuerySubAgentTool);
+        registry.register(crate::tools::InspectTool);
         registry.register(crate::tools::ControlSubAgentTool);
-        registry.register(crate::tools::WaitTaskTool);
         registry.register(crate::tools::UpdateTaskListTool);
 
         let mut workspace_tools = Vec::new();
@@ -213,9 +215,10 @@ impl Session {
             workspace_tools = builtin_workspace_tool_names()
                 .iter()
                 .copied()
-                .filter(|name| registry.get(*name).is_some())
+                .filter(|name| registry.get(name).is_some())
                 .map(str::to_owned)
-                .collect();            workspace_tools.sort();
+                .collect();
+            workspace_tools.sort();
         }
 
         if let Some(name) = open
@@ -237,8 +240,10 @@ impl Session {
         register_host_tools(&open.tools, Arc::clone(channel), timeout, &registry)?;
 
         let config = agent_config(&open.limits);
-        let model: Arc<dyn ModelClient> =
-            Arc::new(HostModelClient::new(Arc::clone(channel), config.model.clone()));
+        let model: Arc<dyn ModelClient> = Arc::new(HostModelClient::new(
+            Arc::clone(channel),
+            config.model.clone(),
+        ));
         // Approval is the host's call: the person holding the phone decides, and
         // an unreachable host denies rather than approves.
         let approval: Arc<dyn crate::tool::ApprovalHandler> =
@@ -330,10 +335,8 @@ impl Session {
         // streaming, so echoing it back would make every character arrive twice.
         // A sink is still needed to make the loop take the streaming path, which
         // is what lets the host paint before the reply is complete.
-        let result = agent.run_with_events(
-            (!input.is_empty()).then_some(input),
-            &mut |_event| Ok(()),
-        );
+        let result =
+            agent.run_with_events((!input.is_empty()).then_some(input), &mut |_event| Ok(()));
         TurnEnd {
             turn_id: turn,
             status: status_name(result.status).to_owned(),

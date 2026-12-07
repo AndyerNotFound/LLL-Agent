@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0-preview.2',
+    [string]$Version = '0.1.0-preview.4',
     [string]$InstallDir,
     [switch]$Uninstall,
     [switch]$NoModifyPath,

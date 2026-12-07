@@ -210,10 +210,7 @@ fn a_host_tool_is_invoked_across_the_bridge_and_its_result_reaches_the_model() {
         .expect("the tool result must be in the next request");
     assert_eq!(tool_message["tool_call_id"], "call-1");
     assert!(
-        tool_message["content"]
-            .as_str()
-            .unwrap()
-            .contains("OK:"),
+        tool_message["content"].as_str().unwrap().contains("OK:"),
         "the rendered result must carry its status: {tool_message}"
     );
     assert!(tool_message["content"].as_str().unwrap().contains("yes"));
@@ -271,10 +268,7 @@ fn an_approval_request_is_forwarded_and_a_denial_stops_the_call() {
         .find(|message| message["role"] == "tool")
         .expect("a denied call still answers the model");
     assert!(
-        tool_message["content"]
-            .as_str()
-            .unwrap()
-            .contains("denied"),
+        tool_message["content"].as_str().unwrap().contains("denied"),
         "{tool_message}"
     );
 
@@ -401,7 +395,10 @@ fn a_malformed_frame_closes_the_bridge_instead_of_being_ignored() {
     let error = host.expect("error");
     assert_eq!(error["fatal"], true, "{error}");
     let end = host.handle.join().expect("the bridge thread ended");
-    assert!(matches!(end, SessionEnd::Closed | SessionEnd::Shutdown), "{end:?}");
+    assert!(
+        matches!(end, SessionEnd::Closed | SessionEnd::Shutdown),
+        "{end:?}"
+    );
 }
 
 /// Reads LF-terminated JSON documents off the bridge's stdout side.

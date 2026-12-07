@@ -282,7 +282,7 @@ impl ToolLoop {
             }
             // The outbox is entered last: approval and admission may wait a long time, and
             // neither may hold capacity another agent needs to make progress.
-            let _permit = match Self::admit(&foreground, tool.as_ref(), name) {
+            let _permit = match Self::admit(&foreground, tool.as_ref(), call) {
                 Ok(permit) => permit,
                 Err(error) => return ToolResult::err(call, error),
             };
@@ -367,7 +367,8 @@ impl ToolLoop {
                     task_context.session_id.as_str(),
                     task_context.agent_id.as_str(),
                 );
-                let _permit = if tool_for_task.outbox_policy() == OutboxPolicy::Bypass {
+                let _permit = if tool_for_task.outbox_policy_for(&task_call) == OutboxPolicy::Bypass
+                {
                     Some(task_context.runtime.outbox().bypass(request))
                 } else {
                     match task_context
@@ -389,12 +390,12 @@ impl ToolLoop {
         let mode_text = mode.as_str();
         let content = if dispatch.reused {
             format!(
-                "Background task already dispatched; task_uid={}. Reusing the existing {} task. Use query_task to inspect its status.",
+                "Background task already dispatched; task_uid={}. Reusing the existing {} task. Use inspect to read its status.",
                 dispatch.uid, mode_text
             )
         } else {
             format!(
-                "Background task dispatched; task_uid={} mode={}. Use query_task to inspect its status.",
+                "Background task dispatched; task_uid={} mode={}. Use inspect to read its status.",
                 dispatch.uid, mode_text
             )
         };
@@ -409,11 +410,12 @@ impl ToolLoop {
     fn admit(
         context: &ToolContext,
         tool: &dyn Tool,
-        name: &str,
+        call: &ToolCall,
     ) -> Result<Option<OutboxPermit>, String> {
+        let name = call.function.name.as_str();
         let request = OutboxRequest::tool(name)
             .with_owner(context.session_id.as_str(), context.agent_id.as_str());
-        match tool.outbox_policy() {
+        match tool.outbox_policy_for(call) {
             OutboxPolicy::Bypass => Ok(Some(context.runtime.outbox().bypass(request))),
             OutboxPolicy::Queue => context
                 .runtime

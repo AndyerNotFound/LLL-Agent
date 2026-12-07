@@ -15,9 +15,7 @@ use lll_agent_loop::subagent::SubAgentStatus;
 use lll_agent_loop::task::{TaskKind, TaskMode, TaskState};
 use lll_agent_loop::tool::{CancellationToken, ToolContext, ToolRegistry};
 use lll_agent_loop::tool_loop::ToolLoop;
-use lll_agent_loop::tools::{
-    BackgroundTaskTool, DispatchSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool,
-};
+use lll_agent_loop::tools::{BackgroundTaskTool, DispatchSubAgentTool, EchoTool, InspectTool};
 use lll_agent_loop::{AgentConfig, AgentRuntime, RunStatus};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -102,9 +100,8 @@ fn registry() -> ToolRegistry {
     let tools = ToolRegistry::new();
     tools.register(EchoTool);
     tools.register(BackgroundTaskTool);
-    tools.register(QueryTaskTool);
+    tools.register(InspectTool);
     tools.register(DispatchSubAgentTool);
-    tools.register(QuerySubAgentTool);
     tools
 }
 
@@ -163,7 +160,7 @@ fn poll_dispatch_returns_a_uid_and_keeps_a_replaceable_snapshot() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "polled", "millis": 40, "mode": "poll"}),
         ),
     );
@@ -210,7 +207,7 @@ fn linear_dispatch_pushes_progress_and_never_keeps_a_snapshot() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "linear", "millis": 60_000, "mode": "linear"}),
         ),
     );
@@ -257,8 +254,8 @@ fn identical_background_calls_collapse_into_one_task() {
     let context = context_for(&runtime);
     let args = json!({"label": "same", "millis": 800, "mode": "poll"});
 
-    let first = ToolLoop::execute_one(&context, &call("c1", "run_in_background", args.clone()));
-    let second = ToolLoop::execute_one(&context, &call("c2", "run_in_background", args));
+    let first = ToolLoop::execute_one(&context, &call("c1", "demo_background", args.clone()));
+    let second = ToolLoop::execute_one(&context, &call("c2", "demo_background", args));
 
     assert_eq!(first.task_uid, second.task_uid);
     assert!(
@@ -281,19 +278,11 @@ fn different_background_arguments_create_distinct_tasks() {
 
     let first = ToolLoop::execute_one(
         &context,
-        &call(
-            "c1",
-            "run_in_background",
-            json!({"label": "a", "millis": 30}),
-        ),
+        &call("c1", "demo_background", json!({"label": "a", "millis": 30})),
     );
     let second = ToolLoop::execute_one(
         &context,
-        &call(
-            "c2",
-            "run_in_background",
-            json!({"label": "b", "millis": 30}),
-        ),
+        &call("c2", "demo_background", json!({"label": "b", "millis": 30})),
     );
 
     assert_ne!(first.task_uid, second.task_uid);
@@ -397,7 +386,7 @@ fn background_subagent_is_a_poll_task() {
 }
 
 #[test]
-fn query_task_returns_poll_snapshot_without_consuming_it() {
+fn inspect_reads_a_poll_snapshot_without_consuming_it() {
     let runtime = runtime_with_rule_model();
     let context = context_for(&runtime);
     let record = runtime.tasks().create(
@@ -424,23 +413,28 @@ fn query_task_returns_poll_snapshot_without_consuming_it() {
 
     let first = ToolLoop::execute_one(
         &context,
-        &call("q1", "query_task", json!({"task_uid": record.uid})),
+        &call("q1", "inspect", json!({"task_uid": record.uid})),
     );
-    assert!(first.content.contains("Snapshot revision: 7"));
-    assert!(first.content.contains("Snapshot status: running"));
+    let first: Value = serde_json::from_str(&first.content).expect("inspect answers in JSON");
+    assert_eq!(first["kind"], json!("task"));
+    assert_eq!(first["snapshot"]["revision"], json!(7));
+    assert_eq!(first["snapshot"]["state"], json!("running"));
+    assert_eq!(first["completed"], json!(false));
 
     let second = ToolLoop::execute_one(
         &context,
-        &call("q2", "query_task", json!({"task_uid": record.uid})),
+        &call("q2", "inspect", json!({"task_uid": record.uid})),
     );
-    assert!(
-        second.content.contains("Snapshot revision: 7"),
+    let second: Value = serde_json::from_str(&second.content).expect("inspect answers in JSON");
+    assert_eq!(
+        second["snapshot"]["revision"],
+        json!(7),
         "poll snapshots must be readable repeatedly"
     );
 }
 
 #[test]
-fn query_task_returns_and_consumes_linear_progress() {
+fn inspect_returns_and_consumes_linear_progress() {
     let runtime = runtime_with_rule_model();
     let context = context_for(&runtime);
     let record = runtime.tasks().create(
@@ -468,21 +462,26 @@ fn query_task_returns_and_consumes_linear_progress() {
 
     let first = ToolLoop::execute_one(
         &context,
-        &call("q1", "query_task", json!({"task_uid": record.uid})),
+        &call("q1", "inspect", json!({"task_uid": record.uid})),
     );
-    assert!(first.content.contains("Progress updates returned: 2"));
-    assert!(first.content.contains("step 2"));
+    let first: Value = serde_json::from_str(&first.content).expect("inspect answers in JSON");
+    assert_eq!(first["progress"].as_array().map(Vec::len), Some(2));
+    assert_eq!(first["progress"][1]["note"], json!("step 2"));
     assert_eq!(runtime.inbox().pending_status_count(), 0);
 
     let second = ToolLoop::execute_one(
         &context,
-        &call("q2", "query_task", json!({"task_uid": record.uid})),
+        &call("q2", "inspect", json!({"task_uid": record.uid})),
     );
-    assert!(second.content.contains("Progress updates returned: 0"));
+    let second: Value = serde_json::from_str(&second.content).expect("inspect answers in JSON");
+    assert!(
+        second.get("progress").is_none(),
+        "the linear feed is drained by the first read"
+    );
 }
 
 #[test]
-fn query_task_rejects_tasks_of_another_parent_agent() {
+fn inspect_rejects_tasks_of_another_parent_agent() {
     let runtime = runtime_with_rule_model();
     let context = context_for(&runtime);
     let record = runtime.tasks().create(
@@ -495,7 +494,7 @@ fn query_task_rejects_tasks_of_another_parent_agent() {
 
     let result = ToolLoop::execute_one(
         &context,
-        &call("q1", "query_task", json!({"task_uid": record.uid})),
+        &call("q1", "inspect", json!({"task_uid": record.uid})),
     );
     assert!(result.error);
     assert!(result.content.contains("not accessible"));
@@ -509,7 +508,7 @@ fn cancelling_a_task_emits_one_cancelled_message() {
         &context,
         &call(
             "c1",
-            "run_in_background",
+            "demo_background",
             json!({"label": "long", "millis": 5_000, "mode": "linear"}),
         ),
     );

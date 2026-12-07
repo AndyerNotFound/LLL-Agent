@@ -327,13 +327,7 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
         assert_eq!(queried["result"]["uid"], uid);
         let status = json_output(invoke(&path, &["daemon", "status"]));
         let names = status["result"]["tools"].as_array().unwrap();
-        for name in [
-            "calc",
-            "echo",
-            "dispatch_sub_agent",
-            "query_sub_agent",
-            "control_sub_agent",
-        ] {
+        for name in ["calc", "dispatch_sub_agent", "inspect", "control_sub_agent"] {
             assert!(names.iter().any(|value| value == name));
         }
         assert!(!names.iter().any(|value| value == "query_task"));
@@ -384,7 +378,7 @@ fn real_dispatch_query_send_reuses_uid_and_both_modes_expose_all_tools() {
                 .filter_map(|tool| tool.pointer("/function/name").and_then(Value::as_str))
                 .collect();
             assert!(names.contains(&"dispatch_sub_agent"));
-            assert!(names.contains(&"query_sub_agent"));
+            assert!(names.contains(&"inspect"));
             assert!(names.contains(&"control_sub_agent"));
             assert!(!names.contains(&"query_task"));
         }

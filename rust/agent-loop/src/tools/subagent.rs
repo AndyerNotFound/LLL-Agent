@@ -9,7 +9,7 @@
 //! Two different UIDs travel through one snapshot:
 //!
 //! * `uid` — the *stable* agent identity. It survives cancellation, follow-up messages
-//!   and reroll lineage, and it is what `query_sub_agent` / `control_sub_agent` accept.
+//!   and reroll lineage, and it is what `control_sub_agent` accepts.
 //! * `task_uid` — the internal execution handle of the current round. It can change when
 //!   the same agent is resumed, so the model should not remember it.
 //!
@@ -211,7 +211,7 @@ impl Tool for DispatchSubAgentTool {
             name: DISPATCH_TOOL.into(),
             description: "Start a sub-agent that works on one task. Returns the sub-agent's stable uid. \
                  With background=true (default) the final answer arrives later as one ordinary inbox \
-                 message, so do not poll in a loop: query_sub_agent reads the current state, and \
+                 message, so do not poll in a loop: inspect reads the current state, and \
                  control_sub_agent cancels, messages, answers approvals or rerolls. With \
                  background=false this step waits for the answer and returns the finished snapshot. \
                  The response also carries task_uid, the internal handle of the current round; only \

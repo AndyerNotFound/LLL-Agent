@@ -138,6 +138,18 @@ impl tui::Host for ChatHost<'_> {
         // would show a model answering from tools the user never saw run.
         self.chat.poll_tools()
     }
+
+    fn command(&mut self, invocation: tui::Invocation) {
+        // A command is queued like a message: the worker owns the agent, so the
+        // answer arrives as a report rather than as a return value.
+        self.chat.host().command(invocation);
+    }
+
+    fn world(&mut self) -> tui::World {
+        // Read from the shared runtime, so the first frame already knows the
+        // model and the tool list; the workspace base arrives from the worker.
+        self.chat.world()
+    }
 }
 
 fn run_agent(

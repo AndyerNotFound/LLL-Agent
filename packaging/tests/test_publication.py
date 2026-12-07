@@ -12,14 +12,14 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'verify_published.py'
 SPEC = importlib.util.spec_from_file_location('verify_published', SCRIPT)
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
-TAG = 'cli-v0.1.0-preview.2'
+TAG = 'cli-v0.1.0-preview.4'
 
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)
-        self.name = 'lll-agent_0.1.0-preview.2_aarch64.deb'
+        self.name = 'lll-agent_0.1.0-preview.4_aarch64.deb'
         data = b'unit fixture, not a real package'
         (self.directory / self.name).write_bytes(data)
         (self.directory / 'SHA256SUMS').write_text(f'{hashlib.sha256(data).hexdigest()}  {self.name}\n')
@@ -49,13 +49,13 @@ class PublicationTests(unittest.TestCase):
 
     def test_github_renaming_is_a_hard_failure(self):
         altered = copy.deepcopy(self.metadata)
-        altered['assets'][0]['name'] = 'lll-agent_0.1.0.preview.2_aarch64.deb'
+        altered['assets'][0]['name'] = 'lll-agent_0.1.0.preview.4_aarch64.deb'
         with self.assertRaises(ValueError):
             VERIFY.verify(self.directory, altered, TAG)
 
     def test_tilde_is_forbidden_in_attachment_checksum_names(self):
         sums = self.directory / 'SHA256SUMS'
-        sums.write_text(sums.read_text().replace('0.1.0-preview.2', '0.1.0~preview.2'))
+        sums.write_text(sums.read_text().replace('0.1.0-preview.4', '0.1.0~preview.4'))
         with self.assertRaises(ValueError):
             VERIFY.expected_assets(self.directory)
 

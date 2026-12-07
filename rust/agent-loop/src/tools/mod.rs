@@ -1,32 +1,32 @@
 //! Model-facing tools.
 //!
-//! Two protocols live here and they are deliberately not aliased to each other:
+//! Two identities travel through the surface and are never aliased to each other:
 //!
-//! * the sub-agent protocol — `dispatch_sub_agent`, `query_sub_agent`,
-//!   `control_sub_agent`, `wait_task` — addresses **stable agent uids**, survives
-//!   cancellation and follow-up messages, and keeps the per-round execution handle
-//!   (`task_uid`) internal;
-//! * the generic task protocol — `run_in_background`, `query_task` — addresses **task
-//!   uids** and knows nothing about agent identity.
+//! * a **stable agent uid** — a sub-agent conversation that survives cancellation,
+//!   follow-up messages and reroll lineage (`dispatch_sub_agent`,
+//!   `control_sub_agent`);
+//! * a **task uid** — one execution record: a background task, or a single round of a
+//!   sub-agent. `demo_background` is the only demo producer and MCP is the only product
+//!   one.
+//!
+//! `inspect` is the single read side for both: `uid` returns the conversation snapshot,
+//! `task_uid` returns the execution record, and an omitted selector lists the caller's
+//! direct children plus its background tasks.
 
 mod background;
 mod basic;
 mod control_subagent;
-mod query_subagent;
-mod query_task;
+mod inspect;
 mod subagent;
 mod task_list;
-mod wait_task;
 mod workspace;
 
 pub use background::BackgroundTaskTool;
-pub use basic::{CalculatorTool, EchoTool, SleepTool};
+pub use basic::{CalculatorTool, EchoTool};
 pub use control_subagent::ControlSubAgentTool;
-pub use query_subagent::QuerySubAgentTool;
-pub use query_task::QueryTaskTool;
+pub use inspect::InspectTool;
 pub use subagent::DispatchSubAgentTool;
 pub use task_list::UpdateTaskListTool;
-pub use wait_task::WaitTaskTool;
 pub use workspace::{
     ApplyPatchTool, ReadFileTool, RunCommandTool, WorkspaceMapTool, WriteFileTool,
 };

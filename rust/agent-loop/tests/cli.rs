@@ -234,7 +234,7 @@ fn mcp_config_adds_the_background_query_tool_to_the_endpoint_tools() {
         .filter_map(|tool| tool.pointer("/function/name"))
         .filter_map(Value::as_str)
         .collect();
-    assert!(names.contains(&"query_task"));
+    assert!(names.contains(&"inspect"));
     assert!(names.contains(&"calc"));
     assert!(names.contains(&"control_sub_agent"));
 }

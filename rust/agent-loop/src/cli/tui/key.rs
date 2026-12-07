@@ -22,7 +22,10 @@ pub enum Key {
     Newline,
     Backspace,
     Delete,
+    /// Tab, which completes and cycles forward.
     Tab,
+    /// Shift-Tab, which cycles backwards.
+    Backtab,
     Escape,
     Up,
     Down,
@@ -148,6 +151,8 @@ fn parse_csi(input: &[u8]) -> Parse {
         (b'F', _) => Key::End,
         (b'~', b"1") | (b'~', b"7") => Key::Home,
         (b'~', b"4") | (b'~', b"8") => Key::End,
+        // Shift-Tab is `ESC [ Z` everywhere it is supported at all.
+        (b'Z', _) => Key::Backtab,
         (b'~', b"3") => Key::Delete,
         (b'~', b"5") => Key::PageUp,
         (b'~', b"6") => Key::PageDown,
@@ -248,6 +253,11 @@ mod tests {
         assert_eq!(keys(b"\x1b[1~"), vec![Key::Home]);
         assert_eq!(keys(b"\x1b[F"), vec![Key::End]);
         assert_eq!(keys(b"\x1b[4~"), vec![Key::End]);
+    }
+
+    #[test]
+    fn shift_tab_is_decoded() {
+        assert_eq!(keys(b"\x1b[Z"), vec![Key::Backtab]);
     }
 
     #[test]

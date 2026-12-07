@@ -9,14 +9,25 @@
 //!
 //! ```text
 //! ┌───────────────────────────────────────────┐
+//! │ model · workspace root         conversation│
+//! ├───────────────────────────────────────────┤
 //! │ conversation, scrolled to the newest line │
 //! │ …                                         │
+//! │ ┌───────────────────────────────────────┐ │
+//! │ │ completion popup, overlaid on the log  │ │
+//! │ └───────────────────────────────────────┘ │
 //! ├───────────────────────────────────────────┤
 //! │ the message being typed                   │
 //! ├───────────────────────────────────────────┤
 //! │ status / approval prompt / scroll hint     │
 //! └───────────────────────────────────────────┘
 //! ```
+//!
+//! # Completion and commands
+//!
+//! [`completion`] holds the candidate list and the popup; [`commands`] is the one
+//! table of `/` commands; [`files`] indexes the workspace for `@` references.
+//! [`world`] is the snapshot both of them read.
 //!
 //! # Why it is not a dashboard
 //!
@@ -31,19 +42,34 @@
 //! keys and updates and returns a [`Control`] value. [`run`] is a thin driver
 //! around it, so the loop's behaviour is covered by ordinary unit tests with a
 //! recording host and no pseudo-terminal.
+//!
+//! # Why dead code is allowed here
+//!
+//! This module is a binary crate's private library: `lll-agent` has no external
+//! consumer, so every accessor that only the tests drive — `Session::app`,
+//! `App::status`, `Editor::cursor_column`, `Terminal::move_to` — reads as dead
+//! code to rustc. They are the vocabulary the tests are written in, and the
+//! alternative is annotating twenty items with `cfg(test)` twins of themselves.
+//! The allow covers this module only; the rest of the crate keeps the lint.
+#![allow(dead_code)]
 
 pub mod app;
+pub mod commands;
+pub mod completion;
 pub mod editor;
+pub mod files;
 pub mod key;
+pub mod render;
 pub mod term;
 pub mod transcript;
+pub mod world;
 pub mod wrap;
 
 pub use app::{draw, Action, App, Decision, Frame, Update};
-pub use editor::Editor;
-pub use key::{decode, Decoded, Key};
+pub use commands::Invocation;
+pub use key::{decode, Key};
 pub use term::{Size, Terminal};
-pub use transcript::{Entry, Line, Style, ToolEntry, ToolState, Transcript};
+pub use world::{Report, World};
 
 use std::io::BufRead;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -78,6 +104,23 @@ pub trait Host {
     fn poll(&mut self) -> Vec<Update> {
         Vec::new()
     }
+
+    /// Run a `/` command the session has to answer.
+    ///
+    /// The interface decides nothing about the session: it forwards the
+    /// invocation and the answer arrives as [`Update::Report`], which keeps one
+    /// path for both a command and a turn.
+    fn command(&mut self, invocation: Invocation) {
+        let _ = invocation;
+    }
+
+    /// What the session is, for completion and the header.
+    ///
+    /// A default empty world is correct for a test double: completion finds
+    /// nothing, and the header says so instead of inventing a model name.
+    fn world(&mut self) -> World {
+        World::default()
+    }
 }
 
 /// What the driver should do after handling input.
@@ -97,13 +140,19 @@ pub struct Session<H: Host> {
 }
 
 impl<H: Host> Session<H> {
-    pub fn new(host: H, size: Size) -> Self {
-        let app = App::new(size.columns, size.transcript_rows());
+    pub fn new(mut host: H, size: Size) -> Self {
+        let mut app = App::new(size.columns, size.transcript_rows());
+        app.set_world(host.world());
         Self { app, host, size }
     }
 
     pub fn app(&self) -> &App {
         &self.app
+    }
+
+    /// Turn rich rendering on or off for the whole session.
+    pub fn set_rich(&mut self, rich: bool) {
+        self.app.set_rich(rich);
     }
 
     /// Apply one update directly, bypassing the channel.
@@ -139,6 +188,10 @@ impl<H: Host> Session<H> {
             }
             Action::Decide(decision) => {
                 self.host.decide(decision);
+                Control::Continue
+            }
+            Action::Command(invocation) => {
+                self.host.command(invocation);
                 Control::Continue
             }
             Action::Abort => {
@@ -191,8 +244,12 @@ pub fn run(
     updates: Receiver<Update>,
     input: impl BufRead + Send + 'static,
 ) -> std::io::Result<()> {
-    let mut terminal = Terminal::enter()?;
+    let terminal = Terminal::enter()?;
     let mut session = Session::new(host, terminal.size());
+    // `LLL_AGENT_RENDER=plain` is the way out for a terminal that cannot do
+    // italics or whose palette fights the syntax colours. `/render` says the
+    // same thing from inside the interface.
+    session.set_rich(render::rich_from_env());
 
     let (key_tx, key_rx) = mpsc::channel::<Key>();
     let mut reader = input;
@@ -263,6 +320,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    use super::transcript::Entry;
     use super::*;
     use std::sync::mpsc;
 
@@ -272,6 +330,8 @@ mod tests {
         submitted: Vec<String>,
         aborts: usize,
         decisions: Vec<Decision>,
+        commands: Vec<Invocation>,
+        world: World,
     }
 
     impl Host for Recorder {
@@ -285,6 +345,14 @@ mod tests {
 
         fn decide(&mut self, decision: Decision) {
             self.decisions.push(decision);
+        }
+
+        fn command(&mut self, invocation: Invocation) {
+            self.commands.push(invocation);
+        }
+
+        fn world(&mut self) -> World {
+            self.world.clone()
         }
     }
 
@@ -387,6 +455,40 @@ mod tests {
         });
         assert_eq!(session.size().transcript_rows(), 1);
         assert_eq!(session.app().frame().lines.len(), 0);
+    }
+
+    #[test]
+    fn a_command_reaches_the_host_without_starting_a_turn() {
+        let mut session = session();
+        type_text(&mut session, "/tools");
+        assert_eq!(session.key(Key::Enter), Control::Continue);
+        assert_eq!(
+            session.host().commands,
+            vec![Invocation {
+                name: "tools".into(),
+                argument: String::new(),
+            }]
+        );
+        assert!(session.host().submitted.is_empty());
+    }
+
+    #[test]
+    fn a_session_starts_from_the_world_the_host_reports() {
+        let host = Recorder {
+            world: World {
+                model: "fast".into(),
+                ..World::default()
+            },
+            ..Recorder::default()
+        };
+        let session = Session::new(
+            host,
+            Size {
+                columns: 40,
+                rows: 20,
+            },
+        );
+        assert_eq!(session.app().world().model, "fast");
     }
 
     #[test]

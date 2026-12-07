@@ -1,9 +1,9 @@
 # Stateful sub-agent runtime
 
-The public tools are `dispatch_sub_agent`, `query_sub_agent`, `control_sub_agent`, and
-`wait_task`. The old dispatch arguments `prompt` and `foreground` are rejected.
-`query_task` remains a separate library tool for generic task UIDs; the CLI does not
-register it as a sub-agent alias.
+The public tools are `dispatch_sub_agent`, `inspect`, and `control_sub_agent`.
+`inspect` reads a stable `uid` and a generic `task_uid` through one shape, so the old
+`query_sub_agent` / `wait_task` / `query_task` split is gone. The old dispatch
+arguments `prompt` and `foreground` are rejected.
 
 ## Identity and results
 
@@ -33,8 +33,8 @@ is not merged into it. A message the parent already drained is never rewritten, 
 delivery stays exactly once per collected result.
 
 Every round keeps its own immutable `TaskRecord`, and `SubAgentSnapshot.task_uids`
-lists them in order. `query_sub_agent` with `task_uid` reads one round even after a
-newer round replaced its inbox message, and `wait_task` blocks on either a stable
+lists them in order. `inspect` with `task_uid` reads one round even after a
+newer round replaced its inbox message, and with `wait_ms` it blocks on either a stable
 `uid` (current round) or a single `task_uid` (background task or one round). Neither
 read consumes the inbox message. A round that is still `In pending` has no
 returnable output: resuming a conversation clears the snapshot output until that
@@ -152,8 +152,8 @@ outbox lane, so raising `max_subagent_parallelism` does not multiply tool
 concurrency. `max_subagent_parallelism` is a separate lane held for the whole
 round, so a dispatch beyond it waits instead of failing.
 
-`dispatch_sub_agent`, `control_sub_agent`, and `wait_task` bypass the lane through
-`Tool::outbox_policy`, because a parent that holds a permit while waiting for a
+`dispatch_sub_agent`, `control_sub_agent`, and a waiting `inspect` bypass the lane through
+`Tool::outbox_policy_for`, because a parent that holds a permit while waiting for a
 child would deadlock that child at `max_tool_parallelism = 1`. A tool body enters
 the outbox after approval and after the foreground/background decision, so an
 approval wait never parks capacity; a queued wait honours the call's deadline and

@@ -6,8 +6,7 @@ use lll_agent_loop::mcp::McpConfig;
 use lll_agent_loop::openai::OpenAiCompatibleClient;
 use lll_agent_loop::providers::store;
 use lll_agent_loop::tools::{
-    CalculatorTool, ControlSubAgentTool, EchoTool, QuerySubAgentTool, QueryTaskTool, SubAgentTool,
-    UpdateTaskListTool, WaitTaskTool,
+    CalculatorTool, ControlSubAgentTool, InspectTool, SubAgentTool, UpdateTaskListTool,
 };
 use lll_agent_loop::workspace::{CommandRule, Workspace, WorkspaceConfig};
 use lll_agent_loop::{task_list, AgentConfig, ToolRegistry};
@@ -23,25 +22,29 @@ pub(super) struct ReadyAgent {
     pub(super) agent: GenericAgent,
     pub(super) max_prompt_bytes: usize,
     pub(super) conversation: String,
+    /// The workspace this run registered tools for.
+    ///
+    /// Kept so an interactive session can report its base, index it for `@`
+    /// references, and swap it for another one without asking the registry what
+    /// it holds.
+    pub(super) workspace: Option<Arc<Workspace>>,
+    /// Base URL of the single-endpoint mode, for `/settings`.
+    pub(super) endpoint: Option<String>,
+    /// Streaming flags of the single-endpoint mode, for `/settings`.
+    pub(super) streaming: Option<(bool, bool)>,
 }
 
 /// Endpoint tools for both endpoint modes.
 ///
-/// `query_task` is the read side of background work, so it is registered only when MCP
-/// can dispatch background calls. Without `--mcp-config` the CLI keeps the tool list it
-/// has always had.
-fn cli_tools(mcp: bool) -> ToolRegistry {
+/// `inspect` is the read side of sub-agents and background work, so it is always
+/// registered; an MCP document only adds the tools the servers name.
+fn cli_tools() -> ToolRegistry {
     let tools = ToolRegistry::new();
     tools.register(CalculatorTool);
-    tools.register(EchoTool);
     tools.register(SubAgentTool);
-    tools.register(QuerySubAgentTool);
+    tools.register(InspectTool);
     tools.register(ControlSubAgentTool);
-    tools.register(WaitTaskTool);
     tools.register(UpdateTaskListTool);
-    if mcp {
-        tools.register(QueryTaskTool);
-    }
     tools
 }
 
@@ -69,7 +72,7 @@ fn load_mcp(source: &AgentSource) -> Result<Option<McpConfig>, String> {
 ///
 /// `--deny-command` and `--allow-network` are appended to the document's rules, so
 /// a flag can only tighten or extend what the file already declared.
-fn open_workspace(
+pub(super) fn open_workspace(
     source: &AgentSource,
     strict: bool,
     base: WorkspaceConfig,
@@ -127,7 +130,7 @@ pub(super) fn build_with(
     approval: Option<Arc<dyn lll_agent_loop::tool::ApprovalHandler>>,
 ) -> Result<ReadyAgent, String> {
     let mcp_config = load_mcp(source)?;
-    let tools = cli_tools(mcp_config.is_some());
+    let tools = cli_tools();
     let mcp = mcp_config.unwrap_or_default();
     let state_dir = match source.state_dir.clone() {
         Some(path) => path,
@@ -163,6 +166,9 @@ pub(super) fn build_with(
             .mcp(mcp)
             .task_list_state_dir(state_dir)
             .conversation(conversation.clone());
+        // Cloned before the move so the caller keeps a handle to the same
+        // workspace the tools were registered against.
+        let workspace_handle = workspace.clone();
         if let Some(workspace) = workspace {
             builder = builder.workspace(workspace);
         }
@@ -176,6 +182,9 @@ pub(super) fn build_with(
             agent,
             max_prompt_bytes,
             conversation,
+            workspace: workspace_handle,
+            endpoint: None,
+            streaming: None,
         });
     }
     let path = source
@@ -217,9 +226,15 @@ pub(super) fn build_with(
         .mcp(mcp)
         .task_list_state_dir(state_dir)
         .conversation(conversation.clone());
+    let workspace_handle = workspace.clone();
     if let Some(workspace) = workspace {
         builder = builder.workspace(workspace);
     }
+    let endpoint = Some(settings.base_url.clone());
+    let streaming = Some((
+        settings.stream_request && !source.buffered_request,
+        settings.stream_response,
+    ));
     if let Some(approval) = approval {
         builder = builder.approval_handler(approval);
     }
@@ -230,6 +245,9 @@ pub(super) fn build_with(
         agent,
         max_prompt_bytes,
         conversation,
+        workspace: workspace_handle,
+        endpoint,
+        streaming,
     })
 }
 
@@ -266,7 +284,7 @@ mod tests {
         let workspace = open_workspace(&source, true, WorkspaceConfig::default())
             .expect("open")
             .expect("a root opens a workspace");
-        let tools = cli_tools(false);
+        let tools = cli_tools();
         lll_agent_loop::tools::register_workspace(workspace, &tools);
         let names = tools.names();
         for name in [
@@ -316,26 +334,20 @@ mod tests {
     }
 
     #[test]
-    fn mcp_adds_the_background_query_tool_without_dropping_any_other() {
-        let plain = cli_tools(false).names();
-        let has = |name: &str| plain.iter().any(|tool| tool.as_str() == name);
-        // The MCP-free CLI has never exposed query_task; keep that contract.
-        assert!(!has("query_task"));
+    fn the_cli_surface_reads_all_background_work_with_one_tool() {
+        let names = cli_tools().names();
+        let has = |name: &str| names.iter().any(|tool| tool.as_str() == name);
         for name in [
             "calc",
-            "echo",
             "dispatch_sub_agent",
-            "query_sub_agent",
+            "inspect",
             "control_sub_agent",
             "update_task_list",
         ] {
             assert!(has(name), "missing {name}");
         }
-
-        let enabled = cli_tools(true).names();
-        assert!(enabled.iter().any(|tool| tool.as_str() == "query_task"));
-        for name in plain {
-            assert!(enabled.contains(&name), "mcp dropped {name}");
+        for retired in ["query_task", "query_sub_agent", "wait_task", "echo"] {
+            assert!(!has(retired), "{retired} must not be on the surface");
         }
     }
 

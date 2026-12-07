@@ -14,7 +14,7 @@ use lll_agent_loop::model::{
 };
 use lll_agent_loop::task::{TaskKind, TaskMode};
 use lll_agent_loop::tool_loop::ToolLoop;
-use lll_agent_loop::tools::{ControlSubAgentTool, DispatchSubAgentTool, QuerySubAgentTool};
+use lll_agent_loop::tools::{ControlSubAgentTool, DispatchSubAgentTool, InspectTool};
 use lll_agent_loop::{
     AgentConfig, AgentLoop, AgentRuntime, Tool, ToolContext, ToolExecutionMode, ToolRegistry,
     ToolResult,
@@ -135,7 +135,7 @@ impl Gate {
 fn runtime(model: TestModel) -> AgentRuntime {
     let tools = ToolRegistry::new();
     tools.register(DispatchSubAgentTool);
-    tools.register(QuerySubAgentTool);
+    tools.register(InspectTool);
     tools.register(ControlSubAgentTool);
     AgentRuntime::new(AgentConfig::default(), Arc::new(model), tools)
 }
@@ -172,7 +172,7 @@ fn dispatch(context: &ToolContext, args: Value) -> ToolResult {
 }
 
 fn query(context: &ToolContext, args: Value) -> ToolResult {
-    invoke(context, "query_sub_agent", args)
+    invoke(context, "inspect", args)
 }
 
 fn control(context: &ToolContext, args: Value) -> ToolResult {
@@ -184,6 +184,19 @@ fn payload(result: &ToolResult) -> Value {
     assert!(!result.error, "tool call failed: {}", result.content);
     serde_json::from_str(&result.content)
         .unwrap_or_else(|error| panic!("tool content is not JSON ({error}): {}", result.content))
+}
+
+/// The agent snapshot inside an `inspect` answer.
+fn inspected(result: &ToolResult) -> Value {
+    payload(result)["agent"].clone()
+}
+
+/// The direct children inside an `inspect` answer; absent means none.
+fn listed(result: &ToolResult) -> Vec<Value> {
+    payload(result)["sub_agents"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Non-panicking variant for use inside `wait_until` predicates.
@@ -255,8 +268,8 @@ fn dispatch_schema_pins_task_and_optional_controls() {
 
 #[test]
 fn query_and_control_schemas_pin_their_request_shapes() {
-    let query_schema = QuerySubAgentTool.schema();
-    assert_eq!(query_schema.name, "query_sub_agent");
+    let query_schema = InspectTool.schema();
+    assert_eq!(query_schema.name, "inspect");
     assert_eq!(query_schema.parameters["required"], json!([]));
     assert_eq!(
         query_schema.parameters["additionalProperties"],
@@ -341,7 +354,7 @@ fn old_prompt_and_foreground_arguments_are_rejected() {
         runtime.tasks().is_empty(),
         "a rejected call must never reach the supervisor"
     );
-    assert_eq!(payload(&query(&context, json!({}))), json!([]));
+    assert!(listed(&query(&context, json!({}))).is_empty());
 }
 
 #[test]
@@ -414,13 +427,13 @@ fn background_dispatch_answers_with_the_stable_uid_and_one_queryable_agent() {
     assert!(
         wait_until(|| {
             let result = query(&context, json!({"uid": uid}));
-            payload_ok(&result).is_some_and(|snapshot| snapshot["status"] == json!("Completed"))
+            payload_ok(&result).is_some_and(|value| value["agent"]["status"] == json!("Completed"))
         }),
         "the sub-agent must reach Completed without the model polling it"
     );
 
     let single = query(&context, json!({"uid": uid}));
-    let snapshot = payload(&single);
+    let snapshot = inspected(&single);
     assert!(
         snapshot.is_object(),
         "a uid answers with exactly one object: {}",
@@ -433,10 +446,7 @@ fn background_dispatch_answers_with_the_stable_uid_and_one_queryable_agent() {
         .unwrap_or_default()
         .contains("child answer"));
 
-    let listing = payload(&query(&context, json!({})));
-    let items = listing
-        .as_array()
-        .expect("an omitted uid answers with an array of snapshots");
+    let items = listed(&query(&context, json!({})));
     assert_eq!(items.len(), 1, "one dispatch, one direct child");
     assert_eq!(items[0]["uid"], json!(uid));
 }
@@ -519,7 +529,7 @@ fn a_completed_agent_resumes_under_the_same_uid_after_a_follow_up() {
             let listing = payload_ok(&query(&context, json!({})));
             listing
                 .as_ref()
-                .and_then(Value::as_array)
+                .and_then(|value| value["sub_agents"].as_array())
                 .is_some_and(|items| {
                     items.len() == 1
                         && items[0]["uid"] == json!(uid)
@@ -529,7 +539,7 @@ fn a_completed_agent_resumes_under_the_same_uid_after_a_follow_up() {
         "the resumed agent must settle back to Completed"
     );
 
-    let resumed = payload(&query(&context, json!({"uid": uid})));
+    let resumed = inspected(&query(&context, json!({"uid": uid})));
     assert_eq!(resumed["uid"], json!(uid));
     assert!(
         resumed["output"]
@@ -564,10 +574,8 @@ fn a_completed_agent_resumes_under_the_same_uid_after_a_follow_up() {
         rejected.content
     );
     assert_eq!(
-        payload(&query(&context, json!({})))
-            .as_array()
-            .map(|items| items.len()),
-        Some(1),
+        listed(&query(&context, json!({}))).len(),
+        1,
         "a refused reroll must not create a record"
     );
 }
@@ -587,9 +595,8 @@ fn query_and_control_are_scoped_to_direct_children() {
         "a different agent must not read this child: {}",
         peek.content
     );
-    assert_eq!(
-        payload(&query(&sibling_context, json!({}))),
-        json!([]),
+    assert!(
+        listed(&query(&sibling_context, json!({}))).is_empty(),
         "scope is direct children only, so a sibling session member sees none"
     );
     assert!(
@@ -689,7 +696,7 @@ fn control_reports_an_unknown_target() {
     );
     assert!(result.error, "an unknown uid cannot be controlled");
     assert!(!result.content.is_empty());
-    assert_eq!(payload(&query(&context, json!({}))), json!([]));
+    assert!(listed(&query(&context, json!({}))).is_empty());
 }
 
 #[test]
@@ -706,7 +713,7 @@ fn a_running_child_reports_the_exact_pending_status_word() {
         "the status word is part of the wire protocol"
     );
     assert_eq!(
-        payload(&query(&context, json!({"uid": uid})))["status"],
+        inspected(&query(&context, json!({"uid": uid})))["status"],
         json!("In pending"),
         "query reads the same word while the attempt is uncommitted"
     );
@@ -724,11 +731,11 @@ fn reroll_allocates_a_new_uid_and_keeps_the_source_record() {
     assert!(
         wait_until(|| {
             payload_ok(&query(&context, json!({"uid": uid})))
-                .is_some_and(|snapshot| snapshot["status"] == json!("Failure"))
+                .is_some_and(|value| value["agent"]["status"] == json!("Failure"))
         }),
         "the scripted child must fail"
     );
-    let failed = payload(&query(&context, json!({"uid": uid})));
+    let failed = inspected(&query(&context, json!({"uid": uid})));
     assert!(failed["error"].is_string(), "a failure carries its reason");
 
     let outcome = control(
@@ -752,7 +759,9 @@ fn reroll_allocates_a_new_uid_and_keeps_the_source_record() {
     assert!(results[0]["error"].is_null(), "{}", outcome.content);
 
     let listing = payload(&query(&context, json!({})));
-    let items = listing.as_array().expect("listing is an array");
+    let items = listing["sub_agents"]
+        .as_array()
+        .expect("listing is an array");
     assert_eq!(items.len(), 2, "source and reroll stay visible: {listing}");
     let find = |wanted: &str| {
         items
@@ -775,7 +784,7 @@ fn reroll_allocates_a_new_uid_and_keeps_the_source_record() {
     assert!(
         wait_until(|| {
             payload_ok(&query(&context, json!({"uid": new_uid})))
-                .is_some_and(|snapshot| snapshot["status"] == json!("Completed"))
+                .is_some_and(|value| value["agent"]["status"] == json!("Completed"))
         }),
         "the rerolled agent runs to completion"
     );
@@ -790,10 +799,7 @@ fn duplicate_request_fields_are_rejected_before_any_work_is_admitted() {
             "dispatch_sub_agent",
             r#"{"task":"first-value","task":"second-value"}"#,
         ),
-        (
-            "query_sub_agent",
-            r#"{"uid":"first-value","uid":"second-value"}"#,
-        ),
+        ("inspect", r#"{"uid":"first-value","uid":"second-value"}"#),
         (
             "control_sub_agent",
             r#"{"action":"cancel","action":"cancel"}"#,
@@ -810,10 +816,10 @@ fn duplicate_request_fields_are_rejected_before_any_work_is_admitted() {
         assert!(!result.content.contains("second-value"));
     }
     assert!(runtime.tasks().is_empty());
-    let mut request = call("empty", "query_sub_agent", json!({}));
+    let mut request = call("empty", "inspect", json!({}));
     request.function.arguments = "   ".into();
     assert_eq!(
-        payload(&ToolLoop::execute_one(&context, &request)),
-        json!([])
+        payload(&ToolLoop::execute_one(&context, &request))["kind"],
+        json!("list")
     );
 }

@@ -79,17 +79,14 @@ impl Tool for UpdateTaskListTool {
         ToolSchema {
             name: TASK_LIST_TOOL.into(),
             description: concat!(
-                "Replace this conversation's task list. Pass the complete list and the ",
-                "revision from the latest tool result or reminder; use revision 0 for a new ",
-                "list. A revision conflict returns the current list instead of overwriting ",
-                "a user's change. Statuses are waiting, in_progress, completed and cancelled. ",
-                "Manual completion is a status change. Automatic completion uses a ",
-                "deterministic criterion over tool results: for each in_progress auto task, ",
-                "the module counts matching results after the task entered in_progress (tool ",
-                "name or *, ok/error/any, optional output substring, min_count) and applies ",
-                "exactly one all/any group. The task-list tool's own result never matches. ",
-                "A reminder repeats only in_progress tasks every remind_every model steps ",
-                "(default 3, 0 disables); updating the list does not itself trigger a reminder."
+                "Replace this conversation's task list and return the current one. Send ",
+                "the complete list plus the `revision` you last observed; use 0 for a new ",
+                "list. A stale revision returns the current list instead of overwriting a ",
+                "user's edit. Statuses: waiting, in_progress, completed, cancelled. ",
+                "`completion.mode=auto` derives completion from tool results observed ",
+                "after the task started (one all/any group of conditions; this tool's own ",
+                "result never matches). `remind_every` repeats in_progress tasks every N ",
+                "model steps (default 3, 0 disables); omit it to keep the current value."
             )
             .into(),
             parameters: json!({
@@ -118,14 +115,17 @@ impl Tool for UpdateTaskListTool {
                                 },
                                 "status": {
                                     "type": "string",
-                                    "enum": ["waiting", "in_progress", "completed", "cancelled"]
+                                    "enum": ["waiting", "in_progress", "completed", "cancelled"],
+                                    "description": "Changing this to completed is the manual way to finish a task."
                                 },
                                 "completion": {
                                     "type": "object",
+                                    "description": "Omit for manual completion. mode=auto derives the status from tool results.",
                                     "properties": {
                                         "mode": {
                                             "type": "string",
-                                            "enum": ["manual", "auto"]
+                                            "enum": ["manual", "auto"],
+                                            "description": "manual: only a status change completes it. auto: the criterion decides."
                                         },
                                         "criterion": Self::criterion_schema()
                                     },

@@ -64,7 +64,8 @@ call without a permit and without waiting:
 - privileged commands (`kill`, `exit`, `clear`) and any host tool registered with the
   same policy;
 - coordination tools that wait on another agent: `dispatch_sub_agent`,
-  `control_sub_agent`, `wait_task`.
+  `control_sub_agent`, and a waiting `inspect` (it bypasses through
+  `Tool::outbox_policy_for` only when the call sets `wait_ms`).
 
 The second group matters for correctness, not just latency: a parent that holds the only
 permit while waiting for a child can deadlock the child that needs that permit. Bypassed

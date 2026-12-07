@@ -11,7 +11,7 @@
 //! * `Foreground` tools run inside the current step and their output is returned directly
 //!   as that step's tool result. Nothing is queued in the inbox.
 //! * `BackgroundPoll` tools return a task UID immediately and keep one replaceable
-//!   snapshot that the parent pulls with `query_task`.
+//!   snapshot that the parent pulls with `inspect`.
 //! * `BackgroundLinear` tools return a task UID immediately and push every in-flight
 //!   state change to the parent's status feed.
 //!

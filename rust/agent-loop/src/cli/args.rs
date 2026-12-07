@@ -25,9 +25,8 @@ Usage: lll-agent --config PATH [--buffered-request] [--state-dir PATH] [--conver
        lll-agent --help
 
 The daemon stays in the foreground. Clients never start a daemon automatically.
-Both endpoint modes register calc, echo, dispatch_sub_agent, query_sub_agent,
-control_sub_agent, and update_task_list. --mcp-config additionally registers
-query_task and the configured MCP tools; without it query_task stays unregistered.
+Both endpoint modes register calc, dispatch_sub_agent, inspect, control_sub_agent,
+and update_task_list. --mcp-config additionally registers the configured MCP tools.
 Every run also opens a workspace and registers read_file, write_file,
 apply_patch, run_command and workspace_map. --workspace sets the root (default:
 the working directory) and --no-workspace leaves those five tools out.
@@ -115,6 +114,11 @@ pub(super) enum Command {
     Conversation(ConversationArgs),
 }
 
+/// Where a run gets its endpoint and its limits.
+///
+/// Cloned into the interactive worker so `/new` and `/workspace` can rebuild
+/// through the same assembly path that started the session.
+#[derive(Clone)]
 pub(super) struct AgentSource {
     pub(super) config: Option<PathBuf>,
     pub(super) providers: Option<PathBuf>,
