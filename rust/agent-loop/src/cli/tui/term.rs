@@ -291,10 +291,15 @@ mod tests {
     }
 
     #[test]
-    fn cursor_movement_is_one_based() {
-        // Verified through the format rather than a real terminal: the escape
-        // sequence is the contract.
-        let rendered = format!("\x1b[{};{}H", 0 + 1, 0 + 1);
-        assert_eq!(rendered, "\x1b[1;1H");
+    fn a_style_prefix_is_always_closed_by_its_reset() {
+        use super::super::transcript::Style;
+        for style in [Style::User, Style::Tool, Style::Error] {
+            let (prefix, suffix) = style_codes(style);
+            assert!(!prefix.is_empty(), "{style:?} must be visible");
+            assert_eq!(suffix, RESET, "{style:?} must restore the default");
+        }
+        // The assistant body is unstyled on purpose: colouring every line would
+        // make the user's own messages compete with the answer.
+        assert_eq!(style_codes(Style::Assistant), ("", ""));
     }
 }

@@ -27,7 +27,9 @@
 //! fails immediately, so the loop unwinds instead of hanging on a dead peer.
 
 use super::frame::{read_frame, write_frame, MAX_FRAME_BYTES};
-use super::protocol::{parse_answer, parse_host_frame, BridgeFrame, ErrorNotice, HostAnswer, HostFrame};
+use super::protocol::{
+    parse_answer, parse_host_frame, BridgeFrame, ErrorNotice, HostAnswer, HostFrame,
+};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
@@ -227,10 +229,7 @@ impl Channel {
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
         // Dropping every sender releases each waiter with a receive error.
-        self.pending
-            .lock()
-            .expect("pending table poisoned")
-            .clear();
+        self.pending.lock().expect("pending table poisoned").clear();
         self.control.close();
     }
 
@@ -243,8 +242,8 @@ impl Channel {
         if self.is_closed() {
             return Err(ChannelError::Closed);
         }
-        let value =
-            serde_json::to_value(frame).map_err(|error| ChannelError::Protocol(error.to_string()))?;
+        let value = serde_json::to_value(frame)
+            .map_err(|error| ChannelError::Protocol(error.to_string()))?;
         self.write(&value)
     }
 
@@ -276,8 +275,8 @@ impl Channel {
             .lock()
             .expect("pending table poisoned")
             .insert(id.to_owned(), sender);
-        let value =
-            serde_json::to_value(frame).map_err(|error| ChannelError::Protocol(error.to_string()))?;
+        let value = serde_json::to_value(frame)
+            .map_err(|error| ChannelError::Protocol(error.to_string()))?;
         if let Err(error) = self.write(&value) {
             self.pending
                 .lock()
@@ -351,7 +350,9 @@ mod tests {
     /// processes without spawning one. The writer is the host's pen; the reader
     /// is what the bridge sees.
     fn pipe_pair() -> (PipeRead, PipeWrite) {
-        let (read, write) = mpsc::channel::<Vec<u8>>();
+        // `mpsc::channel` yields (sender, receiver): the host writes, the bridge
+        // reads, so the sender feeds the writer and the receiver the reader.
+        let (write, read) = mpsc::channel::<Vec<u8>>();
         (PipeRead::new(read), PipeWrite::new(write))
     }
 

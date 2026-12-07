@@ -69,7 +69,11 @@ impl Editor {
             .rposition(|character| *character == '\n')
             .map(|index| index + 1)
             .unwrap_or(0);
-        super::wrap::width(&self.chars[line_start..self.cursor].iter().collect::<String>())
+        super::wrap::width(
+            &self.chars[line_start..self.cursor]
+                .iter()
+                .collect::<String>(),
+        )
     }
 
     /// Which line the cursor is on, counting from zero.
@@ -88,16 +92,29 @@ impl Editor {
 
     /// Insert a whole string at the cursor, as a paste would.
     ///
-    /// Carriage returns are normalised to newlines so a paste from a system that
-    /// sends CRLF does not leave stray control characters in the message.
+    /// Normalisation is deliberate:
+    ///
+    /// * a CRLF pair becomes one newline, because a paste from a system that
+    ///   sends both would otherwise produce a blank line between every line;
+    /// * a tab becomes one space, because a literal tab would break the column
+    ///   arithmetic the renderer relies on;
+    /// * any other control character is dropped, because it would corrupt the
+    ///   display and the model input alike.
     pub fn insert_str(&mut self, text: &str) {
-        for character in text.chars() {
-            let character = if character == '\r' { '\n' } else { character };
-            // Other control characters would corrupt the display and the model
-            // input alike; a paste is not a licence to insert them.
-            if character.is_control() && character != '\n' {
-                continue;
-            }
+        let mut characters = text.chars().peekable();
+        while let Some(character) = characters.next() {
+            let character = match character {
+                '\r' => {
+                    // Consume the LF of a CRLF pair so it does not double up.
+                    if characters.peek() == Some(&'\n') {
+                        characters.next();
+                    }
+                    '\n'
+                }
+                '\t' => ' ',
+                other if other.is_control() && other != '\n' => continue,
+                other => other,
+            };
             self.chars.insert(self.cursor, character);
             self.cursor += 1;
         }
@@ -376,7 +393,11 @@ mod tests {
     fn home_and_end_work_per_line() {
         let mut editor = typed("first\nsecond");
         editor.home();
-        assert_eq!(editor.cursor(), 6, "home goes to the start of the last line");
+        assert_eq!(
+            editor.cursor(),
+            6,
+            "home goes to the start of the last line"
+        );
         editor.end();
         assert_eq!(editor.cursor(), 12);
     }
@@ -401,9 +422,16 @@ mod tests {
 
     #[test]
     fn submit_refuses_whitespace_only_input() {
-        let mut editor = typed("   \n\t ");
+        let mut editor = typed("   \n  ");
         assert_eq!(editor.submit(), None);
-        assert_eq!(editor.text(), "   \n\t ", "the draft is kept");
+        assert_eq!(editor.text(), "   \n  ", "the draft is kept");
+    }
+
+    #[test]
+    fn a_paste_turns_a_tab_into_a_space() {
+        let mut editor = Editor::new();
+        editor.insert_str("a\tb");
+        assert_eq!(editor.text(), "a b");
     }
 
     #[test]

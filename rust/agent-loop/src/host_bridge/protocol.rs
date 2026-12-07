@@ -395,6 +395,19 @@ pub struct WorkspaceRequest {
     pub max_map_files: Option<usize>,
 }
 
+impl PartialEq for WorkspaceRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.mask_paths == other.mask_paths
+            && self.mask == other.mask
+            && self.strict == other.strict
+            && self.max_read_bytes == other.max_read_bytes
+            && self.max_output_bytes == other.max_output_bytes
+            && self.max_command_millis == other.max_command_millis
+            && self.max_map_files == other.max_map_files
+    }
+}
+
 /// Loop limits. Absent fields keep [`crate::config::AgentConfig`] defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -518,7 +531,12 @@ mod tests {
     #[test]
     fn a_run_frame_may_omit_the_input_to_resume() {
         let frame = parse_host_frame(json!({"type": "run"})).unwrap();
-        assert_eq!(frame, HostFrame::Run { input: String::new() });
+        assert_eq!(
+            frame,
+            HostFrame::Run {
+                input: String::new()
+            }
+        );
     }
 
     #[test]
@@ -535,7 +553,10 @@ mod tests {
 
     #[test]
     fn an_abort_carries_no_fields() {
-        assert_eq!(parse_host_frame(json!({"type": "abort"})).unwrap(), HostFrame::Abort);
+        assert_eq!(
+            parse_host_frame(json!({"type": "abort"})).unwrap(),
+            HostFrame::Abort
+        );
         let error = parse_host_frame(json!({"type": "abort", "extra": 1})).unwrap_err();
         assert!(error.contains("unknown field `extra`"), "{error}");
     }

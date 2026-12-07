@@ -172,14 +172,10 @@ impl Transcript {
     ///
     /// Returns whether an existing entry was updated.
     pub fn finish_tool(&mut self, name: &str, output: &str, is_error: bool) -> bool {
-        let found = self
-            .entries
-            .iter_mut()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::Tool(tool) if tool.name == name => Some(tool),
-                _ => None,
-            });
+        let found = self.entries.iter_mut().rev().find_map(|entry| match entry {
+            Entry::Tool(tool) if tool.name == name => Some(tool),
+            _ => None,
+        });
         match found {
             Some(tool) => {
                 tool.state = ToolState::Done;
@@ -205,14 +201,10 @@ impl Transcript {
     /// Creates the entry when the host has not reported a start, for the same
     /// reason as [`Transcript::finish_tool`].
     pub fn request_approval(&mut self, name: &str) -> bool {
-        let found = self
-            .entries
-            .iter_mut()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::Tool(tool) if tool.name == name => Some(tool),
-                _ => None,
-            });
+        let found = self.entries.iter_mut().rev().find_map(|entry| match entry {
+            Entry::Tool(tool) if tool.name == name => Some(tool),
+            _ => None,
+        });
         match found {
             Some(tool) => {
                 tool.state = ToolState::PendingApproval;
@@ -300,7 +292,10 @@ fn render_entry(entry: &Entry, width: usize, lines: &mut Vec<Line>) {
     match entry {
         Entry::User(text) => {
             let gutter = "› ";
-            for (index, line) in wrap::wrap(text, width.saturating_sub(2)).into_iter().enumerate() {
+            for (index, line) in wrap::wrap(text, width.saturating_sub(2))
+                .into_iter()
+                .enumerate()
+            {
                 lines.push(Line {
                     style: Style::User,
                     text: if index == 0 {
@@ -361,7 +356,10 @@ fn render_tool(tool: &ToolEntry, width: usize, lines: &mut Vec<Line>) {
             format!("({})", tool.arguments)
         }
     );
-    for (index, line) in wrap::wrap(&header, width.saturating_sub(2)).into_iter().enumerate() {
+    for (index, line) in wrap::wrap(&header, width.saturating_sub(2))
+        .into_iter()
+        .enumerate()
+    {
         lines.push(Line {
             style: Style::Tool,
             text: if index == 0 {
@@ -399,7 +397,11 @@ fn render_tool(tool: &ToolEntry, width: usize, lines: &mut Vec<Line>) {
             text: format!(
                 "    … {} more line{}",
                 output_lines.len() - shown,
-                if output_lines.len() - shown == 1 { "" } else { "s" }
+                if output_lines.len() - shown == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             ),
         });
     }
@@ -595,9 +597,7 @@ mod tests {
             .count();
         assert_eq!(body, MAX_TOOL_OUTPUT_LINES);
         assert!(
-            lines
-                .iter()
-                .any(|line| line.text.contains("8 more lines")),
+            lines.iter().any(|line| line.text.contains("8 more lines")),
             "{lines:?}"
         );
     }

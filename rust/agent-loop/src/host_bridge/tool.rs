@@ -20,7 +20,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Default deadline for one host tool call, when the session does not set one.
-const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+///
+/// Public because the session needs the same number when it builds the handler
+/// and the tests need a value that is not a magic constant.
+pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// One tool whose body runs in the host process.
 pub struct HostTool {
@@ -62,7 +65,10 @@ impl Tool for HostTool {
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
         let arguments = call.parsed_arguments()?;
         if context.cancellation.is_cancelled() {
-            return Ok(ToolResult::err(call, "tool call cancelled before it started"));
+            return Ok(ToolResult::err(
+                call,
+                "tool call cancelled before it started",
+            ));
         }
         let id = format!(
             "tool-{}-{}",
@@ -220,7 +226,7 @@ mod tests {
                 arguments: "{}".into(),
             },
         };
-        let mut context = test_context();
+        let context = test_context();
         context.cancellation.cancel();
         let result = tool.execute(&context, &call).unwrap();
         assert!(result.error);

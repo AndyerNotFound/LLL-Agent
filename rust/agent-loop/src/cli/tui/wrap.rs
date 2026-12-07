@@ -70,8 +70,6 @@ fn is_wide(code: u32) -> bool {
         | 0xfe30..=0xfe6f
         | 0xff00..=0xff60
         | 0xffe0..=0xffe6
-        // Full-width and wide punctuation that appears in mixed text.
-        | 0x3000..=0x3000
         // Emoji.
         | 0x1f300..=0x1f64f
         | 0x1f900..=0x1f9ff
@@ -140,35 +138,55 @@ fn wrap_one(paragraph: &str, max: usize, lines: &mut Vec<String>) {
     }
     let mut current = String::new();
     let mut current_width = 0;
-    // Whether the last thing appended was a space, so a break can drop it
-    // instead of leaving a trailing blank at the end of the line.
-    let mut pending_space = false;
+    // Whether a word has been placed on the current line, which decides whether
+    // a separating space is owed.
+    let mut has_word = false;
 
-    for character in paragraph.chars() {
-        if character == ' ' {
-            pending_space = true;
+    for word in paragraph.split(' ') {
+        // A run of spaces collapses to the single separator the layout uses.
+        if word.is_empty() {
             continue;
         }
-        let character_width = char_width(character);
-        if current_width + character_width > max && !current.is_empty() {
-            lines.push(current);
-            current = String::new();
+        let word_width = width(word);
+        let separator = usize::from(has_word);
+
+        // A word that does not fit after the separator starts a new line. This
+        // is the case that a character-by-character loop gets wrong: it drops
+        // the space and then glues the next word onto the previous one.
+        if has_word && current_width + separator + word_width > max {
+            lines.push(std::mem::take(&mut current));
             current_width = 0;
-            pending_space = false;
+            has_word = false;
         }
-        if pending_space && !current.is_empty() {
-            // Only keep the space if the next word still fits; otherwise the
-            // break already happened and a leading space would look wrong.
-            if current_width + 1 + character_width <= max {
-                current.push(' ');
-                current_width += 1;
+
+        // A single word wider than the whole line has to be broken, because
+        // leaving it whole would overflow and corrupt every line below it.
+        if word_width > max {
+            for character in word.chars() {
+                let character_width = char_width(character);
+                if current_width + character_width > max && !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                    current_width = 0;
+                }
+                current.push(character);
+                current_width += character_width;
             }
-            pending_space = false;
+            has_word = true;
+            continue;
         }
-        current.push(character);
-        current_width += character_width;
+
+        if has_word {
+            current.push(' ');
+            current_width += 1;
+        }
+        current.push_str(word);
+        current_width += word_width;
+        has_word = true;
     }
-    lines.push(current);
+
+    if !current.is_empty() {
+        lines.push(current);
+    }
 }
 
 #[cfg(test)]
@@ -227,7 +245,10 @@ mod tests {
 
     #[test]
     fn wrapping_breaks_on_spaces() {
-        assert_eq!(wrap("the quick brown fox", 10), vec!["the quick", "brown fox"]);
+        assert_eq!(
+            wrap("the quick brown fox", 10),
+            vec!["the quick", "brown fox"]
+        );
     }
 
     #[test]

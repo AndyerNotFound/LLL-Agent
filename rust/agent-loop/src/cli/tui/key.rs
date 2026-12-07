@@ -205,10 +205,7 @@ mod tests {
 
     #[test]
     fn plain_ascii_becomes_characters() {
-        assert_eq!(
-            keys(b"hi"),
-            vec![Key::Char('h'), Key::Char('i')]
-        );
+        assert_eq!(keys(b"hi"), vec![Key::Char('h'), Key::Char('i')]);
     }
 
     #[test]
@@ -304,10 +301,12 @@ mod tests {
     }
 
     #[test]
-    fn escape_followed_by_a_character_reports_escape_only() {
+    fn escape_followed_by_a_character_is_escape_then_that_character() {
+        // A terminal that sends ESC then a letter means the user pressed Esc and
+        // then typed. Both keys are real, so both are reported.
         let decoded = decode(b"\x1bj");
-        assert_eq!(decoded.keys, vec![Key::Escape]);
-        assert_eq!(decoded.consumed, 1);
+        assert_eq!(decoded.keys, vec![Key::Escape, Key::Char('j')]);
+        assert_eq!(decoded.consumed, 2);
     }
 
     #[test]

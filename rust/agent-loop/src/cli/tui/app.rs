@@ -359,9 +359,13 @@ impl App {
     pub fn frame(&self) -> Frame {
         let (lines, _) = self.transcript.viewport(self.width, self.height);
         let input_width = self.width.saturating_sub(2).max(1);
-        let input_lines = wrap::wrap(&self.editor.text(), input_width);
-        let cursor_line = self.editor.cursor_line().min(input_lines.len().saturating_sub(1));
-        let cursor_column = self.editor.cursor_column();
+        let text = self.editor.text();
+        let input_lines = wrap::wrap(&text, input_width);
+        // The cursor is placed by its position in the *wrapped* text, not by
+        // counting newlines: the box soft-wraps, so a long line occupies several
+        // visual rows and a newline count would put the cursor on the wrong one.
+        let (cursor_line, cursor_column) =
+            visual_cursor(&text, self.editor.byte_offset(), input_width);
         Frame {
             lines,
             input: input_lines,
@@ -372,6 +376,43 @@ impl App {
             following: self.transcript.is_following(),
         }
     }
+}
+
+/// Where the cursor sits after the input has been soft-wrapped.
+///
+/// `offset` is a byte offset into `text`. The result is a zero-based visual row
+/// and a zero-based column, both measured the way the renderer draws: wide
+/// characters take two columns and a wrap starts a new row.
+///
+/// Wrapping is recomputed here rather than read off the wrapped lines because
+/// the cursor can sit between two characters that ended up on different rows.
+fn visual_cursor(text: &str, offset: usize, width: usize) -> (usize, usize) {
+    let width = width.max(1);
+    let mut row = 0;
+    let mut column = 0;
+    for (index, character) in text.char_indices() {
+        if index >= offset {
+            break;
+        }
+        if character == '\n' {
+            row += 1;
+            column = 0;
+            continue;
+        }
+        let character_width = wrap::char_width(character);
+        if column + character_width > width {
+            row += 1;
+            column = 0;
+        }
+        column += character_width;
+    }
+    // A cursor exactly at the wrap boundary belongs to the next row, which is
+    // where the next character will be drawn.
+    if column >= width {
+        row += 1;
+        column = 0;
+    }
+    (row, column)
 }
 
 /// One frame, ready to draw.
@@ -459,8 +500,8 @@ pub fn draw<W: std::io::Write>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::transcript::Style;
+    use super::*;
 
     fn app() -> App {
         App::new(40, 6)
@@ -670,7 +711,7 @@ mod tests {
     fn a_resize_reclamps_the_scroll() {
         let mut app = App::new(40, 20);
         for index in 0..30 {
-            app.apply(Update::Delta(&format!("line {index}\n")));
+            app.apply(Update::Delta(format!("line {index}\n")));
         }
         let (_, max_offset) = app.transcript().viewport(40, 20);
         app.transcript_mut().scroll_up(1000, max_offset);
@@ -684,7 +725,7 @@ mod tests {
     fn page_up_and_down_scroll_the_transcript() {
         let mut app = App::new(40, 4);
         for index in 0..30 {
-            app.apply(Update::Delta(&format!("line {index}\n")));
+            app.apply(Update::Delta(format!("line {index}\n")));
         }
         app.handle(Key::PageUp);
         assert!(!app.transcript().is_following());
@@ -707,8 +748,37 @@ mod tests {
         let mut app = App::new(10, 6);
         typed(&mut app, "abcdefghijkl");
         let frame = app.frame();
-        assert!(frame.input.len() > 1);
-        assert_eq!(frame.cursor_line, frame.input.len() - 1);
+        assert!(frame.input.len() > 1, "{:?}", frame.input);
+        // Twelve characters in a ten-column box: eight fit, four wrap.
+        assert_eq!(frame.cursor_line, 1);
+        assert_eq!(frame.cursor_column, 4);
+    }
+
+    #[test]
+    fn a_newline_in_the_draft_moves_the_cursor_to_the_next_row() {
+        let mut app = App::new(40, 6);
+        typed(&mut app, "ab");
+        app.handle(Key::Newline);
+        typed(&mut app, "cd");
+        let frame = app.frame();
+        assert_eq!(frame.cursor_line, 1);
+        assert_eq!(frame.cursor_column, 2);
+    }
+
+    #[test]
+    fn a_wide_character_advances_the_cursor_by_two_columns() {
+        let mut app = App::new(40, 6);
+        typed(&mut app, "你好");
+        let frame = app.frame();
+        assert_eq!(frame.cursor_column, 4);
+    }
+
+    #[test]
+    fn the_cursor_wraps_when_the_line_is_exactly_full() {
+        // Exactly ten columns in a ten-column box: the cursor belongs to the
+        // next row, which is where the next character would be drawn.
+        let (row, column) = visual_cursor("abcdefghij", 10, 10);
+        assert_eq!((row, column), (1, 0));
     }
 
     #[test]
@@ -731,7 +801,15 @@ mod tests {
         typed(&mut app, "draft");
         let frame = app.frame();
         let mut out = Vec::new();
-        draw(&mut out, &frame, super::super::term::Size { columns: 40, rows: 12 }).unwrap();
+        draw(
+            &mut out,
+            &frame,
+            super::super::term::Size {
+                columns: 40,
+                rows: 12,
+            },
+        )
+        .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("hello"), "{text}");
         assert!(text.contains("draft"), "{text}");
@@ -742,12 +820,20 @@ mod tests {
     fn drawing_a_scrolled_view_says_how_to_resume_following() {
         let mut app = App::new(40, 3);
         for index in 0..20 {
-            app.apply(Update::Delta(&format!("line {index}\n")));
+            app.apply(Update::Delta(format!("line {index}\n")));
         }
         app.handle(Key::PageUp);
         let frame = app.frame();
         let mut out = Vec::new();
-        draw(&mut out, &frame, super::super::term::Size { columns: 60, rows: 12 }).unwrap();
+        draw(
+            &mut out,
+            &frame,
+            super::super::term::Size {
+                columns: 60,
+                rows: 12,
+            },
+        )
+        .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("PgDn"), "{text}");
     }
@@ -805,7 +891,10 @@ mod tests {
         let mut out = Vec::new();
         draw(&mut out, &frame, size).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("four"), "the cursor's line must be visible: {text}");
+        assert!(
+            text.contains("four"),
+            "the cursor's line must be visible: {text}"
+        );
         assert!(
             !text.contains("one"),
             "the first line scrolls out of a two-line box: {text}"

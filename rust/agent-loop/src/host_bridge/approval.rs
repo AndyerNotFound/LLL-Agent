@@ -33,10 +33,7 @@ impl HostApprovalHandler {
 
 impl ApprovalHandler for HostApprovalHandler {
     fn approve(&self, request: &ToolApproval) -> bool {
-        let id = format!(
-            "approval-{}",
-            self.sequence.fetch_add(1, Ordering::Relaxed)
-        );
+        let id = format!("approval-{}", self.sequence.fetch_add(1, Ordering::Relaxed));
         let frame = BridgeFrame::ApprovalRequest(ApprovalRequest {
             id: id.clone(),
             call_id: None,
@@ -59,7 +56,7 @@ mod tests {
     use super::*;
     use crate::tool::ToolApproval;
     use serde_json::json;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
     use std::time::Duration;
 
     fn closed_channel() -> Arc<Channel> {
@@ -116,7 +113,9 @@ mod tests {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
             host_side
-                .write_all(b"{\"type\":\"approval_reply\",\"id\":\"approval-1\",\"approved\":true}\n")
+                .write_all(
+                    b"{\"type\":\"approval_reply\",\"id\":\"approval-1\",\"approved\":true}\n",
+                )
                 .unwrap();
             host_side.flush().unwrap();
             std::thread::sleep(Duration::from_millis(60));
@@ -168,7 +167,10 @@ mod tests {
     }
 
     fn pipe_pair() -> (PipeRead, PipeWrite) {
-        let (read, write) = std::sync::mpsc::channel::<Vec<u8>>();
+        // `mpsc::channel` yields (sender, receiver): the host writes, the
+        // bridge reads, so the sender feeds the writer and the receiver the
+        // reader.
+        let (write, read) = std::sync::mpsc::channel::<Vec<u8>>();
         (PipeRead::new(read), PipeWrite::new(write))
     }
 

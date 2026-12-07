@@ -33,6 +33,10 @@ use std::sync::Arc;
 /// Route name reported to the model when the host does not name one.
 const UNNAMED_ROUTE: &str = "host";
 
+/// The loop's text sink: one delta at a time, and a failure means the host's
+/// stdout is gone. Named so the signatures below stay readable.
+type DeltaSink<'a> = &'a mut dyn FnMut(&str) -> io::Result<()>;
+
 pub struct HostModelClient {
     channel: Arc<Channel>,
     /// Route name the host is expected to serve. Advisory: the host may keep
@@ -78,7 +82,7 @@ impl HostModelClient {
         &self,
         messages: &[Message],
         tools: &[Value],
-        on_delta: Option<&mut dyn FnMut(&str) -> io::Result<()>>,
+        on_delta: Option<DeltaSink<'_>>,
     ) -> Result<ModelCompletion, ModelFailure> {
         let id = self.next_id();
         let frame = self.build_request(&id, messages, tools);
