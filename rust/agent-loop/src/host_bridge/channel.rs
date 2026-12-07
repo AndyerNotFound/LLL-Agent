@@ -267,6 +267,17 @@ impl Channel {
         id: &str,
         mut on_progress: impl FnMut(&HostAnswer),
     ) -> Result<HostAnswer, ChannelError> {
+        self.request_with_timeout(frame, id, self.timeout, &mut on_progress)
+    }
+
+    /// Tool deadlines can exceed the model request default; use the declared limit.
+    pub fn request_with_timeout(
+        &self,
+        frame: &BridgeFrame,
+        id: &str,
+        timeout: Duration,
+        mut on_progress: impl FnMut(&HostAnswer),
+    ) -> Result<HostAnswer, ChannelError> {
         if self.is_closed() {
             return Err(ChannelError::Closed);
         }
@@ -275,8 +286,16 @@ impl Channel {
             .lock()
             .expect("pending table poisoned")
             .insert(id.to_owned(), sender);
-        let value = serde_json::to_value(frame)
-            .map_err(|error| ChannelError::Protocol(error.to_string()))?;
+        let value = match serde_json::to_value(frame) {
+            Ok(value) => value,
+            Err(error) => {
+                self.pending
+                    .lock()
+                    .expect("pending table poisoned")
+                    .remove(id);
+                return Err(ChannelError::Protocol(error.to_string()));
+            }
+        };
         if let Err(error) = self.write(&value) {
             self.pending
                 .lock()
@@ -284,7 +303,7 @@ impl Channel {
                 .remove(id);
             return Err(error);
         }
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -405,6 +424,32 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn an_explicit_deadline_does_not_use_the_channel_default() {
+        let (bridge_side, mut host_side) = pipe_pair();
+        let channel = Channel::start_with_timeout(
+            std::io::BufReader::new(bridge_side),
+            std::io::sink(),
+            Duration::from_millis(1),
+        );
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            host_side
+                .write_all(b"{\"type\":\"model_reply\",\"id\":\"long\"}\n")
+                .unwrap();
+            host_side.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        });
+        let result = channel.request_with_timeout(
+            &model_request("long"),
+            "long",
+            Duration::from_secs(2),
+            |_| {},
+        );
+        assert!(matches!(result, Ok(HostAnswer::ModelReply(_))));
+        worker.join().unwrap();
+    }
+
     fn a_matching_answer_reaches_the_waiter() {
         let (bridge_side, mut host_side) = pipe_pair();
         let channel = Channel::start_with_timeout(

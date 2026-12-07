@@ -85,7 +85,12 @@ impl Tool for HostTool {
             arguments,
             timeout_millis: self.timeout.as_millis() as u64,
         });
-        match self.channel.request(&frame, &id) {
+        match self.channel.request_with_timeout(
+            &frame,
+            &id,
+            self.timeout + Duration::from_secs(5),
+            |_| {},
+        ) {
             Ok(HostAnswer::ToolReply(reply)) => Ok(if reply.error {
                 ToolResult::err(call, reply.content)
             } else {
