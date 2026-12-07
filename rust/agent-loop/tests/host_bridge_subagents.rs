@@ -194,14 +194,20 @@ fn canceling_a_completed_parent_still_cancels_running_descendants() {
     host.answer_model(&parent_request.unwrap(), "parent finished");
     loop {
         let frame = host.next();
-        if frame["type"] == "sub_agent_event" && frame["agent"]["uid"] == parent_uid && frame["agent"]["status"] == "Completed" {
+        if frame["type"] == "sub_agent_event"
+            && frame["agent"]["uid"] == parent_uid
+            && frame["agent"]["status"] == "Completed"
+        {
             break;
         }
     }
     host.send(json!({"type":"control","request_id":"cancel","request":{"uid":parent_uid,"action":"cancel"}}));
     loop {
         let frame = host.next();
-        if frame["type"] == "sub_agent_event" && frame["agent"]["model"] == "grandchild-route" && frame["agent"]["status"] == "Canceled" {
+        if frame["type"] == "sub_agent_event"
+            && frame["agent"]["model"] == "grandchild-route"
+            && frame["agent"]["status"] == "Canceled"
+        {
             break;
         }
     }
