@@ -545,6 +545,17 @@ mod tests {
     }
 
     #[test]
+    fn a_limits_payload_can_turn_read_only_scheduling_on() {
+        let payload = serde_json::json!({"max_steps": 8, "respect_read_only": true});
+        let limits: LoopLimits = serde_json::from_value(payload).expect("decode limits");
+        assert_eq!(limits.respect_read_only, Some(true));
+        assert_eq!(limits.max_steps, Some(8));
+        let config = agent_config(&limits);
+        assert!(config.respect_read_only);
+        assert_eq!(config.max_steps, 8);
+    }
+
+    #[test]
     fn a_workspace_request_maps_its_limits() {
         let config = workspace_config(&WorkspaceRequest {
             root: "/tmp/w".into(),
