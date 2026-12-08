@@ -497,6 +497,10 @@ pub struct LoopLimits {
     pub max_steps: Option<usize>,
     #[serde(default)]
     pub max_tool_parallelism: Option<usize>,
+    /// Fence write tools between concurrent runs of adjacent read-only tools.
+    /// Defaults to false so older hosts keep whole-batch scheduling.
+    #[serde(default)]
+    pub respect_read_only: Option<bool>,
     #[serde(default)]
     pub tool_timeout_millis: Option<u64>,
     #[serde(default)]

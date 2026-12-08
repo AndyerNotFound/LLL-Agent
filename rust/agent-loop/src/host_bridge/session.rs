@@ -385,6 +385,7 @@ fn agent_config(limits: &LoopLimits) -> AgentConfig {
     if let Some(parallelism) = limits.max_tool_parallelism {
         config.max_tool_parallelism = parallelism.max(1);
     }
+    config.respect_read_only = limits.respect_read_only.unwrap_or(false);
     if let Some(millis) = limits.tool_timeout_millis {
         config.tool_timeout_millis = millis;
     }
@@ -513,12 +514,14 @@ mod tests {
         let config = agent_config(&LoopLimits {
             max_steps: Some(0),
             max_tool_parallelism: Some(0),
+            respect_read_only: Some(true),
             tool_timeout_millis: Some(1234),
             context_token_limit: Some(4096),
             ..LoopLimits::default()
         });
         assert_eq!(config.max_steps, 1);
         assert_eq!(config.max_tool_parallelism, 1);
+        assert!(config.respect_read_only);
         assert_eq!(config.tool_timeout_millis, 1234);
         assert_eq!(config.context_token_limit, 4096);
     }
@@ -529,7 +532,16 @@ mod tests {
         let config = agent_config(&LoopLimits::default());
         assert_eq!(config.max_steps, defaults.max_steps);
         assert_eq!(config.max_tool_parallelism, defaults.max_tool_parallelism);
+        assert!(!config.respect_read_only);
         assert_eq!(config.context_token_limit, defaults.context_token_limit);
+    }
+
+    #[test]
+    fn an_older_limits_payload_defaults_read_only_scheduling_off() {
+        let limits: LoopLimits = serde_json::from_value(serde_json::json!({"max_steps": 4}))
+            .expect("decode legacy limits");
+        assert_eq!(limits.respect_read_only, None);
+        assert!(!agent_config(&limits).respect_read_only);
     }
 
     #[test]

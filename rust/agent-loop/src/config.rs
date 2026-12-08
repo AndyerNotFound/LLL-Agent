@@ -10,6 +10,9 @@ pub struct AgentConfig {
     /// Tool-lane capacity of the outbox, shared by the root agent and every managed
     /// child. A call that arrives at a saturated lane queues instead of failing.
     pub max_tool_parallelism: usize,
+    /// Run adjacent read-only tools concurrently while fencing writes between them.
+    /// Hosts leave this disabled to preserve whole-batch scheduling.
+    pub respect_read_only: bool,
     /// Optional per-tool cap inside the tool lane. A tool absent from the map is bounded
     /// only by `max_tool_parallelism`; a value of zero also means "no per-tool bound".
     pub tool_parallel_limits: BTreeMap<String, usize>,
@@ -62,6 +65,7 @@ impl Default for AgentConfig {
             max_steps: 12,
             max_feedback_interrupts: 8,
             max_tool_parallelism: 4,
+            respect_read_only: false,
             tool_parallel_limits: BTreeMap::new(),
             max_subagent_parallelism: 2,
             max_compaction_parallelism: 1,

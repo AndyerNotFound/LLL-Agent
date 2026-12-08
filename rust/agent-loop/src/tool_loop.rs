@@ -107,8 +107,9 @@ impl ToolLoop {
             return Vec::new();
         }
 
-        // Calls originating inside a tool worker run inline. This prevents a sub-agent
-        // from occupying every worker while waiting for work queued to the same pool.
+        // Nested calls from tool workers run inline so they never queue behind their own
+        // permit. Managed sub-agent batches also stay inline so approval waits do not occupy
+        // tool-pool workers needed by the parent to answer those approvals.
         if ON_TOOL_WORKER.with(Cell::get)
             || context
                 .runtime
@@ -143,11 +144,8 @@ impl ToolLoop {
                 ordered[index] = Some(Self::skipped(call, reason));
             }
         } else {
-            // Every call is submitted together and the outbox decides who runs. Chunking
-            // the batch here would leave free lane capacity idle behind the slowest call
-            // and would give the queue a second, invisible ordering.
+            let groups = Self::batch_groups(context, calls);
             let pool = context.runtime.tool_pool();
-            let (sender, receiver) = mpsc::channel();
             let timeout = context.config.tool_timeout_millis;
             let chunk = if timeout == 0 {
                 context.cancellation.child()
@@ -156,48 +154,68 @@ impl ToolLoop {
                     .cancellation
                     .with_timeout(Duration::from_millis(timeout))
             };
-            for (index, call) in calls.iter().cloned().enumerate() {
-                let tx = sender.clone();
-                let starts = starts.clone();
-                let mut ctx = context.clone();
-                ctx.cancellation = chunk.child();
-                pool.execute(move || {
-                    let _guard = ToolWorkerGuard::enter();
-                    let result = Self::execute_one_tracked(&ctx, &call, &starts[index]);
-                    let _ = tx.send((index, result));
-                });
-            }
-            drop(sender);
-            let mut remaining = calls.len();
-            while remaining > 0 {
-                let received = match chunk.remaining_time() {
-                    Some(remaining) => receiver.recv_timeout(remaining),
-                    None => receiver
-                        .recv()
-                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-                };
-                match received {
-                    Ok((index, result)) => {
-                        ordered[index] = Some(result);
-                        remaining -= 1;
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        chunk.cancel();
-                        let error = if context.cancellation.is_timed_out() {
-                            "tool timed out at the inherited deadline; cancellation requested"
-                                .into()
-                        } else {
-                            format!("tool timed out after {timeout}ms; cancellation requested")
-                        };
-                        for (index, call) in calls.iter().enumerate() {
-                            if ordered[index].is_none() {
-                                starts[index].close();
-                                ordered[index] = Some(ToolResult::err(call, error.clone()));
-                            }
+
+            // With the opt-in policy, each adjacent read-only run is submitted together
+            // and each write is a one-call fence. With it disabled, this remains one
+            // whole-batch submission, preserving the existing scheduler behavior.
+            'groups: for group in groups {
+                let (sender, receiver) = mpsc::channel();
+                for index in group.clone() {
+                    let tx = sender.clone();
+                    let starts = starts.clone();
+                    let call = calls[index].clone();
+                    let mut ctx = context.clone();
+                    ctx.cancellation = chunk.child();
+                    pool.execute(move || {
+                        let _guard = ToolWorkerGuard::enter();
+                        let result = Self::execute_one_tracked(&ctx, &call, &starts[index]);
+                        let _ = tx.send((index, result));
+                    });
+                }
+                drop(sender);
+
+                let mut remaining = group.len();
+                while remaining > 0 {
+                    let received = match chunk.remaining_time() {
+                        Some(remaining) => receiver.recv_timeout(remaining),
+                        None => receiver
+                            .recv()
+                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                    };
+                    match received {
+                        Ok((index, result)) => {
+                            ordered[index] = Some(result);
+                            remaining -= 1;
                         }
-                        break;
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            chunk.cancel();
+                            let error = if context.cancellation.is_timed_out() {
+                                "tool timed out at the inherited deadline; cancellation requested"
+                                    .into()
+                            } else {
+                                format!("tool timed out after {timeout}ms; cancellation requested")
+                            };
+                            for (index, call) in calls.iter().enumerate() {
+                                if ordered[index].is_none() {
+                                    starts[index].close();
+                                    ordered[index] = Some(ToolResult::err(call, error.clone()));
+                                }
+                            }
+                            break 'groups;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            for (index, call) in calls.iter().enumerate() {
+                                if ordered[index].is_none() {
+                                    starts[index].close();
+                                    ordered[index] = Some(ToolResult::err(
+                                        call,
+                                        "tool worker returned no result",
+                                    ));
+                                }
+                            }
+                            break 'groups;
+                        }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         }
@@ -211,6 +229,40 @@ impl ToolLoop {
                 started: start.close(),
             })
             .collect()
+    }
+
+    fn batch_groups(
+        context: &ToolContext,
+        calls: &[ToolCall],
+    ) -> Vec<std::ops::Range<usize>> {
+        if !context.config.respect_read_only {
+            return vec![0..calls.len()];
+        }
+
+        let mut groups = Vec::new();
+        let mut start = 0;
+        while start < calls.len() {
+            let is_read_only = context
+                .runtime
+                .tools()
+                .get(&calls[start].function.name)
+                .is_some_and(|tool| tool.is_read_only());
+            let mut end = start + 1;
+            if is_read_only {
+                while end < calls.len()
+                    && context
+                        .runtime
+                        .tools()
+                        .get(&calls[end].function.name)
+                        .is_some_and(|tool| tool.is_read_only())
+                {
+                    end += 1;
+                }
+            }
+            groups.push(start..end);
+            start = end;
+        }
+        groups
     }
 
     pub fn execute_one(context: &ToolContext, call: &ToolCall) -> ToolResult {
