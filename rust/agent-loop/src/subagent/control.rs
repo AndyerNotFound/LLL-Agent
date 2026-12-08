@@ -21,6 +21,9 @@ impl Supervisor {
         as_user: bool,
     ) -> Result<Vec<ControlResult>, String> {
         validate_control(&request)?;
+        if request.defer_start && !as_user {
+            return Err("deferred reroll is only available to the trusted host".into());
+        }
         let _gate = self
             .gate
             .lock()
@@ -94,7 +97,7 @@ impl Supervisor {
                     .decide(session, actor, as_user, &uid, &request)
                     .map(|changed| (!changed, None)),
                 ControlAction::Reroll => self
-                    .reroll(runtime, session, actor, &uid)
+                    .reroll(runtime, session, actor, &uid, request.defer_start)
                     .map(|new_uid| (false, Some(new_uid))),
             };
             let state = self
@@ -271,6 +274,7 @@ impl Supervisor {
         session: &str,
         parent: &str,
         uid: &str,
+        defer_start: bool,
     ) -> Result<String, String> {
         {
             let state = self
@@ -358,15 +362,17 @@ impl Supervisor {
         );
         state.order.push(new_uid.clone());
         drop(state);
-        if let Err(error) = self.start(runtime, &new_uid, OutboxAdmission::Try) {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "sub-agent supervisor unavailable")?;
-            state.entries.remove(&new_uid);
-            state.profiles.remove(&(session.into(), new_uid.clone()));
-            state.order.retain(|id| id != &new_uid);
-            return Err(error);
+        if !defer_start {
+            if let Err(error) = self.start(runtime, &new_uid, OutboxAdmission::Try) {
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "sub-agent supervisor unavailable")?;
+                state.entries.remove(&new_uid);
+                state.profiles.remove(&(session.into(), new_uid.clone()));
+                state.order.retain(|id| id != &new_uid);
+                return Err(error);
+            }
         }
         Ok(new_uid)
     }
@@ -400,6 +406,9 @@ impl Supervisor {
 }
 
 fn validate_control(request: &ControlRequest) -> Result<(), String> {
+    if request.defer_start && request.action != ControlAction::Reroll {
+        return Err("defer_start only applies to reroll".into());
+    }
     if request
         .uid
         .as_ref()

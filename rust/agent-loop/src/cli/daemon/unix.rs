@@ -665,6 +665,7 @@ mod tests {
             request: ControlRequest {
                 uid: Some(uid.into()),
                 action: ControlAction::Approval,
+                defer_start: false,
                 message: None,
                 delivery: MessageDelivery::Inbox,
                 approval_id: Some(id.into()),

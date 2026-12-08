@@ -59,6 +59,8 @@ fn background_default() -> bool {
 struct ControlWire {
     uid: Option<String>,
     action: ControlAction,
+    #[serde(default, skip_serializing_if = "is_false")]
+    defer_start: bool,
     message: Option<String>,
     #[serde(default = "delivery_default")]
     delivery: MessageDelivery,
@@ -69,6 +71,10 @@ struct ControlWire {
 
 fn delivery_default() -> MessageDelivery {
     MessageDelivery::Inbox
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Serialize, Deserialize)]
@@ -131,6 +137,9 @@ pub(super) fn validate_dispatch(
 }
 
 pub(super) fn validate_control(request: &ControlRequest) -> Result<(), &'static str> {
+    if request.defer_start {
+        return Err("defer_start is only available to the Bridge host");
+    }
     for value in [&request.uid, &request.approval_id].into_iter().flatten() {
         if value.trim().is_empty() || value.len() > 256 {
             return Err("control identifiers must be nonempty and at most 256 bytes");
@@ -218,6 +227,21 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<Request>(raw).is_err());
         }
+    }
+
+    #[test]
+    fn bridge_only_deferred_reroll_is_rejected_by_the_local_control_protocol() {
+        let request: Request = serde_json::from_str(
+            r#"{"operation":"control","request":{"uid":"agent","action":"reroll","defer_start":true}}"#,
+        )
+        .expect("the local wire type recognizes the Bridge-only field");
+        let Request::Control { request } = request else {
+            panic!("control request expected");
+        };
+        assert_eq!(
+            validate_control(&request),
+            Err("defer_start is only available to the Bridge host")
+        );
     }
 
     #[test]

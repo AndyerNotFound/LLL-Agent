@@ -52,7 +52,7 @@ use serde_json::{Map, Value};
 
 /// Protocol revision. A host and a bridge that disagree refuse to run rather
 /// than misinterpret a field.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Largest single tool argument or result body the bridge carries, in bytes.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;

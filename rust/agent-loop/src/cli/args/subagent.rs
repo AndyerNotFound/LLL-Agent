@@ -171,6 +171,7 @@ pub(super) fn parse(mut args: Arguments) -> Result<Command, &'static str> {
             let request = ControlRequest {
                 uid,
                 action: action.ok_or("control requires --action")?,
+                defer_start: false,
                 message,
                 delivery,
                 approval_id,

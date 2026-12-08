@@ -448,6 +448,7 @@ fn control_request(action: ControlAction) -> ControlRequest {
     ControlRequest {
         uid: None,
         action,
+        defer_start: false,
         message: None,
         delivery: MessageDelivery::Inbox,
         approval_id: None,
@@ -1768,6 +1769,25 @@ fn subagent_timeout_bounds_the_whole_run_and_maps_to_failure() {
         "the execution record mirrors the failure"
     );
     settle(&runtime);
+
+    let deferred = runtime
+        .control_subagents_as_user(
+            "session",
+            "main",
+            ControlRequest {
+                defer_start: true,
+                ..reroll_request(&child.uid)
+            },
+        )
+        .expect("a trusted host can defer a failed-child reroll");
+    let new_uid = deferred[0]
+        .new_uid
+        .as_deref()
+        .expect("deferred reroll returns its replacement uid");
+    let replacement = query_one(&runtime, "session", "main", new_uid);
+    assert_eq!(replacement.status, SubAgentStatus::InPending);
+    assert_eq!(replacement.round, 0);
+    assert!(replacement.task_uid.is_none());
 }
 
 #[test]
@@ -1820,6 +1840,20 @@ fn reroll_rejects_completed_and_missing_uids() {
         "an unknown uid cannot be rerolled: {missing:?}"
     );
     assert_eq!(query_all(&runtime, "session", "main").len(), 1);
+}
+
+#[test]
+fn deferred_reroll_is_restricted_to_the_trusted_host() {
+    let tools = ToolRegistry::new();
+    let model = Arc::new(TestModel::new(|_depth, _turns| says("done")));
+    let runtime = new_runtime(AgentConfig::default(), model, &tools);
+    let mut request = reroll_request("source-agent");
+    request.defer_start = true;
+
+    let error = runtime
+        .control_subagents("session", "main", request)
+        .expect_err("model-facing callers cannot defer a reroll worker");
+    assert!(error.contains("trusted host"), "{error}");
 }
 
 #[test]

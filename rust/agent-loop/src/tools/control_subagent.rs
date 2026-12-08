@@ -119,6 +119,7 @@ impl ControlArgs {
         Ok(ControlRequest {
             uid: self.uid,
             action: self.action,
+            defer_start: false,
             message: self.message,
             delivery: self.delivery,
             approval_id: self.approval_id,

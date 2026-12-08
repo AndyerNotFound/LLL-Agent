@@ -87,6 +87,9 @@ pub struct ControlRequest {
     #[serde(default)]
     pub uid: Option<String>,
     pub action: ControlAction,
+    /// Bridge hosts persist the new identity before allowing the reroll to run.
+    #[serde(default)]
+    pub defer_start: bool,
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]

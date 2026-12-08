@@ -81,16 +81,24 @@ impl HostSubAgents {
                 request,
             } => {
                 let parent = parent_uid.unwrap_or_else(|| self.root.clone());
+                let mut request = request;
+                if request.action == crate::subagent::ControlAction::Reroll {
+                    request.defer_start = true;
+                }
                 let uid = request.uid.clone();
                 let result = self
                     .runtime
                     .control_subagents_as_user(&self.session, &parent, request)
                     .and_then(|results| {
-                        if let Some(error) = results.into_iter().find_map(|result| result.error) {
+                        if let Some(error) = results.iter().find_map(|result| result.error.clone()) {
                             return Err(error);
                         }
+                        let target = results
+                            .iter()
+                            .find_map(|result| result.new_uid.as_deref())
+                            .or(uid.as_deref());
                         self.runtime
-                            .query_subagents(&self.session, &parent, uid.as_deref())
+                            .query_subagents(&self.session, &parent, target)
                     });
                 (request_id, result)
             }
