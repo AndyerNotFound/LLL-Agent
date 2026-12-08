@@ -880,9 +880,9 @@ mod tests {
             respect_read_only: false,
             ..AgentConfig::default()
         };
-        let runtime = runtime(off, tools.clone());
+        let without_policy = runtime(off, tools.clone());
         assert_eq!(
-            ToolLoop::batch_groups(&context(&runtime), &calls),
+            ToolLoop::batch_groups(&context(&without_policy), &calls),
             vec![0usize..5]
         );
 
@@ -890,10 +890,10 @@ mod tests {
             respect_read_only: true,
             ..AgentConfig::default()
         };
-        let runtime = runtime(on, tools);
+        let with_policy = runtime(on, tools);
         // An unregistered name is fenced like a write: the scheduler never guesses.
         assert_eq!(
-            ToolLoop::batch_groups(&context(&runtime), &calls),
+            ToolLoop::batch_groups(&context(&with_policy), &calls),
             vec![0usize..2, 2..3, 3..4, 4..5]
         );
     }
