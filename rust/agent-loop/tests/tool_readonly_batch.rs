@@ -52,9 +52,8 @@ impl ProbeState {
         let mut snapshot = self.snapshot.lock().expect("probe state poisoned");
         let phase_index = phase.index();
         if matches!(phase, Phase::Write) {
-            snapshot.write_started_alone =
-                snapshot.active[Phase::InitialReads.index()] == 0
-                    && snapshot.active[Phase::FinalReads.index()] == 0;
+            snapshot.write_started_alone = snapshot.active[Phase::InitialReads.index()] == 0
+                && snapshot.active[Phase::FinalReads.index()] == 0;
         }
         if matches!(phase, Phase::FinalReads) {
             snapshot.final_reads_started_after_write = snapshot.write_finished;
@@ -189,12 +188,7 @@ impl Tool for BatchProbe {
 struct NoModel;
 
 impl ModelClient for NoModel {
-    fn complete(
-        &self,
-        _: &[Message],
-        _: &[Value],
-        _: &AgentConfig,
-    ) -> Result<Reply, ModelFailure> {
+    fn complete(&self, _: &[Message], _: &[Value], _: &AgentConfig) -> Result<Reply, ModelFailure> {
         Err(ModelFailure::new(
             ModelFailureKind::Fatal,
             "the read-only batch test never calls the model",
@@ -298,15 +292,24 @@ fn read_only_runs_overlap_and_writes_fence_adjacent_read_groups() {
         .expect("the batch returns after every test gate is released");
     batch.join().expect("the batch worker did not panic");
 
-    assert!(initial_reads_overlapped, "the first three reads must overlap");
-    assert!(write_ran_alone, "the write must start after the first reads finish");
+    assert!(
+        initial_reads_overlapped,
+        "the first three reads must overlap"
+    );
+    assert!(
+        write_ran_alone,
+        "the write must start after the first reads finish"
+    );
     assert!(final_reads_overlapped, "the last two reads must overlap");
     assert!(
         final_reads_followed_write,
         "the last reads must start after the write finishes"
     );
     assert_eq!(
-        results.iter().map(|result| result.call_id.as_str()).collect::<Vec<_>>(),
+        results
+            .iter()
+            .map(|result| result.call_id.as_str())
+            .collect::<Vec<_>>(),
         vec!["r1", "r2", "r3", "w", "r4", "r5"]
     );
     assert!(results.iter().all(|result| !result.error));
@@ -342,7 +345,10 @@ fn read_only_scheduling_stays_off_by_default() {
         .expect("the batch returns after every test gate is released");
     batch.join().expect("the batch worker did not panic");
 
-    assert!(full_batch_overlapped, "the default scheduler submits the whole batch");
+    assert!(
+        full_batch_overlapped,
+        "the default scheduler submits the whole batch"
+    );
     assert_eq!(
         state
             .snapshot
