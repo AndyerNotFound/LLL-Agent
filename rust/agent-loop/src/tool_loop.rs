@@ -107,8 +107,9 @@ impl ToolLoop {
             return Vec::new();
         }
 
-        // Calls originating inside a tool worker run inline. This prevents a sub-agent
-        // from occupying every worker while waiting for work queued to the same pool.
+        // Nested calls from tool workers run inline so they never queue behind their own
+        // permit. Managed sub-agent batches also stay inline so approval waits do not occupy
+        // tool-pool workers needed by the parent to answer those approvals.
         if ON_TOOL_WORKER.with(Cell::get)
             || context
                 .runtime
@@ -143,11 +144,8 @@ impl ToolLoop {
                 ordered[index] = Some(Self::skipped(call, reason));
             }
         } else {
-            // Every call is submitted together and the outbox decides who runs. Chunking
-            // the batch here would leave free lane capacity idle behind the slowest call
-            // and would give the queue a second, invisible ordering.
+            let groups = Self::batch_groups(context, calls);
             let pool = context.runtime.tool_pool();
-            let (sender, receiver) = mpsc::channel();
             let timeout = context.config.tool_timeout_millis;
             let chunk = if timeout == 0 {
                 context.cancellation.child()
@@ -156,48 +154,68 @@ impl ToolLoop {
                     .cancellation
                     .with_timeout(Duration::from_millis(timeout))
             };
-            for (index, call) in calls.iter().cloned().enumerate() {
-                let tx = sender.clone();
-                let starts = starts.clone();
-                let mut ctx = context.clone();
-                ctx.cancellation = chunk.child();
-                pool.execute(move || {
-                    let _guard = ToolWorkerGuard::enter();
-                    let result = Self::execute_one_tracked(&ctx, &call, &starts[index]);
-                    let _ = tx.send((index, result));
-                });
-            }
-            drop(sender);
-            let mut remaining = calls.len();
-            while remaining > 0 {
-                let received = match chunk.remaining_time() {
-                    Some(remaining) => receiver.recv_timeout(remaining),
-                    None => receiver
-                        .recv()
-                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-                };
-                match received {
-                    Ok((index, result)) => {
-                        ordered[index] = Some(result);
-                        remaining -= 1;
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        chunk.cancel();
-                        let error = if context.cancellation.is_timed_out() {
-                            "tool timed out at the inherited deadline; cancellation requested"
-                                .into()
-                        } else {
-                            format!("tool timed out after {timeout}ms; cancellation requested")
-                        };
-                        for (index, call) in calls.iter().enumerate() {
-                            if ordered[index].is_none() {
-                                starts[index].close();
-                                ordered[index] = Some(ToolResult::err(call, error.clone()));
-                            }
+
+            // With the opt-in policy, each adjacent read-only run is submitted together
+            // and each write is a one-call fence. With it disabled, this remains one
+            // whole-batch submission, preserving the existing scheduler behavior.
+            'groups: for group in groups {
+                let mut remaining = group.len();
+                let (sender, receiver) = mpsc::channel();
+                for index in group {
+                    let tx = sender.clone();
+                    let starts = starts.clone();
+                    let call = calls[index].clone();
+                    let mut ctx = context.clone();
+                    ctx.cancellation = chunk.child();
+                    pool.execute(move || {
+                        let _guard = ToolWorkerGuard::enter();
+                        let result = Self::execute_one_tracked(&ctx, &call, &starts[index]);
+                        let _ = tx.send((index, result));
+                    });
+                }
+                drop(sender);
+
+                while remaining > 0 {
+                    let received = match chunk.remaining_time() {
+                        Some(remaining) => receiver.recv_timeout(remaining),
+                        None => receiver
+                            .recv()
+                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                    };
+                    match received {
+                        Ok((index, result)) => {
+                            ordered[index] = Some(result);
+                            remaining -= 1;
                         }
-                        break;
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            chunk.cancel();
+                            let error = if context.cancellation.is_timed_out() {
+                                "tool timed out at the inherited deadline; cancellation requested"
+                                    .into()
+                            } else {
+                                format!("tool timed out after {timeout}ms; cancellation requested")
+                            };
+                            for (index, call) in calls.iter().enumerate() {
+                                if ordered[index].is_none() {
+                                    starts[index].close();
+                                    ordered[index] = Some(ToolResult::err(call, error.clone()));
+                                }
+                            }
+                            break 'groups;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            for (index, call) in calls.iter().enumerate() {
+                                if ordered[index].is_none() {
+                                    starts[index].close();
+                                    ordered[index] = Some(ToolResult::err(
+                                        call,
+                                        "tool worker returned no result",
+                                    ));
+                                }
+                            }
+                            break 'groups;
+                        }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         }
@@ -211,6 +229,38 @@ impl ToolLoop {
                 started: start.close(),
             })
             .collect()
+    }
+
+    /// Split a batch into the submissions the scheduler is allowed to make.
+    ///
+    /// With the policy off the whole batch is one submission, which is the historical
+    /// behaviour. With it on, each run of adjacent read-only calls is one submission and
+    /// every other call is a one-call fence, so a write never overlaps anything.
+    fn batch_groups(context: &ToolContext, calls: &[ToolCall]) -> Vec<std::ops::Range<usize>> {
+        if !context.config.respect_read_only {
+            return std::iter::once(0..calls.len()).collect();
+        }
+
+        let reads = |index: usize| {
+            context
+                .runtime
+                .tools()
+                .get(&calls[index].function.name)
+                .is_some_and(|tool| tool.is_read_only())
+        };
+        let mut groups = Vec::new();
+        let mut start = 0;
+        while start < calls.len() {
+            let mut end = start + 1;
+            if reads(start) {
+                while end < calls.len() && reads(end) {
+                    end += 1;
+                }
+            }
+            groups.push(start..end);
+            start = end;
+        }
+        groups
     }
 
     pub fn execute_one(context: &ToolContext, call: &ToolCall) -> ToolResult {
@@ -792,5 +842,58 @@ mod tests {
             results[0].content
         );
         assert!(results[0].content.contains("inner-result"));
+    }
+
+    /// Declares its read/write posture without doing any work, so grouping can be
+    /// asserted without threads.
+    struct Marker(&'static str, bool);
+    impl Tool for Marker {
+        fn schema(&self) -> ToolSchema {
+            ToolSchema {
+                name: self.0.into(),
+                description: "scheduling marker".into(),
+                parameters: json!({"type": "object"}),
+            }
+        }
+        fn is_read_only(&self) -> bool {
+            self.1
+        }
+        fn execute(&self, _: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
+            Ok(ToolResult::ok(call, "marked"))
+        }
+    }
+
+    #[test]
+    fn batches_split_at_writes_only_when_the_policy_is_on() {
+        let tools = ToolRegistry::new();
+        tools.register(Marker("read", true));
+        tools.register(Marker("write", false));
+        let calls = vec![
+            call("r1", "read", json!({})),
+            call("r2", "read", json!({})),
+            call("w", "write", json!({})),
+            call("r3", "read", json!({})),
+            call("x", "absent", json!({})),
+        ];
+
+        let off = AgentConfig {
+            respect_read_only: false,
+            ..AgentConfig::default()
+        };
+        let without_policy = runtime(off, tools.clone());
+        let whole = ToolLoop::batch_groups(&context(&without_policy), &calls);
+        assert_eq!(whole.len(), 1, "the whole batch is one submission");
+        assert_eq!(whole[0], 0..calls.len());
+
+        let on = AgentConfig {
+            respect_read_only: true,
+            ..AgentConfig::default()
+        };
+        let with_policy = runtime(on, tools);
+        // An unregistered name is fenced like a write: the scheduler never guesses.
+        assert_eq!(
+            ToolLoop::batch_groups(&context(&with_policy), &calls),
+            vec![0usize..2, 2..3, 3..4, 4..5]
+        );
     }
 }

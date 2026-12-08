@@ -228,6 +228,12 @@ impl ToolContext {
 pub trait Tool: Send + Sync {
     fn schema(&self) -> ToolSchema;
 
+    /// Whether this tool only reads state and may share a batch with neighbouring reads.
+    /// The batch scheduler treats unmarked tools as writes and fences them from other calls.
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
     fn execution_mode(&self, _call: &ToolCall) -> Result<ToolExecutionMode, String> {
         Ok(ToolExecutionMode::Foreground)
     }

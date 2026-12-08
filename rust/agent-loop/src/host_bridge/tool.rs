@@ -62,6 +62,10 @@ impl Tool for HostTool {
         self.spec.requires_approval
     }
 
+    fn is_read_only(&self) -> bool {
+        self.spec.read_only
+    }
+
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
         let arguments = call.parsed_arguments()?;
         if context.cancellation.is_cancelled() {
@@ -204,6 +208,17 @@ mod tests {
         declared.requires_approval = true;
         let tool = HostTool::new(declared, closed_channel(), DEFAULT_TOOL_TIMEOUT);
         assert!(tool.requires_approval());
+    }
+
+    #[test]
+    fn read_only_status_comes_from_the_host_declaration() {
+        let read = HostTool::new(spec("read_state"), closed_channel(), DEFAULT_TOOL_TIMEOUT);
+        let mut write_spec = spec("write_state");
+        write_spec.read_only = false;
+        let write = HostTool::new(write_spec, closed_channel(), DEFAULT_TOOL_TIMEOUT);
+
+        assert!(read.is_read_only());
+        assert!(!write.is_read_only());
     }
 
     #[test]

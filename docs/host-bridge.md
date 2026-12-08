@@ -70,7 +70,11 @@ expected.
       "read_only": true
     }
   ],
-  "limits": {"max_steps": 256, "max_tool_parallelism": 4}
+  "limits": {
+    "max_steps": 256,
+    "max_tool_parallelism": 4,
+    "respect_read_only": true
+  }
 }
 ```
 
@@ -78,6 +82,12 @@ expected.
 * `tools` are declared to the model exactly as given and executed by the host.
 * A host tool may not take the name of a built-in workspace tool; the session is
   refused instead of silently shadowing one.
+* `read_only` is a scheduling declaration, not a permission. With
+  `limits.respect_read_only` set, each run of adjacent read-only calls is
+  submitted together and every other call fences the batch: it starts alone,
+  after everything before it finished. Without the flag — the default, so an
+  older host keeps its behaviour — the whole batch is submitted at once.
+  A tool that omits `read_only` is treated as a write.
 
 ### `run`
 

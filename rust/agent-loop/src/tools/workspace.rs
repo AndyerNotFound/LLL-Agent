@@ -63,6 +63,10 @@ impl ReadFileTool {
 }
 
 impl Tool for ReadFileTool {
+    fn is_read_only(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> ToolSchema {
         ToolSchema {
             name: "read_file".into(),
@@ -447,6 +451,10 @@ impl WorkspaceMapTool {
 }
 
 impl Tool for WorkspaceMapTool {
+    fn is_read_only(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> ToolSchema {
         ToolSchema {
             name: "workspace_map".into(),
@@ -584,6 +592,19 @@ mod tests {
                 arguments: arguments.to_string(),
             },
         }
+    }
+
+    #[test]
+    fn workspace_tools_declare_read_and_write_behavior() {
+        let (root, workspace) = workspace("read-only", true);
+
+        assert!(ReadFileTool::new(workspace.clone()).is_read_only());
+        assert!(WorkspaceMapTool::new(workspace.clone()).is_read_only());
+        assert!(!WriteFileTool::new(workspace.clone()).is_read_only());
+        assert!(!ApplyPatchTool::new(workspace.clone()).is_read_only());
+        assert!(!RunCommandTool::new(workspace).is_read_only());
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
