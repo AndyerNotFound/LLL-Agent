@@ -570,7 +570,7 @@ pub struct ApprovalRequest {
 }
 
 /// Why a turn stopped.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnEnd {
     pub turn_id: u64,
@@ -583,7 +583,12 @@ pub struct TurnEnd {
     pub error: Option<String>,
     pub steps: usize,
     #[serde(default)]
+    pub retries: usize,
+    #[serde(default)]
     pub usage: Usage,
+    /// One entry per successful compaction during this run, in order.
+    #[serde(default)]
+    pub compactions: Vec<crate::compaction::CompactionReport>,
 }
 
 /// A frame the bridge could not honour.
@@ -790,7 +795,9 @@ mod tests {
             output: "done".into(),
             error: None,
             steps: 2,
+            retries: 0,
             usage: Usage::default(),
+            compactions: Vec::new(),
         });
         let text = serde_json::to_string(&frame).unwrap();
         assert!(text.starts_with(r#"{"type":"turn_end""#), "{text}");

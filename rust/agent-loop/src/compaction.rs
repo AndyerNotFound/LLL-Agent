@@ -139,7 +139,7 @@ pub struct CompactionPolicy {
 }
 
 /// What one compaction did, for hosts and tests.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionReport {
     pub threshold_tokens: usize,
     pub retain: RetainRule,

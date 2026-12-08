@@ -363,7 +363,9 @@ impl Session {
             output: result.output,
             error: result.error,
             steps: result.steps,
+            retries: result.retries,
             usage: result.usage,
+            compactions: result.compactions,
         }
     }
 }

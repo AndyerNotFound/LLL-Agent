@@ -157,6 +157,9 @@ fn a_session_reports_its_tools_and_serves_one_turn() {
     assert_eq!(end["status"], "completed", "{end}");
     assert_eq!(end["output"], "hi there");
     assert_eq!(end["steps"], 1);
+    assert_eq!(end["retries"], 0);
+    assert!(end["compactions"].as_array().unwrap().is_empty());
+    assert_eq!(end["usage"]["prompt_tokens"], 5);
 
     assert_eq!(host.shutdown(), SessionEnd::Shutdown);
 }
