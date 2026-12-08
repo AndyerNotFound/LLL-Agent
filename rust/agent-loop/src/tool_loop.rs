@@ -238,7 +238,7 @@ impl ToolLoop {
     /// every other call is a one-call fence, so a write never overlaps anything.
     fn batch_groups(context: &ToolContext, calls: &[ToolCall]) -> Vec<std::ops::Range<usize>> {
         if !context.config.respect_read_only {
-            return vec![0..calls.len()];
+            return std::iter::once(0..calls.len()).collect();
         }
 
         let reads = |index: usize| {
@@ -881,10 +881,9 @@ mod tests {
             ..AgentConfig::default()
         };
         let without_policy = runtime(off, tools.clone());
-        assert_eq!(
-            ToolLoop::batch_groups(&context(&without_policy), &calls),
-            vec![0usize..5]
-        );
+        let whole = ToolLoop::batch_groups(&context(&without_policy), &calls);
+        assert_eq!(whole.len(), 1, "the whole batch is one submission");
+        assert_eq!(whole[0], 0..calls.len());
 
         let on = AgentConfig {
             respect_read_only: true,
