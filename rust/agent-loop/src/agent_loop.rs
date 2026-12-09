@@ -1472,8 +1472,11 @@ mod tests {
             .filter(|text| text.contains("background task progress"))
             .collect();
         assert_eq!(progress.len(), 2, "both in-flight updates must be injected");
-        assert!(progress[0].contains("step 1"));
-        assert!(progress[1].contains("step 2"));
+        assert!(progress[0].contains(&format!("uid={}", record.uid)));
+        assert!(progress[0].contains("revision=1"));
+        assert!(progress[1].contains("revision=2"));
+        assert!(!progress[0].contains("step 1"));
+        assert!(!progress[1].contains("step 2"));
         assert!(
             contents
                 .iter()
@@ -1485,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn loop_injects_a_terminal_result_as_an_ordinary_message() {
+    fn loop_injects_a_minimal_terminal_notice_without_task_output() {
         let model = Arc::new(RecordingModel::new());
         let runtime = runtime_with(model.clone(), AgentConfig::default());
         let record = runtime.tasks().create(
@@ -1522,8 +1525,20 @@ mod tests {
         assert!(
             contents
                 .iter()
-                .any(|text| text.contains("all steps finished")),
-            "the completion message must carry the result"
+                .any(|text| text.contains(&format!("task_uid={}", record.uid))),
+            "the completion message must carry the opaque task handle"
+        );
+        assert!(
+            contents
+                .iter()
+                .any(|text| text.contains("status=completed")),
+            "the completion message must carry the task state"
+        );
+        assert!(
+            contents
+                .iter()
+                .all(|text| !text.contains("all steps finished")),
+            "task output must be read through the inspect tool"
         );
         assert_eq!(runtime.inbox().pending_status_count(), 0);
         assert_eq!(runtime.inbox().pending_message_count(), 0);

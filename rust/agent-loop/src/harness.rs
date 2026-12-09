@@ -135,22 +135,13 @@ impl Harness {
 }
 
 fn render_status_update(update: &TaskStatusUpdate) -> String {
-    let mut text = format!(
+    format!(
         "[background task progress] uid={} agent={} status={} revision={}",
         update.uid,
         update.agent_id,
         update.state.as_str(),
         update.revision
-    );
-    if let Some(note) = update.note.as_deref() {
-        text.push_str(&format!("\nprogress: {note}"));
-    }
-    if let Some(error) = update.error.as_deref() {
-        text.push_str(&format!("\nerror: {error}"));
-    } else if !update.result.is_empty() {
-        text.push_str(&format!("\nlatest: {}", update.result));
-    }
-    text
+    )
 }
 
 #[cfg(test)]
@@ -386,9 +377,9 @@ mod tests {
                 agent_id: "agent-a".into(),
                 state: TaskState::Running,
                 revision: 2,
-                note: Some("halfway".into()),
-                result: "latest output".into(),
-                error: None,
+                note: Some("private progress note".into()),
+                result: "private latest output".into(),
+                error: Some("private progress error".into()),
             },
             8,
         );
@@ -424,14 +415,67 @@ mod tests {
             .content
             .as_deref()
             .unwrap()
-            .contains("progress: halfway"));
+            .contains("uid=task-1"));
         assert!(messages[0]
             .content
             .as_deref()
             .unwrap()
-            .contains("latest: latest output"));
-        assert!(messages[1].content.as_deref().unwrap().contains("finished"));
+            .contains("status=running"));
+        assert!(!messages[0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("private progress note"));
+        assert!(!messages[0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("private latest output"));
+        assert!(!messages[0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("private progress error"));
+        assert!(messages[1]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("task_uid=task-2"));
+        assert!(messages[1]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("status=completed"));
+        assert!(!messages[1].content.as_deref().unwrap().contains("finished"));
         assert_eq!(inbox.pending_messages_for("session", "agent-b").len(), 1);
         assert!(Harness::collect_inbox(&inbox, "session", "agent-a").is_empty());
+    }
+
+    #[test]
+    fn errors_only_does_not_get_background_result_through_system_notice() {
+        let inbox = Inbox::new();
+        inbox.publish_terminal(crate::inbox::TaskSnapshot {
+            uid: "bg-secret".into(),
+            session_id: "session".into(),
+            parent_agent_id: "agent".into(),
+            kind: TaskKind::Background,
+            mode: TaskMode::Poll,
+            state: TaskState::Failed,
+            revision: 1,
+            result: "private command output".into(),
+            error: Some("private error path".into()),
+            label: "private label".into(),
+        });
+
+        let messages = Harness::collect_inbox(&inbox, "session", "agent");
+        let reduced = crate::tool_detail::sanitize_messages(&messages, ToolDetail::ErrorsOnly);
+
+        assert_eq!(reduced.len(), 1);
+        assert_eq!(reduced[0].role, crate::model::Role::System);
+        assert!(reduced[0].text().contains("task_uid=bg-secret"));
+        assert!(reduced[0].text().contains("status=failed"));
+        assert!(!reduced[0].text().contains("private command output"));
+        assert!(!reduced[0].text().contains("private error path"));
+        assert!(!reduced[0].text().contains("private label"));
     }
 }

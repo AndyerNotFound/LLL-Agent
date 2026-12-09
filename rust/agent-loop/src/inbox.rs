@@ -72,8 +72,8 @@ pub struct TaskStatusUpdate {
     pub error: Option<String>,
 }
 
-/// An ordinary inbox message. Terminal task results travel through this type, which is
-/// why they are indistinguishable from any other queued message once delivered.
+/// An ordinary inbox message. Background tasks contribute a minimal terminal notice,
+/// while completed sub-agents deliver their result through this type.
 #[derive(Clone, Debug)]
 pub struct InboxMessage {
     /// Stable sub-agent identity, absent for ordinary background tasks.
@@ -332,10 +332,10 @@ impl Inbox {
         true
     }
 
-    /// Queue the terminal result of a task as an ordinary message.
+    /// Queue a terminal notice for a background task or the result of a completed sub-agent.
     ///
     /// Idempotent per UID: the same task can never enqueue two completion messages.
-    /// Pending status updates for the task are dropped because the completion message
+    /// Pending status updates for the task are dropped because the completion notice
     /// already supersedes them.
     pub fn publish_terminal(&self, snapshot: TaskSnapshot) -> bool {
         self.publish_terminal_for_agent(snapshot, None)
@@ -736,6 +736,15 @@ impl Inbox {
 }
 
 fn terminal_content(snapshot: &TaskSnapshot, agent_uid: Option<&str>) -> String {
+    if snapshot.kind == TaskKind::Background {
+        // System messages bypass ToolDetail::ErrorsOnly. Leave task details for inspect.
+        return format!(
+            "[background task finished] task_uid={} status={}",
+            snapshot.uid,
+            snapshot.state.as_str(),
+        );
+    }
+
     let header = if let Some(agent_uid) = agent_uid {
         format!("[background task finished] uid={agent_uid} task_uid={} parent_uid={} kind={} mode={} status={} label={}",
             snapshot.uid, snapshot.parent_agent_id, snapshot.kind.as_str(), snapshot.mode.as_str(), snapshot.state.as_str(), serde_json::json!(&snapshot.label))
@@ -814,8 +823,9 @@ mod tests {
         assert!(!inbox.publish_terminal(done));
         let messages = inbox.drain_messages();
         assert_eq!(messages.len(), 1);
-        assert!(messages[0].content.contains("r3"));
+        assert!(messages[0].content.contains("task_uid=bg-1"));
         assert!(messages[0].content.contains("status=completed"));
+        assert!(!messages[0].content.contains("r3"));
         assert!(inbox.drain_messages().is_empty());
     }
 
