@@ -618,7 +618,10 @@ fn a_result_selector_narrows_the_request_view_and_never_reaches_the_tool() {
             .iter()
             .find(|message| message.tool_call_id.as_deref() == Some("c1"))
             .unwrap();
-        assert!(selected.text().contains("2: second line\n"), "{}", selected.text());
+        // 比較解析後的 content：外層是 JSON，逐字比對換行只會比到跳脫形式
+        let view: serde_json::Value =
+            serde_json::from_str(selected.text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(view["content"], "2: second line\n");
         assert!(!selected.text().contains("private line one"));
         assert!(!selected.text().contains("third line"));
         assert_eq!(
