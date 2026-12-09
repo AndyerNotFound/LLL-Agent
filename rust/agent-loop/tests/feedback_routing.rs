@@ -346,13 +346,19 @@ fn released_feedback_coexists_with_task_inbox() {
     assert_eq!(observations(&prompt[1..2])[0]["id"], json!(id));
     assert_eq!(prompt[2].role, Role::User);
     assert_eq!(prompt[2].content.as_deref(), Some("ordinary input"));
-    for (message, expected) in prompt[3..]
-        .iter()
-        .zip(["fixture progress", "terminal fixture"])
-    {
-        assert_eq!(message.role, Role::System);
-        assert!(message.content.as_deref().unwrap().contains(expected));
-    }
+    let progress = &prompt[3];
+    assert_eq!(progress.role, Role::System);
+    let progress_text = progress.content.as_deref().unwrap();
+    assert!(progress_text.contains("uid=linear-fixture"));
+    assert!(progress_text.contains("status=running"));
+    assert!(!progress_text.contains("fixture progress"));
+
+    let terminal = &prompt[4];
+    assert_eq!(terminal.role, Role::System);
+    let terminal_text = terminal.content.as_deref().unwrap();
+    assert!(terminal_text.contains("task_uid=terminal-fixture"));
+    assert!(terminal_text.contains("status=completed"));
+    assert!(!terminal_text.contains("terminal fixture"));
     assert_eq!(inbox.pending_message_count(), 0);
     assert_eq!(inbox.pending_status_count(), 0);
     assert_eq!(
