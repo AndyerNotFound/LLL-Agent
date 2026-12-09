@@ -144,6 +144,10 @@ pub(crate) fn without_result_selector(arguments: &Value) -> Value {
 }
 
 /// The selector a call attached to its arguments, if the model sent one.
+///
+/// Production code reads [`ToolCall::result_selector`](crate::model::ToolCall::result_selector)
+/// instead; this entry point exists for tests that start from raw arguments.
+#[cfg(test)]
 pub(crate) fn parse_selector(arguments: &Value) -> SelectorInput {
     match arguments
         .as_object()
@@ -547,7 +551,7 @@ fn json_size(value: &Value, limit: usize) -> Option<usize> {
     add_value(&mut size, value, limit).map(|()| size)
 }
 
-fn render_lines<'a>(selector: &Selector, part_index: usize, lines: Vec<(usize, &'a str)>) -> Value {
+fn render_lines(selector: &Selector, part_index: usize, lines: Vec<(usize, &str)>) -> Value {
     if lines.is_empty() {
         return status(selector, "no_match", None, part_index);
     }
