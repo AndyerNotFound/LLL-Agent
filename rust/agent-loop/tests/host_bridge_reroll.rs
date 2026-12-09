@@ -105,7 +105,9 @@ fn failed_child_reroll_returns_its_new_uid_before_a_continuation_can_run() {
             }
             "model_request" => {
                 assert_eq!(frame["model"], "retry-route");
-                assert!(frame["messages"].to_string().contains("continue after failure"));
+                assert!(frame["messages"]
+                    .to_string()
+                    .contains("continue after failure"));
                 continued_request = Some(frame);
             }
             "sub_agent_event" => {}

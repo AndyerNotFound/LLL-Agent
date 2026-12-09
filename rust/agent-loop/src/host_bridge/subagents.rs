@@ -90,15 +90,15 @@ impl HostSubAgents {
                     .runtime
                     .control_subagents_as_user(&self.session, &parent, request)
                     .and_then(|results| {
-                        if let Some(error) = results.iter().find_map(|result| result.error.clone()) {
+                        if let Some(error) = results.iter().find_map(|result| result.error.clone())
+                        {
                             return Err(error);
                         }
                         let target = results
                             .iter()
                             .find_map(|result| result.new_uid.as_deref())
                             .or(uid.as_deref());
-                        self.runtime
-                            .query_subagents(&self.session, &parent, target)
+                        self.runtime.query_subagents(&self.session, &parent, target)
                     });
                 (request_id, result)
             }
