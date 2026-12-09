@@ -391,7 +391,7 @@ mod tests {
             mode: TaskMode::Linear,
             state: TaskState::Completed,
             revision: 1,
-            result: "finished".into(),
+            result: "private terminal payload".into(),
             error: None,
             label: "job".into(),
         });
@@ -446,7 +446,11 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("status=completed"));
-        assert!(!messages[1].content.as_deref().unwrap().contains("finished"));
+        assert!(!messages[1]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("private terminal payload"));
         assert_eq!(inbox.pending_messages_for("session", "agent-b").len(), 1);
         assert!(Harness::collect_inbox(&inbox, "session", "agent-a").is_empty());
     }
