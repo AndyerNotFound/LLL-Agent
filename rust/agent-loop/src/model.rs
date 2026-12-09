@@ -134,7 +134,9 @@ impl ToolCall {
             return None;
         }
         let value: Value = serde_json::from_str(raw).ok()?;
-        value.get(crate::result_selector::RESULT_SELECTOR_KEY).cloned()
+        value
+            .get(crate::result_selector::RESULT_SELECTOR_KEY)
+            .cloned()
     }
 }
 
@@ -420,7 +422,10 @@ mod tests {
     fn the_result_selector_is_kept_on_the_wire_but_not_in_the_tool_arguments() {
         let raw = r#"{"text":"hello","result_selector":{"mode":"line_range","start_line":1,"end_line":1}}"#;
         let tool_call = call(raw);
-        assert_eq!(tool_call.function.arguments, raw, "replay keeps the exact wire form");
+        assert_eq!(
+            tool_call.function.arguments, raw,
+            "replay keeps the exact wire form"
+        );
         assert_eq!(
             tool_call.parsed_arguments().unwrap(),
             serde_json::json!({"text":"hello"})
@@ -429,10 +434,7 @@ mod tests {
             tool_call.result_selector().unwrap(),
             serde_json::json!({"mode":"line_range","start_line":1,"end_line":1})
         );
-        assert_eq!(
-            call(r#"{"text":"hello"}"#).result_selector(),
-            None
-        );
+        assert_eq!(call(r#"{"text":"hello"}"#).result_selector(), None);
         assert!(call("{not json").parsed_arguments().is_err());
         assert_eq!(call("").result_selector(), None);
     }

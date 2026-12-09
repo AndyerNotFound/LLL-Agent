@@ -611,9 +611,11 @@ fn a_result_selector_narrows_the_request_view_and_never_reaches_the_tool() {
         failed.text()
     );
 
-    for detail in [lll_agent_loop::ToolDetail::Full, lll_agent_loop::ToolDetail::ErrorsOnly] {
-        let projected =
-            lll_agent_loop::tool_detail::sanitize_messages(&transcript, detail);
+    for detail in [
+        lll_agent_loop::ToolDetail::Full,
+        lll_agent_loop::ToolDetail::ErrorsOnly,
+    ] {
+        let projected = lll_agent_loop::tool_detail::sanitize_messages(&transcript, detail);
         let selected = projected
             .iter()
             .find(|message| message.tool_call_id.as_deref() == Some("c1"))

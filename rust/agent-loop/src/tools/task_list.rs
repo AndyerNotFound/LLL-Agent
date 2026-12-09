@@ -155,7 +155,9 @@ impl Tool for UpdateTaskListTool {
         // this tool and would otherwise trip `deny_unknown_fields`.
         let args: UpdateTaskListArgs = call
             .parsed_arguments()
-            .and_then(|arguments| serde_json::from_value(arguments).map_err(|error| error.to_string()))
+            .and_then(|arguments| {
+                serde_json::from_value(arguments).map_err(|error| error.to_string())
+            })
             .map_err(|_| "invalid update_task_list arguments".to_string())?;
         let slot = context
             .runtime

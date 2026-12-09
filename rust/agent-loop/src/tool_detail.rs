@@ -200,7 +200,10 @@ fn selectors_for(messages: &[Message]) -> HashMap<String, VecDeque<SelectorInput
             let selector = call
                 .result_selector()
                 .map_or(SelectorInput::Missing, |raw| parse_selector_value(&raw));
-            selectors.entry(call.id.clone()).or_default().push_back(selector);
+            selectors
+                .entry(call.id.clone())
+                .or_default()
+                .push_back(selector);
         }
     }
     selectors
@@ -232,10 +235,7 @@ fn apply_selector(
         return false;
     };
     if matches!(input, SelectorInput::Missing)
-        || message
-            .content
-            .as_deref()
-            .is_some_and(is_error_content)
+        || message.content.as_deref().is_some_and(is_error_content)
     {
         return false;
     }
@@ -409,10 +409,9 @@ mod tests {
             let Cow::Owned(reduced) = sanitize_messages(&messages, detail) else {
                 panic!("a selected call must narrow the request view in {detail:?}");
             };
-            let selected: Value = serde_json::from_str(
-                reduced[1].text().strip_prefix("OK: ").expect("OK prefix"),
-            )
-            .unwrap();
+            let selected: Value =
+                serde_json::from_str(reduced[1].text().strip_prefix("OK: ").expect("OK prefix"))
+                    .unwrap();
             assert_eq!(selected["kind"], "result_selection");
             assert_eq!(selected["status"], "selected");
             assert_eq!(selected["mode"], "line_range");
@@ -432,19 +431,17 @@ mod tests {
 
     #[test]
     fn reused_call_ids_consume_selectors_in_occurrence_order_after_errors() {
-        let first = selected_call(
-            "same",
-            json!({"mode":"line_match","field":"first"}),
-        );
-        let second = selected_call(
-            "same",
-            json!({"mode":"line_match","field":"second"}),
-        );
+        let first = selected_call("same", json!({"mode":"line_match","field":"first"}));
+        let second = selected_call("same", json!({"mode":"line_match","field":"second"}));
         let messages = vec![
             Message::assistant_calls(None, vec![first]),
             Message::tool("same", "read_file", "ERROR: first call failed"),
             Message::assistant_calls(None, vec![second]),
-            Message::tool("same", "read_file", "first line\nsecond wanted\nprivate line"),
+            Message::tool(
+                "same",
+                "read_file",
+                "first line\nsecond wanted\nprivate line",
+            ),
         ];
 
         let Cow::Owned(projected) = sanitize_messages(&messages, ToolDetail::Full) else {
@@ -460,10 +457,7 @@ mod tests {
     #[test]
     fn a_missing_selector_keeps_its_slot_before_a_reused_id_with_a_selector() {
         let messages = vec![
-            Message::assistant_calls(
-                None,
-                vec![call(r#"{"path":"first.md"}"#)],
-            ),
+            Message::assistant_calls(None, vec![call(r#"{"path":"first.md"}"#)]),
             Message::tool("call-1", "read_file", "OK: first full result"),
             Message::assistant_calls(
                 None,
@@ -472,7 +466,11 @@ mod tests {
                     json!({"mode":"line_range","start_line":2,"end_line":2}),
                 )],
             ),
-            Message::tool("call-1", "read_file", "OK: private first\nwanted second\nprivate third"),
+            Message::tool(
+                "call-1",
+                "read_file",
+                "OK: private first\nwanted second\nprivate third",
+            ),
         ];
 
         let Cow::Owned(projected) = sanitize_messages(&messages, ToolDetail::Full) else {
@@ -517,13 +515,12 @@ mod tests {
         let Cow::Owned(reduced) = sanitize_messages(&messages, ToolDetail::Full) else {
             panic!("selectors are present");
         };
-        let invalid: Value = serde_json::from_str(reduced[1].text().strip_prefix("OK: ").unwrap()).unwrap();
+        let invalid: Value =
+            serde_json::from_str(reduced[1].text().strip_prefix("OK: ").unwrap()).unwrap();
         assert_eq!(invalid["status"], "invalid_selector");
-        assert_eq!(
-            invalid["error"],
-            "choose_exactly_one_of_field_or_regex"
-        );
-        let missing: Value = serde_json::from_str(reduced[2].text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(invalid["error"], "choose_exactly_one_of_field_or_regex");
+        let missing: Value =
+            serde_json::from_str(reduced[2].text().strip_prefix("OK: ").unwrap()).unwrap();
         assert_eq!(missing["status"], "no_match");
         assert!(missing.get("content").is_none());
         assert!(!reduced[1].text().contains("private body"));
@@ -535,7 +532,10 @@ mod tests {
         let messages = vec![
             Message::assistant_calls(
                 None,
-                vec![selected_call("c1", json!({"mode":"json_pointer","pointer":"/text"}))],
+                vec![selected_call(
+                    "c1",
+                    json!({"mode":"json_pointer","pointer":"/text"}),
+                )],
             ),
             Message::tool(
                 "c1",

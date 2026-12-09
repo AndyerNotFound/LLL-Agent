@@ -408,7 +408,12 @@ fn select_text_part(content: &str, part_index: Option<usize>) -> Result<String, 
             parts.iter().any(|part| {
                 part.get("type")
                     .and_then(Value::as_str)
-                    .is_some_and(|kind| matches!(kind, "text" | "image" | "audio" | "resource" | "resource_link"))
+                    .is_some_and(|kind| {
+                        matches!(
+                            kind,
+                            "text" | "image" | "audio" | "resource" | "resource_link"
+                        )
+                    })
             })
         });
     if let Some(parts) = parts {
@@ -468,21 +473,31 @@ fn pointer_tokens(pointer: &str) -> Result<Vec<String>, ()> {
 }
 
 fn walk_pointer<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
-    tokens.iter().try_fold(root, |current, token| match current {
-        Value::Object(object) => object.get(token),
-        Value::Array(array) => {
-            if token.len() > 1 && token.starts_with('0') {
-                return None;
+    tokens
+        .iter()
+        .try_fold(root, |current, token| match current {
+            Value::Object(object) => object.get(token),
+            Value::Array(array) => {
+                if token.len() > 1 && token.starts_with('0') {
+                    return None;
+                }
+                token
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| array.get(index))
             }
-            token.parse::<usize>().ok().and_then(|index| array.get(index))
-        }
-        _ => None,
-    })
+            _ => None,
+        })
 }
 
 /// One selected view. Both the text and the JSON-pointer paths build it here so the envelope
 /// is measured and produced by the same code.
-fn selected_json(selector: &Selector, part_index: usize, content: &Value, truncated: bool) -> Value {
+fn selected_json(
+    selector: &Selector,
+    part_index: usize,
+    content: &Value,
+    truncated: bool,
+) -> Value {
     json!({
         "kind":"result_selection",
         "status":"selected",
@@ -591,7 +606,12 @@ fn render_lines(selector: &Selector, part_index: usize, lines: Vec<(usize, &str)
     }
 }
 
-fn selected_lines(selector: &Selector, part_index: usize, content: String, truncated: bool) -> Value {
+fn selected_lines(
+    selector: &Selector,
+    part_index: usize,
+    content: String,
+    truncated: bool,
+) -> Value {
     selected_json(selector, part_index, &Value::String(content), truncated)
 }
 
@@ -635,7 +655,10 @@ mod tests {
             "path":"/tmp/result.json",
             "result_selector":{"mode":"json_pointer","pointer":"/answer"}
         });
-        assert_eq!(without_result_selector(&arguments), json!({"path":"/tmp/result.json"}));
+        assert_eq!(
+            without_result_selector(&arguments),
+            json!({"path":"/tmp/result.json"})
+        );
     }
 
     #[test]
@@ -681,10 +704,8 @@ mod tests {
                 part_index: None,
             })
         );
-        let invalid_regex = select_result(
-            "alpha",
-            &selector(json!({"mode":"line_match","regex":"["})),
-        );
+        let invalid_regex =
+            select_result("alpha", &selector(json!({"mode":"line_match","regex":"["})));
         assert_eq!(invalid_regex["error"], "invalid_regex");
     }
 
@@ -693,7 +714,8 @@ mod tests {
         let content = json!({"content":[
             {"type":"image","data":"private"},
             {"type":"text","text":"wanted"}
-        ]}).to_string();
+        ]})
+        .to_string();
         let missing = select_result(
             &content,
             &selector(json!({"mode":"line_range","start_line":1,"end_line":1})),
@@ -718,11 +740,11 @@ mod tests {
 
     #[test]
     fn line_matches_are_capped_at_whole_lines_within_the_byte_budget() {
-        let body = (1..=150).map(|n| format!("hit {n}")).collect::<Vec<_>>().join("\n");
-        let selected = select_result(
-            &body,
-            &selector(json!({"mode":"line_match","field":"hit"})),
-        );
+        let body = (1..=150)
+            .map(|n| format!("hit {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let selected = select_result(&body, &selector(json!({"mode":"line_match","field":"hit"})));
         assert_eq!(selected["status"], "selected");
         assert_eq!(selected["truncated"], true);
         let content = selected["content"].as_str().unwrap();
@@ -731,10 +753,7 @@ mod tests {
 
         // One very long line exceeds the output budget on its own; nothing partial leaks.
         let long = format!("short\n{}", "x".repeat(MAX_OUTPUT_BYTES));
-        let oversized = select_result(
-            &long,
-            &selector(json!({"mode":"line_match","regex":"."})),
-        );
+        let oversized = select_result(&long, &selector(json!({"mode":"line_match","regex":"."})));
         assert_eq!(oversized["truncated"], true);
         let content = oversized["content"].as_str().unwrap();
         assert!(content.contains("1: short\n"));
@@ -757,7 +776,10 @@ mod tests {
 
     #[test]
     fn invalid_selectors_name_the_problem_without_echoing_the_request() {
-        assert_eq!(selector(json!("lines")), SelectorInput::Invalid("selector_must_be_an_object"));
+        assert_eq!(
+            selector(json!("lines")),
+            SelectorInput::Invalid("selector_must_be_an_object")
+        );
         assert_eq!(selector(json!({})), SelectorInput::Invalid("mode_required"));
         assert_eq!(
             selector(json!({"mode":"pages"})),
