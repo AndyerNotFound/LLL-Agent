@@ -495,7 +495,8 @@ mod tests {
             ),
         ];
         let request = CompactionPlanner::summary_request(&[], &region, 4096);
-        let body = request[1].text();
+        // 空 head 时摘要请求只有一条 user 消息，正文就在里面
+        let body = request[0].text();
         assert!(body.contains("2: kept line two"));
         assert!(!body.contains("private line one"), "{body}");
         assert!(!body.contains("private line three"), "{body}");

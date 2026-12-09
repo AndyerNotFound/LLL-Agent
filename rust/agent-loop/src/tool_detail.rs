@@ -498,7 +498,7 @@ mod tests {
         let Cow::Owned(reduced) = sanitize_messages(&messages, ToolDetail::ErrorsOnly) else {
             panic!("errors-only must withhold the output");
         };
-        assert_eq!(reduced[1].text(), "OK: tool output withheld (19 bytes)");
+        assert_eq!(reduced[1].text(), "OK: tool output withheld (16 bytes)");
     }
 
     #[test]

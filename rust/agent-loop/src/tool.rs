@@ -452,7 +452,12 @@ mod tests {
             .expect("selector property");
         assert_eq!(properties.len(), 2);
         assert_eq!(schema.parameters["required"], serde_json::json!(["text"]));
-        assert_eq!(schema.parameters["additionalProperties"], false);
+        // 外層 schema 照原樣保留：EchoTool 沒宣告 additionalProperties，包裝層不能替它發明一個
+        assert!(
+            schema.parameters.get("additionalProperties").is_none(),
+            "the wrapper must not invent outer keywords: {}",
+            schema.parameters
+        );
         assert_eq!(selector["type"], "object");
         assert_eq!(selector["additionalProperties"], false);
         assert_eq!(selector["required"], json!(["mode"]));
