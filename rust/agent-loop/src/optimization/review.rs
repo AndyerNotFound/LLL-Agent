@@ -84,12 +84,16 @@ impl ReviewLedger {
     }
 
     pub(super) fn accept(&mut self, call: &ToolCall) -> Result<(String, u8), &'static str> {
-        let raw = &call.function.arguments;
-        if raw.len() > 1024 {
+        // The parsed form omits the framework's result selector, which is not a review
+        // field and should not count against this tool's own argument budget.
+        let arguments = call
+            .parsed_arguments()
+            .map_err(|_| "expected call_id and integer estimated_cost")?;
+        if arguments.to_string().len() > 1024 {
             return Err("review arguments exceed the size limit");
         }
-        let review: Review =
-            serde_json::from_str(raw).map_err(|_| "expected call_id and integer estimated_cost")?;
+        let review: Review = serde_json::from_value(arguments)
+            .map_err(|_| "expected call_id and integer estimated_cost")?;
         if !(1..=MAX_COST).contains(&review.estimated_cost) || !valid_id(&review.call_id) {
             return Err("expected a valid call_id and estimated_cost from 1 to 8");
         }

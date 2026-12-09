@@ -67,7 +67,10 @@ impl Optimizer {
                     .iter()
                     .all(|schema| name(schema) != Some(REVIEW_TOOL));
             if self.review_enabled {
-                schemas.push(review::schema().wire());
+                let mut review_schema = review::schema();
+                review_schema.parameters =
+                    crate::result_selector::schema_with_result_selector(&review_schema.parameters);
+                schemas.push(review_schema.wire());
             }
             self.base = Some(schemas);
         }

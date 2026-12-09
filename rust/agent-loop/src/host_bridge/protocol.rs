@@ -548,6 +548,11 @@ pub struct ToolRequest {
     pub call_id: String,
     pub name: String,
     pub arguments: Value,
+    /// The `result_selector` the model attached to this call, removed from `arguments`
+    /// so the host tool never sees a framework field. When present, the host answers
+    /// with the unfiltered result; the requesting side narrows it to this selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_selector: Option<Value>,
     /// How long the bridge will wait. The host should stop at this deadline.
     pub timeout_millis: u64,
 }
@@ -770,6 +775,35 @@ mod tests {
         assert_eq!(request.root, "/tmp/w");
         assert!(request.max_read_bytes.is_none());
         assert!(!request.strict);
+    }
+
+    #[test]
+    fn a_tool_request_keeps_the_selector_separate_from_tool_arguments() {
+        let selector = json!({"mode":"line_range","start_line":2,"end_line":4});
+        let request = ToolRequest {
+            model: "host".into(),
+            agent_uid: "agent".into(),
+            depth: 0,
+            id: "tool-1".into(),
+            call_id: "call-1".into(),
+            name: "read_file".into(),
+            arguments: json!({"path":"notes.md"}),
+            result_selector: Some(selector.clone()),
+            timeout_millis: 1000,
+        };
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: ToolRequest = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(decoded.arguments, json!({"path":"notes.md"}));
+        assert_eq!(decoded.result_selector, Some(selector));
+
+        let without_selector = ToolRequest {
+            result_selector: None,
+            ..request
+        };
+        assert!(!serde_json::to_string(&without_selector)
+            .unwrap()
+            .contains("result_selector"));
     }
 
     #[test]

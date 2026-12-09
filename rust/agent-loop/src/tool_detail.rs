@@ -15,8 +15,10 @@
 //! and local compaction, task criteria and the optimizer keep their full copies.
 
 use crate::model::{Message, Role, ToolCall};
+use crate::result_selector::{parse_selector_value, select_result, SelectorInput};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
 
 /// Longest re-serialized argument body kept for a provider that withholds details.
 ///
@@ -116,8 +118,14 @@ pub(crate) fn take_arguments(call: &ToolCall, detail: ToolDetail) -> String {
 ///
 /// Returns a borrowed slice when nothing needs to change, so the normal path does
 /// not clone the transcript.
+///
+/// A tool call that asked for a `result_selector` is answered with its selection view
+/// in every mode: the model explicitly narrowed the result, and that view is already
+/// bounded. Error results are never filtered.
 pub fn sanitize_messages(messages: &[Message], detail: ToolDetail) -> Cow<'_, [Message]> {
-    if detail.keeps_successful_output() {
+    let mut selectors = selectors_for(messages);
+    let needs_selector = has_selectors(&selectors);
+    if detail.keeps_successful_output() && !needs_selector {
         return Cow::Borrowed(messages);
     }
     let needs_reduction = messages.iter().any(|message| match message.role {
@@ -128,20 +136,25 @@ pub fn sanitize_messages(messages: &[Message], detail: ToolDetail) -> Cow<'_, [M
             .is_some_and(|content| !is_error_content(content)),
         _ => false,
     });
-    if !needs_reduction {
+    if !needs_reduction && !needs_selector {
         return Cow::Borrowed(messages);
     }
     let mut reduced = messages.to_vec();
     for message in &mut reduced {
         match message.role {
             Role::Assistant => {
-                for call in &mut message.tool_calls {
-                    call.function.arguments = partial_arguments(&call.function.arguments);
+                if !detail.keeps_successful_output() {
+                    for call in &mut message.tool_calls {
+                        call.function.arguments = partial_arguments(&call.function.arguments);
+                    }
                 }
             }
             Role::Tool => {
+                if apply_selector(message, &mut selectors) {
+                    continue;
+                }
                 let keep = message.content.as_deref().is_some_and(is_error_content);
-                if !keep {
+                if !keep && !detail.keeps_successful_output() {
                     message.content = Some(format!(
                         "OK: tool output withheld ({} bytes)",
                         message.text().len()
@@ -154,10 +167,92 @@ pub fn sanitize_messages(messages: &[Message], detail: ToolDetail) -> Cow<'_, [M
     Cow::Owned(reduced)
 }
 
+/// Apply only the per-call result selector, leaving every other message untouched.
+///
+/// Compaction renders tool results into a summarization prompt, which bypasses the
+/// request-level reduction; the summary must describe the selected view, not the
+/// unfiltered output.
+pub(crate) fn apply_result_selectors(messages: &[Message]) -> Cow<'_, [Message]> {
+    let mut selectors = selectors_for(messages);
+    if !has_selectors(&selectors) {
+        return Cow::Borrowed(messages);
+    }
+    let mut projected = messages.to_vec();
+    let mut changed = false;
+    for message in &mut projected {
+        changed |= apply_selector(message, &mut selectors);
+    }
+    if changed {
+        Cow::Owned(projected)
+    } else {
+        Cow::Borrowed(messages)
+    }
+}
+
+/// Each call's selector in occurrence order, keyed by call id.
+///
+/// Missing selectors occupy a queue slot too, so a reused id cannot borrow a later
+/// call's selector. Tool replies consume one slot whether they succeeded or failed.
+fn selectors_for(messages: &[Message]) -> HashMap<String, VecDeque<SelectorInput>> {
+    let mut selectors: HashMap<String, VecDeque<SelectorInput>> = HashMap::new();
+    for message in messages {
+        for call in &message.tool_calls {
+            let selector = call
+                .result_selector()
+                .map_or(SelectorInput::Missing, |raw| parse_selector_value(&raw));
+            selectors.entry(call.id.clone()).or_default().push_back(selector);
+        }
+    }
+    selectors
+}
+
+fn has_selectors(selectors: &HashMap<String, VecDeque<SelectorInput>>) -> bool {
+    selectors
+        .values()
+        .flatten()
+        .any(|selector| !matches!(selector, SelectorInput::Missing))
+}
+
+/// Rewrite one tool message to the view its call selected.
+///
+/// A failure consumes its call's selector while keeping the failure text intact.
+fn apply_selector(
+    message: &mut Message,
+    selectors: &mut HashMap<String, VecDeque<SelectorInput>>,
+) -> bool {
+    if message.role != Role::Tool {
+        return false;
+    }
+    let Some(input) = message
+        .tool_call_id
+        .as_deref()
+        .and_then(|id| selectors.get_mut(id))
+        .and_then(VecDeque::pop_front)
+    else {
+        return false;
+    };
+    if matches!(input, SelectorInput::Missing)
+        || message
+            .content
+            .as_deref()
+            .is_some_and(is_error_content)
+    {
+        return false;
+    }
+    let content = message.text();
+    let (prefix, body) = match content.strip_prefix("OK: ") {
+        Some(rest) => ("OK: ", rest),
+        None => ("", content),
+    };
+    message.content = Some(format!("{prefix}{}", select_result(body, &input)));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::FunctionCall;
+    use serde_json::json;
 
     fn call(arguments: &str) -> ToolCall {
         ToolCall {
@@ -275,5 +370,192 @@ mod tests {
             "OK: tool output withheld (10 bytes)"
         );
         assert_eq!(take_text("OK: shown", false, ToolDetail::Full), "OK: shown");
+    }
+
+    fn selected_call(id: &str, selector: Value) -> ToolCall {
+        let mut arguments = json!({"path":"notes.md"});
+        arguments["result_selector"] = selector;
+        ToolCall {
+            id: id.into(),
+            kind: "function".into(),
+            function: FunctionCall {
+                name: "read_file".into(),
+                arguments: arguments.to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_selected_result_is_narrowed_in_both_detail_modes_and_errors_are_kept() {
+        let messages = vec![
+            Message::assistant_calls(
+                None,
+                vec![
+                    selected_call(
+                        "c1",
+                        json!({"mode":"line_range","start_line":2,"end_line":2}),
+                    ),
+                    selected_call("c2", json!({"mode":"line_match","field":"x"})),
+                ],
+            ),
+            Message::tool(
+                "c1",
+                "read_file",
+                "OK: private first\nwanted second\nprivate third",
+            ),
+            Message::tool("c2", "read_file", "ERROR: missing file"),
+        ];
+        for detail in [ToolDetail::Full, ToolDetail::ErrorsOnly] {
+            let Cow::Owned(reduced) = sanitize_messages(&messages, detail) else {
+                panic!("a selected call must narrow the request view in {detail:?}");
+            };
+            let selected: Value = serde_json::from_str(
+                reduced[1].text().strip_prefix("OK: ").expect("OK prefix"),
+            )
+            .unwrap();
+            assert_eq!(selected["kind"], "result_selection");
+            assert_eq!(selected["status"], "selected");
+            assert_eq!(selected["mode"], "line_range");
+            assert_eq!(selected["content"], "2: wanted second\n");
+            assert_eq!(
+                reduced[2].text(),
+                "ERROR: missing file",
+                "a failure that asked for a selection keeps its error text"
+            );
+            assert_eq!(
+                reduced[0].tool_calls[1].function.arguments,
+                messages[0].tool_calls[1].function.arguments,
+                "the call keeps its selector on the wire for replay"
+            );
+        }
+    }
+
+    #[test]
+    fn reused_call_ids_consume_selectors_in_occurrence_order_after_errors() {
+        let first = selected_call(
+            "same",
+            json!({"mode":"line_match","field":"first"}),
+        );
+        let second = selected_call(
+            "same",
+            json!({"mode":"line_match","field":"second"}),
+        );
+        let messages = vec![
+            Message::assistant_calls(None, vec![first]),
+            Message::tool("same", "read_file", "ERROR: first call failed"),
+            Message::assistant_calls(None, vec![second]),
+            Message::tool("same", "read_file", "first line\nsecond wanted\nprivate line"),
+        ];
+
+        let Cow::Owned(projected) = sanitize_messages(&messages, ToolDetail::Full) else {
+            panic!("the second result must be selected");
+        };
+
+        assert_eq!(projected[1].text(), "ERROR: first call failed");
+        let selected: Value = serde_json::from_str(projected[3].text()).unwrap();
+        assert_eq!(selected["status"], "selected");
+        assert_eq!(selected["content"], "2: second wanted\n");
+    }
+
+    #[test]
+    fn a_missing_selector_keeps_its_slot_before_a_reused_id_with_a_selector() {
+        let messages = vec![
+            Message::assistant_calls(
+                None,
+                vec![call(r#"{"path":"first.md"}"#)],
+            ),
+            Message::tool("call-1", "read_file", "OK: first full result"),
+            Message::assistant_calls(
+                None,
+                vec![selected_call(
+                    "call-1",
+                    json!({"mode":"line_range","start_line":2,"end_line":2}),
+                )],
+            ),
+            Message::tool("call-1", "read_file", "OK: private first\nwanted second\nprivate third"),
+        ];
+
+        let Cow::Owned(projected) = sanitize_messages(&messages, ToolDetail::Full) else {
+            panic!("the second result must be selected");
+        };
+
+        assert_eq!(projected[1].text(), "OK: first full result");
+        let selected: Value =
+            serde_json::from_str(projected[3].text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(selected["content"], "2: wanted second\n");
+    }
+
+    #[test]
+    fn a_call_without_a_selector_keeps_the_detail_policy() {
+        let messages = vec![
+            Message::assistant_calls(None, vec![call(r#"{"path":"notes.md"}"#)]),
+            Message::tool("call-1", "read_file", "OK: private body"),
+        ];
+        let Cow::Borrowed(borrowed) = sanitize_messages(&messages, ToolDetail::Full) else {
+            panic!("nothing to change in full mode");
+        };
+        assert_eq!(borrowed[1].text(), "OK: private body");
+        let Cow::Owned(reduced) = sanitize_messages(&messages, ToolDetail::ErrorsOnly) else {
+            panic!("errors-only must withhold the output");
+        };
+        assert_eq!(reduced[1].text(), "OK: tool output withheld (19 bytes)");
+    }
+
+    #[test]
+    fn an_invalid_selector_or_a_missing_match_never_falls_back_to_the_output() {
+        let messages = vec![
+            Message::assistant_calls(
+                None,
+                vec![
+                    selected_call("c1", json!({"mode":"line_match"})),
+                    selected_call("c2", json!({"mode":"line_match","field":"absent"})),
+                ],
+            ),
+            Message::tool("c1", "read_file", "OK: private body"),
+            Message::tool("c2", "read_file", "OK: private body"),
+        ];
+        let Cow::Owned(reduced) = sanitize_messages(&messages, ToolDetail::Full) else {
+            panic!("selectors are present");
+        };
+        let invalid: Value = serde_json::from_str(reduced[1].text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(invalid["status"], "invalid_selector");
+        assert_eq!(
+            invalid["error"],
+            "choose_exactly_one_of_field_or_regex"
+        );
+        let missing: Value = serde_json::from_str(reduced[2].text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(missing["status"], "no_match");
+        assert!(missing.get("content").is_none());
+        assert!(!reduced[1].text().contains("private body"));
+        assert!(!reduced[2].text().contains("private body"));
+    }
+
+    #[test]
+    fn result_selectors_are_projected_without_the_detail_reduction() {
+        let messages = vec![
+            Message::assistant_calls(
+                None,
+                vec![selected_call("c1", json!({"mode":"json_pointer","pointer":"/text"}))],
+            ),
+            Message::tool(
+                "c1",
+                "read_file",
+                "OK: {\"path\":\"notes.md\",\"text\":\"kept line\"}",
+            ),
+        ];
+        let Cow::Owned(projected) = apply_result_selectors(&messages) else {
+            panic!("a selector is present");
+        };
+        let selected: Value =
+            serde_json::from_str(projected[1].text().strip_prefix("OK: ").unwrap()).unwrap();
+        assert_eq!(selected["content"], "kept line");
+        assert_eq!(
+            projected[0].tool_calls[0].function.arguments,
+            messages[0].tool_calls[0].function.arguments
+        );
+        assert!(matches!(
+            apply_result_selectors(&[Message::tool("c1", "read_file", "OK: plain")]),
+            Cow::Borrowed(_)
+        ));
     }
 }

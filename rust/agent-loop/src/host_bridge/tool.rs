@@ -15,6 +15,7 @@ use super::channel::{Channel, ChannelError};
 use super::protocol::{BridgeFrame, HostAnswer, HostToolSpec, ToolRequest};
 use crate::model::ToolCall;
 use crate::tool::{Tool, ToolContext, ToolResult, ToolSchema};
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,6 +48,31 @@ impl HostTool {
     pub fn name(&self) -> &str {
         &self.spec.name
     }
+
+    /// The frame this tool sends for one call.
+    ///
+    /// `arguments` are already stripped of the framework's `result_selector`; the selector
+    /// travels beside them so the host can answer with the unfiltered result while the
+    /// requesting side narrows it to the selection.
+    fn build_request(
+        &self,
+        context: &ToolContext,
+        call: &ToolCall,
+        arguments: Value,
+        id: String,
+    ) -> ToolRequest {
+        ToolRequest {
+            id,
+            model: context.config.model.clone(),
+            agent_uid: context.agent_id.clone(),
+            depth: context.depth,
+            call_id: call.id.clone(),
+            name: self.spec.name.clone(),
+            arguments,
+            result_selector: call.result_selector(),
+            timeout_millis: self.timeout.as_millis() as u64,
+        }
+    }
 }
 
 impl Tool for HostTool {
@@ -75,16 +101,8 @@ impl Tool for HostTool {
             self.spec.name,
             self.sequence.fetch_add(1, Ordering::Relaxed)
         );
-        let frame = BridgeFrame::ToolRequest(ToolRequest {
-            id: id.clone(),
-            model: context.config.model.clone(),
-            agent_uid: context.agent_id.clone(),
-            depth: context.depth,
-            call_id: call.id.clone(),
-            name: self.spec.name.clone(),
-            arguments,
-            timeout_millis: self.timeout.as_millis() as u64,
-        });
+        let frame =
+            BridgeFrame::ToolRequest(self.build_request(context, call, arguments, id.clone()));
         match self.channel.request_with_timeout(
             &frame,
             &id,
@@ -296,6 +314,38 @@ mod tests {
         let mut registered = registry.names();
         registered.sort();
         assert_eq!(registered, vec!["ask_user", "chart_display"]);
+    }
+
+    #[test]
+    fn a_selector_travels_beside_the_arguments_and_never_inside_them() {
+        let tool = HostTool::new(spec("read_file"), closed_channel(), DEFAULT_TOOL_TIMEOUT);
+        let call = ToolCall {
+            id: "c1".into(),
+            kind: "function".into(),
+            function: crate::model::FunctionCall {
+                name: "read_file".into(),
+                arguments: json!({
+                    "path": "notes.md",
+                    "result_selector": {"mode":"line_range","start_line":2,"end_line":2}
+                })
+                .to_string(),
+            },
+        };
+        let arguments = call.parsed_arguments().unwrap();
+        let request =
+            tool.build_request(&test_context(), &call, arguments, "tool-read_file-1".into());
+
+        assert_eq!(request.arguments, json!({"path": "notes.md"}));
+        assert_eq!(
+            request.result_selector,
+            Some(json!({"mode":"line_range","start_line":2,"end_line":2}))
+        );
+        let wire = serde_json::to_value(&request).unwrap();
+        assert!(
+            wire["arguments"].get("result_selector").is_none(),
+            "the host tool must not receive a framework field as an argument"
+        );
+        assert_eq!(wire["result_selector"]["mode"], "line_range");
     }
 
     fn test_context() -> ToolContext {

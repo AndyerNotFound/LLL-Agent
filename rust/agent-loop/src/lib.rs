@@ -37,6 +37,8 @@ pub mod openai;
 pub mod optimization;
 pub mod outbox;
 pub mod providers;
+/// Shared per-call result selector; tool schemas and request projection use it.
+mod result_selector;
 pub mod subagent;
 pub mod task;
 pub mod task_key;

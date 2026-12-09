@@ -151,7 +151,11 @@ impl Tool for UpdateTaskListTool {
     }
 
     fn execute(&self, context: &ToolContext, call: &ToolCall) -> Result<ToolResult, String> {
-        let args: UpdateTaskListArgs = serde_json::from_str(&call.function.arguments)
+        // The parsed form omits the framework's result selector, which is not a field of
+        // this tool and would otherwise trip `deny_unknown_fields`.
+        let args: UpdateTaskListArgs = call
+            .parsed_arguments()
+            .and_then(|arguments| serde_json::from_value(arguments).map_err(|error| error.to_string()))
             .map_err(|_| "invalid update_task_list arguments".to_string())?;
         let slot = context
             .runtime

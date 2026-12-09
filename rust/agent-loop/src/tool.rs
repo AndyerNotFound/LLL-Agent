@@ -336,12 +336,19 @@ impl ToolRegistry {
         }
     }
 
+    /// Every tool definition sent to a model carries the same optional result selector,
+    /// so a newly registered tool needs no selector-specific code.
     pub fn schemas(&self) -> Vec<ToolSchema> {
         self.tools
             .read()
             .expect("tool registry poisoned")
             .values()
-            .map(|tool| tool.schema())
+            .map(|tool| {
+                let mut schema = tool.schema();
+                schema.parameters =
+                    crate::result_selector::schema_with_result_selector(&schema.parameters);
+                schema
+            })
             .collect()
     }
 
@@ -430,5 +437,26 @@ mod tests {
                 .as_deref(),
             Some("bg-1")
         );
+    }
+
+    #[test]
+    fn every_registered_tool_offers_the_result_selector() {
+        let tools = ToolRegistry::new();
+        tools.register(crate::tools::EchoTool);
+        let schema = tools.schemas().remove(0);
+        let properties = schema.parameters["properties"]
+            .as_object()
+            .expect("object properties");
+        let selector = properties
+            .get(crate::result_selector::RESULT_SELECTOR_KEY)
+            .expect("selector property");
+        assert_eq!(properties.len(), 2);
+        assert_eq!(schema.parameters["required"], serde_json::json!(["text"]));
+        assert_eq!(schema.parameters["additionalProperties"], false);
+        assert_eq!(selector["type"], "object");
+        assert_eq!(selector["additionalProperties"], false);
+        assert_eq!(selector["required"], json!(["mode"]));
+        assert_eq!(selector["properties"]["mode"]["enum"][0], "json_pointer");
+        assert_eq!(selector["properties"]["mode"]["enum"][2], "line_match");
     }
 }

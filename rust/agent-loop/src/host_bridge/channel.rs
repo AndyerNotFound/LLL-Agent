@@ -474,6 +474,7 @@ mod tests {
                     call_id: "c1".into(),
                     name: "echo".into(),
                     arguments: json!({}),
+                    result_selector: None,
                     timeout_millis: 1000,
                 }),
                 "t1",

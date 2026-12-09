@@ -222,6 +222,11 @@ impl CompactionPlanner {
     pub fn summary_request(head: &[Message], region: &[Message], budget: usize) -> Vec<Message> {
         let mut messages = head.to_vec();
         let budget = budget.max(MIN_SUMMARY_BUDGET);
+        // A tool call may have asked for a selected view of its result. The summary must
+        // describe what the model was shown, not the unfiltered output that the
+        // request-level reduction would otherwise withhold.
+        let selected = crate::tool_detail::apply_result_selectors(region);
+        let region: &[Message] = &selected;
         let mut body = String::new();
         let mut used = 0usize;
         let mut clipped = false;
@@ -465,5 +470,34 @@ mod tests {
         assert_eq!(message.name.as_deref(), Some(COMPACTION_SUMMARY_NAME));
         assert!(message.text().contains("kept facts"));
         assert!(!message.text().contains("  kept facts  "));
+    }
+
+    #[test]
+    fn the_summary_request_shows_the_selected_view_not_the_unfiltered_result() {
+        let call = ToolCall {
+            id: "c1".into(),
+            kind: "function".into(),
+            function: FunctionCall {
+                name: "read_file".into(),
+                arguments: json!({
+                    "path": "notes.md",
+                    "result_selector": {"mode": "line_range", "start_line": 2, "end_line": 2}
+                })
+                .to_string(),
+            },
+        };
+        let region = vec![
+            Message::assistant_calls(None, vec![call]),
+            Message::tool(
+                "c1",
+                "read_file",
+                "OK: private line one\nkept line two\nprivate line three",
+            ),
+        ];
+        let request = CompactionPlanner::summary_request(&[], &region, 4096);
+        let body = request[1].text();
+        assert!(body.contains("2: kept line two"));
+        assert!(!body.contains("private line one"), "{body}");
+        assert!(!body.contains("private line three"), "{body}");
     }
 }

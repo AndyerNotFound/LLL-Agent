@@ -535,3 +535,119 @@ fn cancelling_a_task_emits_one_cancelled_message() {
         .cancel_task("other-session", "parent", &uid, "no")
         .is_err());
 }
+
+/// The selector is framework metadata: the tool must run on clean arguments, the
+/// transcript must keep the complete result, and only the request view is narrowed.
+#[test]
+fn a_result_selector_narrows_the_request_view_and_never_reaches_the_tool() {
+    struct Scripted(Mutex<usize>);
+    impl ModelClient for Scripted {
+        fn complete(
+            &self,
+            _: &[Message],
+            _: &[Value],
+            _: &AgentConfig,
+        ) -> Result<Reply, ModelFailure> {
+            let mut step = self.0.lock().unwrap();
+            *step += 1;
+            Ok(Reply {
+                message: if *step == 1 {
+                    Message::assistant_calls(
+                        None,
+                        vec![
+                            call(
+                                "c1",
+                                "echo",
+                                json!({
+                                    "text": "private line one\nsecond line\nthird line",
+                                    "result_selector": {"mode": "line_range", "start_line": 2, "end_line": 2}
+                                }),
+                            ),
+                            // `inspect` rejects unknown fields, so a selector that leaked
+                            // into the tool's arguments would be reported as `unknown field`.
+                            call(
+                                "c2",
+                                "inspect",
+                                json!({
+                                    "task_uid": "missing-task",
+                                    "result_selector": {"mode": "line_match", "field": "nothing"}
+                                }),
+                            ),
+                        ],
+                    )
+                } else {
+                    Message::assistant("done")
+                },
+                usage: Default::default(),
+            })
+        }
+    }
+    let runtime = AgentRuntime::new(
+        AgentConfig::default(),
+        Arc::new(Scripted(Mutex::new(0))),
+        registry(),
+    );
+    let mut agent = runtime.new_loop("session", "parent", 0, true);
+    assert_eq!(agent.run(Some("go")).status, RunStatus::Completed);
+
+    let transcript = agent.messages().to_vec();
+    let stored = transcript
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some("c1"))
+        .unwrap();
+    assert_eq!(
+        stored.text(),
+        "OK: private line one\nsecond line\nthird line",
+        "the transcript keeps the complete result"
+    );
+    let failed = transcript
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some("c2"))
+        .unwrap();
+    assert!(failed.text().starts_with("ERROR:"), "{}", failed.text());
+    assert!(
+        !failed.text().contains("unknown field"),
+        "the selector must be stripped before the tool validates its arguments: {}",
+        failed.text()
+    );
+
+    for detail in [lll_agent_loop::ToolDetail::Full, lll_agent_loop::ToolDetail::ErrorsOnly] {
+        let projected =
+            lll_agent_loop::tool_detail::sanitize_messages(&transcript, detail);
+        let selected = projected
+            .iter()
+            .find(|message| message.tool_call_id.as_deref() == Some("c1"))
+            .unwrap();
+        assert!(selected.text().contains("2: second line\n"), "{}", selected.text());
+        assert!(!selected.text().contains("private line one"));
+        assert!(!selected.text().contains("third line"));
+        assert_eq!(
+            projected
+                .iter()
+                .find(|message| message.tool_call_id.as_deref() == Some("c2"))
+                .unwrap()
+                .text(),
+            failed.text(),
+            "a failed call keeps its error even though it asked for a selection"
+        );
+    }
+
+    // Host tools receive the selector outside their arguments so the host can answer
+    // with the unfiltered result for the requesting side to narrow.
+    let selector = json!({"mode": "line_range", "start_line": 2, "end_line": 2});
+    let wire = serde_json::to_value(ToolCall {
+        id: "c3".into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: "read_file".into(),
+            arguments: json!({"path": "notes.md", "result_selector": selector}).to_string(),
+        },
+    })
+    .unwrap();
+    let restored: ToolCall = serde_json::from_value(wire).unwrap();
+    assert_eq!(restored.result_selector(), Some(selector));
+    assert_eq!(
+        restored.parsed_arguments().unwrap(),
+        json!({"path": "notes.md"})
+    );
+}

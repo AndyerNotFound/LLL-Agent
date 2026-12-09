@@ -156,11 +156,19 @@ pub(super) fn strict_request<T: DeserializeOwned>(
     }
     // Deserializing the original object preserves serde's duplicate-field
     // checks. Going through Value here would silently accept the last copy.
+    // A call that carried the framework's result selector is the one exception:
+    // the selector was removed from the parsed Value, so the raw string would
+    // still contain it and fail the strict field check.
     let raw = match call.function.arguments.trim() {
         "" => "{}",
         raw => raw,
     };
-    serde_json::from_str(raw).map_err(|_| format!("{tool}: arguments do not match the tool schema"))
+    if call.result_selector().is_some() {
+        serde_json::from_value(arguments)
+    } else {
+        serde_json::from_str(raw)
+    }
+    .map_err(|_| format!("{tool}: arguments do not match the tool schema"))
 }
 
 fn field_problem(value: &Value, field: &ArgField) -> Option<String> {

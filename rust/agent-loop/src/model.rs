@@ -112,12 +112,29 @@ pub struct FunctionCall {
 }
 
 impl ToolCall {
+    /// The arguments the tool itself should act on.
+    ///
+    /// The framework's `result_selector` is metadata about the result view the model
+    /// wants, not an argument of the tool, so it is removed here before any tool code
+    /// validates or runs the call. The raw wire string is kept untouched for replay.
     pub fn parsed_arguments(&self) -> Result<Value, String> {
         let raw = self.function.arguments.trim();
         if raw.is_empty() {
             return Ok(Value::Object(serde_json::Map::new()));
         }
-        serde_json::from_str(raw).map_err(|e| format!("invalid JSON arguments: {e}"))
+        let value: Value =
+            serde_json::from_str(raw).map_err(|e| format!("invalid JSON arguments: {e}"))?;
+        Ok(crate::result_selector::without_result_selector(&value))
+    }
+
+    /// The `result_selector` the model attached to this call, when it sent one.
+    pub fn result_selector(&self) -> Option<Value> {
+        let raw = self.function.arguments.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let value: Value = serde_json::from_str(raw).ok()?;
+        value.get(crate::result_selector::RESULT_SELECTOR_KEY).cloned()
     }
 }
 
@@ -354,7 +371,7 @@ pub trait ModelClient: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use super::Usage;
+    use super::{FunctionCall, ToolCall, Usage};
 
     #[test]
     fn cache_accounting_stays_a_subset_when_summed() {
@@ -386,5 +403,37 @@ mod tests {
             cache_write_tokens: 3,
         };
         assert_eq!(usage.uncached_tokens(), 0);
+    }
+
+    fn call(arguments: &str) -> ToolCall {
+        ToolCall {
+            id: "call-1".into(),
+            kind: "function".into(),
+            function: FunctionCall {
+                name: "echo".into(),
+                arguments: arguments.into(),
+            },
+        }
+    }
+
+    #[test]
+    fn the_result_selector_is_kept_on_the_wire_but_not_in_the_tool_arguments() {
+        let raw = r#"{"text":"hello","result_selector":{"mode":"line_range","start_line":1,"end_line":1}}"#;
+        let tool_call = call(raw);
+        assert_eq!(tool_call.function.arguments, raw, "replay keeps the exact wire form");
+        assert_eq!(
+            tool_call.parsed_arguments().unwrap(),
+            serde_json::json!({"text":"hello"})
+        );
+        assert_eq!(
+            tool_call.result_selector().unwrap(),
+            serde_json::json!({"mode":"line_range","start_line":1,"end_line":1})
+        );
+        assert_eq!(
+            call(r#"{"text":"hello"}"#).result_selector(),
+            None
+        );
+        assert!(call("{not json").parsed_arguments().is_err());
+        assert_eq!(call("").result_selector(), None);
     }
 }
