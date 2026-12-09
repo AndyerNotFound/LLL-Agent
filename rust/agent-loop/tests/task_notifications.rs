@@ -66,7 +66,13 @@ fn ordinary_background_task_still_delivers_exactly_once() {
     let messages = runtime.inbox().drain_messages_for("s", "p");
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].uid, uid);
-    assert!(messages[0].content.contains("answer"));
+    assert!(messages[0].content.contains(&format!("task_uid={uid}")));
+    assert!(messages[0].content.contains("status=completed"));
+    assert!(!messages[0].content.contains("answer"));
+    assert_eq!(
+        runtime.inbox().latest_for(&uid, "s", "p").unwrap().result,
+        "answer"
+    );
     assert!(runtime.inbox().drain_messages_for("s", "p").is_empty());
 }
 
